@@ -1,0 +1,164 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const approved = require('../lib/approved');
+const baseline = require('../lib/baseline');
+const docdelta = require('../lib/docdelta');
+const parts = require('../lib/gateparts');
+const plandoc = require('../lib/plandoc');
+const tiercheck = require('../lib/tiercheck');
+
+const NEEDS_DESIGN = 'Gate plan needs the approved gate design first.';
+const NEEDS_BASELINE = 'Gate plan needs a baseline for this verify block. Run forgectl baseline run.';
+const MAX_NAMES = 3;
+
+function relOf(ctx) {
+  return ctx.feature.docsRel + '/plan.md';
+}
+
+function textOf(ctx) {
+  try {
+    return fs.readFileSync(path.join(ctx.feature.docsAbs, 'plan.md'), 'utf8');
+  } catch (err) {
+    return null;
+  }
+}
+
+function names(list) {
+  const shown = list.slice(0, MAX_NAMES).join(', ');
+  return list.length > MAX_NAMES ? `${shown} (+${list.length - MAX_NAMES} more)` : shown;
+}
+
+/** The baseline against the verify block of the working plan: { ok, reason }. */
+function baselineState(ctx) {
+  const fresh = baseline.isFresh(ctx, plandoc.verifyBlock(textOf(ctx) || ''));
+  if (!fresh.ok) return { ok: false, reason: `${NEEDS_BASELINE} (${fresh.reason})` };
+  const record = baseline.read(ctx);
+  if (record.status !== 'ok') return { ok: false, reason: `The baseline is red: ${record.reason || 'no reason recorded'}. Fix the verify block and run it again.` };
+  return { ok: true, reason: '' };
+}
+
+function planLint(ctx) {
+  return {
+    name: 'plan',
+    run() {
+      try {
+        return parts.fromProblems('plan lint', plandoc.lintPlan(ctx, { tier: 'M' }));
+      } catch (err) {
+        if (err.code === 'EPLAN_NOFILE') return { ok: false, lines: ['plan lint P1: ' + err.message] };
+        throw err;
+      }
+    },
+  };
+}
+
+function tierLint(ctx) {
+  return {
+    name: 'tier',
+    run() {
+      const result = tiercheck.recheck(ctx);
+      return { ok: result.ok, lines: result.ok ? [] : [result.message] };
+    },
+  };
+}
+
+function baselineLint(ctx) {
+  return {
+    name: 'baseline',
+    run() {
+      const result = baselineState(ctx);
+      return { ok: result.ok, lines: result.ok ? [] : [result.reason] };
+    },
+  };
+}
+
+function baselineLine(record) {
+  if (!record) return 'baseline: none';
+  if (record.kind === 'empty') return 'baseline: empty (new product, nothing to run yet)';
+  const failed = record.failed || [];
+  const tail = failed.length > 0 ? `${failed.length} failed at baseline (${names(failed)})` : '0 failed';
+  return `baseline: ${record.total} tests, ${tail}, level ${record.level}`;
+}
+
+function planCheckLine(ctx) {
+  let note = null;
+  try {
+    note = require('../lib/store').lastEvent(ctx, 'note.added', (event) => /^plan-check:/i.test(String((event.data || {}).text || '')));
+  } catch (err) {
+    note = null;
+  }
+  const text = note ? String(note.data.text).replace(/^plan-check:\s*/i, '').replace(/\s+/g, ' ').trim().slice(0, 120) : 'no note recorded';
+  return `plan check: ${text}`;
+}
+
+function cardsLine(ctx, text) {
+  const before = approved.text(ctx, 'plan', relOf(ctx));
+  if (before === null) return null;
+  const d = docdelta.delta(plandoc.split(before).tasks, plandoc.split(text).tasks);
+  const ids = [...new Set(d.changed.concat(d.added, d.removed))];
+  return `cards changed: ${ids.length > 0 ? names(ids) : 'none'}`;
+}
+
+function baselineGaps(record) {
+  if (!record || record.kind === 'empty') return [];
+  const out = [];
+  const cannot = record.cannotRun || [];
+  if (record.level !== 'full') out.push(`baseline level ${record.level}${cannot.length > 0 ? `: cannot run ${names(cannot)}` : ''}`);
+  const failed = record.failed || [];
+  const flaky = record.flaky || [];
+  if (failed.length === 1) out.push(`1 test failed at the baseline and stays excluded: ${failed[0]}`);
+  if (failed.length > 1) out.push(`${failed.length} tests failed at the baseline and stay excluded: ${names(failed)}`);
+  if (flaky.length > 0) out.push(`flaky at the baseline, ignored: ${names(flaky)}`);
+  return out;
+}
+
+function milestoneCount(text) {
+  const numbers = plandoc.parseMilestones(text).map((item) => Number(/^M(\d+)$/.exec(item.id)[1]));
+  return numbers.length > 0 ? Math.max(...numbers) : 0;
+}
+
+/** Gate "plan": the contract part of plan.md, above the marker line. Its approval unlocks code. */
+module.exports = {
+  documents(ctx) {
+    return [{ path: relOf(ctx), part: 'contract' }];
+  },
+
+  lints(ctx) {
+    return [
+      parts.changeLint(ctx),
+      parts.committedLint(ctx, [relOf(ctx)]),
+      planLint(ctx),
+      tierLint(ctx),
+      baselineLint(ctx),
+      ...parts.optionalLints(ctx, [{ lib: 'signals', fn: 'lint', args: ['plan'] }]),
+    ];
+  },
+
+  summary(ctx) {
+    const text = textOf(ctx) || '';
+    const lines = plandoc.summaryLines(text);
+    const record = baseline.read(ctx);
+    const tier = tiercheck.recheck(ctx);
+    const cut = plandoc.split(text);
+    const head = `plan.md contract part: marker at line ${cut.markerLine === null ? '?' : cut.markerLine}`;
+    const extra = lines.slice(2).concat(baselineLine(record), `${planCheckLine(ctx)}.  tier check: ${tier.ok ? `${tier.tier} is right` : tier.message}`);
+    const cards = cardsLine(ctx, text);
+    return {
+      what: [head].concat(lines.slice(0, 2)),
+      extra: cards ? extra.concat(cards) : extra,
+      sourcesNotChecked: parts.sourcesNotChecked(ctx),
+      weakened: plandoc.weakened(text).concat(parts.acceptedTargets(ctx)),
+      notVerified: baselineGaps(record),
+      veto: [],
+    };
+  },
+
+  canApprove(ctx) {
+    if (parts.ownState(ctx, 'design') !== 'approved') return { ok: false, reason: NEEDS_DESIGN };
+    const state = baselineState(ctx);
+    if (!state.ok) return { ok: false, reason: state.reason };
+    return { ok: true, reason: '', extras: { milestones: milestoneCount(textOf(ctx) || '') } };
+  },
+
+  baselineState,
+};

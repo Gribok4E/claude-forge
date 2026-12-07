@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="00000000-0000-0000-0000-000000000002" name="@host 2026-12-05 19:00:00" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Results>
+    <UnitTestResult executionId="p1" testId="t1" testName="AC-020.1 rounds" computerName="host" duration="00:00:01.2345678" outcome="Failed" resultType="DataDrivenTest">
+      <InnerResults>
+        <UnitTestResult executionId="r0" parentExecutionId="p1" testId="t1" testName="AC-020.1 rounds (2.5,3)" computerName="host" duration="00:00:00.0100000" outcome="Passed" dataRowInfo="0" resultType="DataDrivenDataRow" />
+        <UnitTestResult executionId="r1" parentExecutionId="p1" testId="t1" testName="AC-020.1 rounds (-2.5,-3)" computerName="host" duration="00:00:00.0200000" outcome="Failed" dataRowInfo="1" resultType="DataDrivenDataRow">
+          <Output>
+            <ErrorInfo>
+              <Message>Assert.AreEqual failed. Expected:&lt;-3&gt;. Actual:&lt;-2&gt;.</Message>
+              <StackTrace>   at Tests.C.RoundTests.Rounds(Decimal input, Decimal expected) in /work/Tests.C/RoundTests.cs:line 14
+   at line2()
+   at line3()
+   at line4()
+   at line5()
+   at line6()
+   at line7()</StackTrace>
+            </ErrorInfo>
+          </Output>
+        </UnitTestResult>
+      </InnerResults>
+    </UnitTestResult>
+    <UnitTestResult executionId="e2" testId="t2" testName="AC-020.2 takes too long" computerName="host" duration="1.00:00:02.5000000" outcome="Timeout" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="AC-020.1 rounds" id="t1">
+      <TestMethod codeBase="/work/Tests.C.dll" className="Tests.C.RoundTests" name="Rounds" />
+    </UnitTest>
+    <UnitTest name="AC-020.2 takes too long" id="t2">
+      <TestMethod codeBase="/work/Tests.C.dll" className="Tests.C.SlowTests" name="Slow" />
+    </UnitTest>
+  </TestDefinitions>
+  <ResultSummary outcome="Failed">
+    <Counters total="2" executed="2" passed="0" failed="1" error="0" timeout="1" aborted="0" inconclusive="0" />
+  </ResultSummary>
+</TestRun>

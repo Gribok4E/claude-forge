@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="utf-8"?><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="2" time="0.05"><testcase classname="tests.test_a" name="test_AC-001.1_ok" time="0.001"/><testcase classname="tests.test_a" name="test_setup_breaks" time="0.001"><error message="fixture error">trace</error></testcase></testsuite>

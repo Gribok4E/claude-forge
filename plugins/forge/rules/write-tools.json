@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "builtin": ["Edit", "Write", "MultiEdit", "NotebookEdit"],
+  "pathFields": ["file_path", "notebook_path", "path", "filePath", "pathInProject", "relative_path", "target_file", "source", "destination", "new_path"],
+  "mcp": [
+    { "suffix": "write_file", "class": "write" },
+    { "suffix": "edit_file", "class": "write" },
+    { "suffix": "create_file", "class": "write" },
+    { "suffix": "create_text_file", "class": "write" },
+    { "suffix": "create_new_file", "class": "write" },
+    { "suffix": "replace_text_in_file", "class": "write" },
+    { "suffix": "replace_file_text_by_path", "class": "write" },
+    { "suffix": "replace_regex", "class": "write" },
+    { "suffix": "replace_symbol_body", "class": "write" },
+    { "suffix": "insert_after_symbol", "class": "write" },
+    { "suffix": "insert_before_symbol", "class": "write" },
+    { "suffix": "move_file", "class": "write" },
+    { "suffix": "delete_file", "class": "write" },
+    { "suffix": "create_or_update_file", "class": "remote" },
+    { "suffix": "push_files", "class": "remote" },
+    { "suffix": "execute_terminal_command", "class": "shell" }
+  ]
+}

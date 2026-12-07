@@ -1,0 +1,98 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="e67acd39-90d4-4562-99b6-b8dd0a5cf034" name="@host 2026-12-05 19:12:56" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-12-05T19:12:56.9524670+01:00" queuing="2026-12-05T19:12:56.9524670+01:00" start="2026-12-05T19:12:56.6773330+01:00" finish="2026-12-05T19:12:56.9541010+01:00" />
+  <TestSettings name="default" id="4ac45273-0b59-46ad-9617-a861282799c2">
+    <Deployment runDeploymentRoot="_host" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="68f970de-6261-47b2-8af7-e9fa8dc93678" testId="8c7f79e4-0f1d-1fe7-695a-90c77cfdbc8e" testName="Tests.A.InvoiceTests.NoDisplayName_AC_004_1" computerName="host" duration="00:00:00.0018815" startTime="2026-12-05T19:12:56.9067050+01:00" endTime="2026-12-05T19:12:56.9104380+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="68f970de-6261-47b2-8af7-e9fa8dc93678" />
+    <UnitTestResult executionId="468349a2-7b3b-4855-a0fd-bb72f4780010" testId="f4f7f811-5ac7-f628-9923-5c4572b64aca" testName="AC-001.2 rejects a negative amount &lt;b&gt; &amp; &quot;q&quot;" computerName="host" duration="00:00:00.0006525" startTime="2026-12-05T19:12:56.9146600+01:00" endTime="2026-12-05T19:12:56.9156750+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="468349a2-7b3b-4855-a0fd-bb72f4780010">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ
+Expected: 1
+Actual:   2</Message>
+          <StackTrace>   at Tests.A.InvoiceTests.Rejects() in /work/dotnet/sln/Tests.A/ATests.cs:line 11
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="9ea114c5-2d4f-421e-90ca-c1a9a8c4c82d" testId="f5fd4fa0-fdf1-0991-179f-ae9dd2074bb8" testName="AC-003.1 rounds half up(input: 2,5, expected: 3)" computerName="host" duration="00:00:00.0001497" startTime="2026-12-05T19:12:56.9138950+01:00" endTime="2026-12-05T19:12:56.9139100+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="9ea114c5-2d4f-421e-90ca-c1a9a8c4c82d" />
+    <UnitTestResult executionId="96cf0034-7251-4ec2-92c8-d3e29ef5a7c4" testId="984826d7-813a-62dd-eedb-ff098d902e16" testName="AC-002.1 skipped by attribute" computerName="host" duration="00:00:00.0010000" startTime="2026-12-05T19:12:56.9139550+01:00" endTime="2026-12-05T19:12:56.9140330+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="96cf0034-7251-4ec2-92c8-d3e29ef5a7c4">
+      <Output>
+        <ErrorInfo>
+          <Message>not ready</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="b4643037-bd45-433b-9f19-7f81ac4ec036" testId="0c79dda6-de71-b962-a862-fd27943e1f1b" testName="AC-001.1 adds two numbers" computerName="host" duration="00:00:00.0000223" startTime="2026-12-05T19:12:56.9146100+01:00" endTime="2026-12-05T19:12:56.9146240+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b4643037-bd45-433b-9f19-7f81ac4ec036" />
+    <UnitTestResult executionId="42693d21-a5c7-4b8b-aa2e-83a4b9b56720" testId="1f776b4b-f6fc-3a84-a421-4fd41453fe3d" testName="AC-003.1 rounds half up(input: 1,5, expected: 2)" computerName="host" duration="00:00:00.0015531" startTime="2026-12-05T19:12:56.9137210+01:00" endTime="2026-12-05T19:12:56.9137480+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="42693d21-a5c7-4b8b-aa2e-83a4b9b56720" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="AC-003.1 rounds half up(input: 1,5, expected: 2)" storage="/work/dotnet/sln/tests.a/bin/debug/net10.0/tests.a.dll" id="1f776b4b-f6fc-3a84-a421-4fd41453fe3d">
+      <Execution id="42693d21-a5c7-4b8b-aa2e-83a4b9b56720" />
+      <TestMethod codeBase="/work/dotnet/sln/Tests.A/bin/Debug/net10.0/Tests.A.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Tests.A.InvoiceTests" name="Rounds" />
+    </UnitTest>
+    <UnitTest name="AC-002.1 skipped by attribute" storage="/work/dotnet/sln/tests.a/bin/debug/net10.0/tests.a.dll" id="984826d7-813a-62dd-eedb-ff098d902e16">
+      <Execution id="96cf0034-7251-4ec2-92c8-d3e29ef5a7c4" />
+      <TestMethod codeBase="/work/dotnet/sln/Tests.A/bin/Debug/net10.0/Tests.A.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Tests.A.InvoiceTests" name="Skipped" />
+    </UnitTest>
+    <UnitTest name="Tests.A.InvoiceTests.NoDisplayName_AC_004_1" storage="/work/dotnet/sln/tests.a/bin/debug/net10.0/tests.a.dll" id="8c7f79e4-0f1d-1fe7-695a-90c77cfdbc8e">
+      <Execution id="68f970de-6261-47b2-8af7-e9fa8dc93678" />
+      <TestMethod codeBase="/work/dotnet/sln/Tests.A/bin/Debug/net10.0/Tests.A.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Tests.A.InvoiceTests" name="NoDisplayName_AC_004_1" />
+    </UnitTest>
+    <UnitTest name="AC-001.2 rejects a negative amount &lt;b&gt; &amp; &quot;q&quot;" storage="/work/dotnet/sln/tests.a/bin/debug/net10.0/tests.a.dll" id="f4f7f811-5ac7-f628-9923-5c4572b64aca">
+      <Execution id="468349a2-7b3b-4855-a0fd-bb72f4780010" />
+      <TestMethod codeBase="/work/dotnet/sln/Tests.A/bin/Debug/net10.0/Tests.A.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Tests.A.InvoiceTests" name="Rejects" />
+    </UnitTest>
+    <UnitTest name="AC-001.1 adds two numbers" storage="/work/dotnet/sln/tests.a/bin/debug/net10.0/tests.a.dll" id="0c79dda6-de71-b962-a862-fd27943e1f1b">
+      <Execution id="b4643037-bd45-433b-9f19-7f81ac4ec036" />
+      <TestMethod codeBase="/work/dotnet/sln/Tests.A/bin/Debug/net10.0/Tests.A.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Tests.A.InvoiceTests" name="Adds" />
+    </UnitTest>
+    <UnitTest name="AC-003.1 rounds half up(input: 2,5, expected: 3)" storage="/work/dotnet/sln/tests.a/bin/debug/net10.0/tests.a.dll" id="f5fd4fa0-fdf1-0991-179f-ae9dd2074bb8">
+      <Execution id="9ea114c5-2d4f-421e-90ca-c1a9a8c4c82d" />
+      <TestMethod codeBase="/work/dotnet/sln/Tests.A/bin/Debug/net10.0/Tests.A.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Tests.A.InvoiceTests" name="Rounds" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="8c7f79e4-0f1d-1fe7-695a-90c77cfdbc8e" executionId="68f970de-6261-47b2-8af7-e9fa8dc93678" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="f4f7f811-5ac7-f628-9923-5c4572b64aca" executionId="468349a2-7b3b-4855-a0fd-bb72f4780010" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="f5fd4fa0-fdf1-0991-179f-ae9dd2074bb8" executionId="9ea114c5-2d4f-421e-90ca-c1a9a8c4c82d" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="984826d7-813a-62dd-eedb-ff098d902e16" executionId="96cf0034-7251-4ec2-92c8-d3e29ef5a7c4" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="0c79dda6-de71-b962-a862-fd27943e1f1b" executionId="b4643037-bd45-433b-9f19-7f81ac4ec036" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="1f776b4b-f6fc-3a84-a421-4fd41453fe3d" executionId="42693d21-a5c7-4b8b-aa2e-83a4b9b56720" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="6" executed="5" passed="4" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 10.0.12)
+[xUnit.net 00:00:00.03]   Discovering: Tests.A
+[xUnit.net 00:00:00.04]   Discovered:  Tests.A
+[xUnit.net 00:00:00.06]   Starting:    Tests.A
+[xUnit.net 00:00:00.08]       not ready
+[xUnit.net 00:00:00.08]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.08]       Expected: 1
+[xUnit.net 00:00:00.08]       Actual:   2
+[xUnit.net 00:00:00.08]       Stack Trace:
+[xUnit.net 00:00:00.08]         /work/dotnet/sln/Tests.A/ATests.cs(11,0): at Tests.A.InvoiceTests.Rejects()
+[xUnit.net 00:00:00.08]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+[xUnit.net 00:00:00.08]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.08]   Finished:    Tests.A
+Test 'AC-002.1 skipped by attribute' was skipped in the test run.
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="host" outcome="Warning" timestamp="2026-12-05T19:12:56.9145280+01:00">
+        <Text>[xUnit.net 00:00:00.08]     AC-002.1 skipped by attribute [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="host" outcome="Error" timestamp="2026-12-05T19:12:56.9165110+01:00">
+        <Text>[xUnit.net 00:00:00.08]     AC-001.2 rejects a negative amount &lt;b&gt; &amp; "q" [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

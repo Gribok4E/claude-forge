@@ -1,0 +1,10 @@
+node_modules/
+.DS_Store
+*.log
+.env*
+lessons.md
+lessons.pending.md
+taste.md
+metrics.jsonl
+plugins/forge/evals/results/
+!plugins/forge/guides/*.md

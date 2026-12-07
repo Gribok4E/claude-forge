@@ -1,0 +1,85 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const created = require('./created');
+const git = require('./git');
+const paths = require('./paths');
+const treeid = require('./treeid');
+
+const GIT_TIMEOUT_MS = 5 * 60 * 1000;
+
+function fail(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
+function worktrees(top) {
+  const r = git.git(top, ['worktree', 'list', '--porcelain']);
+  const out = [];
+  let current = null;
+  for (const line of r.code === 0 ? r.stdout.split(/\r?\n/) : []) {
+    if (line.startsWith('worktree ')) {
+      current = { dir: line.slice('worktree '.length), locked: false };
+      out.push(current);
+    } else if (current && /^locked( |$)/.test(line)) {
+      current.locked = true;
+    }
+  }
+  return out;
+}
+
+function known(top, dir) {
+  return worktrees(top).find((item) => paths.same(item.dir, dir)) || null;
+}
+
+function removeWorktree(top, dir) {
+  git.git(top, ['worktree', 'remove', '--force', dir], { timeoutMs: GIT_TIMEOUT_MS });
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  git.git(top, ['worktree', 'prune']);
+}
+
+function clearOld(top, dir) {
+  const old = known(top, dir);
+  if (old && old.locked) throw fail('EREFUSED', `the clean checkout ${dir} exists and is locked. Remove it with: git worktree unlock, then git worktree remove`);
+  if (old || fs.existsSync(dir)) removeWorktree(top, dir);
+}
+
+/**
+ * A throwaway checkout of one commit: open(ctx, sha, { purpose }) -> { dir, sha, tree, close() }.
+ * It is a detached git worktree in the temp folder of the repo, written to created.jsonl first. tree is its code tree id (the docs folder of the feature is left out, as in ctx.live.tree).
+ * close() removes it and may be called twice. Throws EREFUSED when the folder is a locked worktree, ESHA for an unknown commit.
+ */
+function open(ctx, sha, options) {
+  if (!ctx || !ctx.repo) throw fail('EREPO', 'not inside a git repository');
+  const top = ctx.repo.top;
+  const full = git.git(top, ['rev-parse', '--verify', '--quiet', `${String(sha)}^{commit}`]);
+  if (full.code !== 0) throw fail('ESHA', `unknown commit "${sha}"`);
+  const commit = full.stdout.trim();
+  const purpose = String((options && options.purpose) || 'final').toLowerCase().replace(/[^a-z0-9-]+/g, '-') || 'final';
+  const dir = path.join(ctx.tempRoot, `${purpose}-${commit.slice(0, 7)}`);
+  clearOld(top, dir);
+  const entry = created.add(ctx, { kind: 'worktree', path: dir, scope: 'run', meta: { purpose, sha: commit } });
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  const added = git.git(top, ['worktree', 'add', '--detach', dir, commit], { timeoutMs: GIT_TIMEOUT_MS });
+  if (added.code !== 0) {
+    removeWorktree(top, dir);
+    created.markRemoved(ctx, entry.id, { how: 'failed' });
+    throw fail('EGIT', `git worktree add failed: ${added.stderr.trim().split(/\r?\n/).pop()}`);
+  }
+  const docsRel = ctx.feature && ctx.feature.docsRel ? ctx.feature.docsRel : null;
+  let closed = false;
+  function close() {
+    if (closed) return;
+    closed = true;
+    removeWorktree(top, dir);
+    created.markRemoved(ctx, entry.id, { how: 'cleanroom' });
+  }
+  try {
+    const tree = treeid.codeTreeId(dir, { exclude: docsRel && fs.existsSync(path.join(dir, ...docsRel.split('/'))) ? [docsRel] : [] });
+    return { dir, sha: commit, tree, close };
+  } catch (err) {
+    close();
+    throw err;
+  }
+}
+
+module.exports = { open };

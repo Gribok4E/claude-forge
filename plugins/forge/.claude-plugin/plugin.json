@@ -1,0 +1,11 @@
+{
+  "name": "forge",
+  "displayName": "Forge",
+  "version": "0.1.0",
+  "description": "Interview, spec, design, plan, build with tests, review and verification, behind a hard gate.",
+  "author": { "name": "Gribok4E" },
+  "homepage": "https://github.com/Gribok4E/claude-forge#readme",
+  "repository": "https://github.com/Gribok4E/claude-forge",
+  "keywords": ["workflow", "spec", "tdd", "review"],
+  "engines": { "claude-code": ">=2.1.332", "node": ">=22" }
+}

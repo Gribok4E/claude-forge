@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="jest tests" tests="3" failures="1" errors="0" time="1.25">
+  <testsuite name="cart" errors="0" failures="1" skipped="1" timestamp="2026-12-05T18:00:00" time="0.9" tests="3">
+    <testcase classname="cart AC-040.1 adds an item" name="cart AC-040.1 adds an item" time="0.004">
+    </testcase>
+    <testcase classname="cart AC-040.2 it&apos;s &quot;empty&quot; at start" name="cart AC-040.2 it&apos;s &quot;empty&quot; at start" time="0.001">
+      <failure>Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: 0
+Received: 1
+    at Object.&lt;anonymous&gt; (/work/src/cart.test.js:9:24)</failure>
+    </testcase>
+    <testcase classname="cart AC-040.3 later" name="cart AC-040.3 later" time="0">
+      <skipped/>
+    </testcase>
+  </testsuite>
+</testsuites>

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="AC-001.1 adds two numbers" time="0.000267" classname="test" file="/work/junit/t/sample.test.js"/>
+	<testcase name="AC-001.2 rejects a negative amount &lt;b> &amp; &quot;q&quot;" time="0.000346" classname="test" file="/work/junit/t/sample.test.js" failure="Expected values to be strictly equal:&#10;&#10;1 !== 2&#10;">
+		<failure type="testCodeFailure" message="Expected values to be strictly equal:&#10;&#10;1 !== 2">
+[Error [ERR_TEST_FAILURE]: Expected values to be strictly equal:
+
+1 !== 2
+] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.&lt;anonymous> (/work/junit/t/sample.test.js:6:69)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+}
+		</failure>
+	</testcase>
+	<testcase name="AC-002.1 not ready yet" time="0.000038" classname="test" file="/work/junit/t/sample.test.js">
+		<skipped type="skipped" message="not ready"/>
+	</testcase>
+	<testsuite name="invoice" time="0.000706" disabled="0" errors="0" tests="2" failures="0" skipped="1" timestamp="2026-12-06T14:42:20.321Z" hostname="host">
+		<testcase name="AC-003.1 rounds half up" time="0.000066" classname="invoice" file="/work/junit/t/sample.test.js"/>
+		<testsuite name="totals" time="0.000228" disabled="0" errors="0" tests="2" failures="0" skipped="1" timestamp="2026-12-06T14:42:20.321Z" hostname="host">
+			<testcase name="AC-003.2 sums the lines" time="0.000072" classname="invoice.totals" file="/work/junit/t/sample.test.js"/>
+			<testcase name="AC-003.3 later" time="0.000035" classname="invoice.totals" file="/work/junit/t/sample.test.js">
+				<skipped type="todo" message="true"/>
+			</testcase>
+		</testsuite>
+	</testsuite>
+	<!-- tests 6 -->
+	<!-- suites 2 -->
+	<!-- pass 3 -->
+	<!-- fail 1 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 1 -->
+	<!-- todo 1 -->
+	<!-- duration_ms 82.859416 -->
+</testsuites>

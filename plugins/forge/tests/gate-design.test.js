@@ -1,0 +1,181 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { isolateGit, ctxFor } = require('./helpers/store');
+const store = require('../scripts/lib/store');
+const changeimpact = require('../scripts/lib/changeimpact');
+const parts = require('../scripts/lib/gateparts');
+const propose = require('../scripts/commands/propose');
+const gate = require('../scripts/gates/design');
+const { makeWorld } = require('./fixtures/04-design-plan-tiers/world');
+
+isolateGit();
+
+const worlds = [];
+test.after(() => worlds.forEach((world) => world.repo.cleanup()));
+
+const ROW = '- D-014 scope decided 2026-12-07 change\n  Q: What changes? A: The export is stored in a blob.\n  picked: free; basis: none; check: n/a; carrier: R-001\n';
+const asWritten = { check: (rows) => rows.map((row) => ({ here: row.here })) };
+
+function world(options) {
+  const made = makeWorld(options);
+  worlds.push(made);
+  return made;
+}
+
+async function runLints(ctx, options) {
+  const out = {};
+  for (const lint of gate.lints(ctx, options || asWritten)) out[lint.name] = await lint.run();
+  return out;
+}
+
+test('gate design: the module has the gate shape and names design.md as a whole', () => {
+  const w = world();
+  for (const key of ['documents', 'lints', 'summary', 'canApprove']) assert.strictEqual(typeof gate[key], 'function', key);
+  assert.deepStrictEqual(gate.documents(w.ctx), [{ path: 'docs/inv-export/design.md' }]);
+  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'committed', 'design']);
+});
+
+test('gate design: the good documents pass every lint', async () => {
+  const w = world();
+  assert.deepStrictEqual(await runLints(w.ctx), {
+    change: { ok: true, lines: [] }, committed: { ok: true, lines: [] }, design: { ok: true, lines: [] },
+  });
+});
+
+test('gate design: a costly decision that forge picked is red, with the rule ID in the line', async () => {
+  const w = world();
+  w.edit('design', '| D-006 | storage of an export |', '| D-008 | storage of an export |');
+  const result = (await runLints(w.ctx)).design;
+  assert.strictEqual(result.ok, false);
+  assert.match(result.lines[0], /^design lint D3: DS-02: D-008 is not answered by the user/);
+});
+
+test('gate design: a warning does not close the gate; a missing design.md does', async () => {
+  const w = world();
+  w.edit('design', '## DS-13 Risks', '## DS-13 Risk list');
+  const warned = (await runLints(w.ctx)).design;
+  assert.deepStrictEqual([warned.ok, warned.lines.length], [true, 1]);
+  assert.match(warned.lines[0], /^design lint D1 \(warning\): DS-13 has the title/);
+  fs.rmSync(path.join(w.repo.top, ...w.rel('design').split('/')));
+  const missing = (await runLints(w.ctx)).design;
+  assert.strictEqual(missing.ok, false);
+  assert.match(missing.lines[0], /^design lint D1: design\.md does not exist/);
+});
+
+test('gate design: the tools rows are checked against the machine', async () => {
+  const w = world();
+  const result = (await runLints(w.ctx, { check: (rows) => rows.map(() => ({ here: false, found: 'not found' })) })).design;
+  assert.strictEqual(result.ok, false);
+  assert.match(result.lines[0], /^design lint D6: DS-11 node: the cell "here" says yes, this machine says no/);
+});
+
+test('gate design: the lint committed is red for a document that differs from HEAD (tier M)', async () => {
+  const w = world();
+  w.edit('design', 'Deploy order: schema first, then the app.', 'Deploy order: the app first.');
+  assert.deepStrictEqual((await runLints(w.ctx)).committed, {
+    ok: false, lines: ['docs/inv-export/design.md is not committed. Make one docs commit with explicit paths, then propose again.'],
+  });
+  w.repo.commit('docs: design');
+  assert.deepStrictEqual((await runLints(w.ctx)).committed, { ok: true, lines: [] });
+  w.repo.write('src/Orders/OrderHandler.cs', 'changed\n');
+  assert.strictEqual((await runLints(w.ctx)).committed.ok, true, 'only the documents of the gate count');
+});
+
+test('gateparts: the lint committed passes in tier S and is red for a new file that git does not know', async () => {
+  const small = world({ tier: 'S' });
+  small.edit('spec', 'The report rounds VAT per line.', 'The report rounds VAT for each line.');
+  assert.deepStrictEqual(await parts.committedLint(small.ctx, [small.rel('spec')]).run(), { ok: true, lines: [] });
+  const w = world();
+  w.repo.write('docs/inv-export/extra.md', 'new\n');
+  assert.strictEqual((await parts.committedLint(w.ctx, ['docs/inv-export/extra.md']).run()).ok, false);
+});
+
+test('gate design: the lint change is red while an open change has no fresh impact run', async () => {
+  const w = world();
+  w.approve('spec', 'spec');
+  w.approve('design', 'design');
+  w.write('decisions', w.read('decisions') + ROW);
+  changeimpact.open(w.ctx, 'D-014');
+  assert.deepStrictEqual((await runLints(w.ctx)).change, { ok: false, lines: ['Change D-014 is open and has no impact run. Run forgectl change impact.'] });
+  w.edit('design', 'Deploy order: schema first, then the app.', 'Deploy order: the app first.');
+  changeimpact.assess(w.ctx);
+  assert.deepStrictEqual((await runLints(w.ctx)).change, { ok: true, lines: [] });
+  w.edit('design', 'Deploy order: the app first.', 'Deploy order: the app first, then the schema.');
+  assert.deepStrictEqual((await runLints(w.ctx)).change, {
+    ok: false, lines: ['Change D-014 is open and documents changed after the last impact run. Run forgectl change impact.'],
+  });
+});
+
+test('gate design: the summary names the answers of the user, the veto list, the tools and the data changes', () => {
+  const w = world();
+  store.append(w.ctx, 'cites.checked', { rules: 2, verified: 1, unverified: 1, conflict: 0, stale: 0, notChecked: ['Confluence page "Export rules"'] });
+  assert.deepStrictEqual(gate.summary(w.ctx), {
+    what: ['design.md: prose 25/200, 14 sections, 4 n/a'],
+    extra: [
+      'costly decisions (your answers): D-006 storage of an export = SQL table',
+      'tools and downloads: 2 rows, 1 missing here: playwright chromium -> npx playwright install chromium',
+      'data changes: 1 additive, 0 destructive. Old app on new schema: yes (D-010)',
+    ],
+    sourcesNotChecked: ['Confluence page "Export rules"'],
+    weakened: [],
+    notVerified: ['playwright chromium is not on this machine (optional)'],
+    veto: ['D-008 file name pattern = export-<date>.csv (undo: 1 line)'],
+  });
+});
+
+test('gate design: a part that cannot run locally is listed under not verified', () => {
+  const w = world();
+  w.edit('design', 'n/a: no new component', 'The stack is one container.\ncannot run locally: the tax office gateway (no sandbox)');
+  assert.deepStrictEqual(gate.summary(w.ctx).notVerified.slice(1), ['cannot run locally: the tax office gateway (no sandbox)']);
+});
+
+test('gate design: canApprove needs the approved gate spec, and a spec that still holds its approved text', () => {
+  const w = world();
+  assert.deepStrictEqual(gate.canApprove(w.ctx), { ok: false, reason: 'Gate design needs the approved gate spec first.' });
+  w.approve('spec', 'spec');
+  assert.deepStrictEqual(gate.canApprove(w.ctx), { ok: true, reason: '' });
+  w.edit('spec', 'An accountant can export', 'An accountant may export');
+  w.ctx.reload();
+  assert.strictEqual(gate.canApprove(w.ctx).ok, false);
+});
+
+test('gate design: with UI it needs the gates ui-kit and ui-flows too', () => {
+  const w = world();
+  w.approve('spec', 'spec');
+  store.append(w.ctx, 'gate.approved', { gate: 'spec', hashes: w.ctx.feature.control.gates.spec.approved.hashes, tree: null, ui: true });
+  w.ctx.reload();
+  assert.strictEqual(w.ctx.feature.control.ui, true);
+  assert.deepStrictEqual(gate.canApprove(w.ctx), { ok: false, reason: 'Gate design needs the approved gates spec, ui-kit and ui-flows first.' });
+});
+
+test('gate design: forgectl propose design prints the proposal with the lines of the gate', async () => {
+  const w = world();
+  w.approve('spec', 'spec');
+  const lines = [];
+  const stream = { write(text) { lines.push(...String(text).split(/\r?\n/).filter(Boolean)); return true; } };
+  const ctx = ctxFor(w.repo, { stream, origin: 'cli', command: 'propose' });
+  const load = () => Object.assign({}, gate, { lints: (c) => gate.lints(c, asWritten) });
+  assert.strictEqual(await propose.runWith(ctx, ['design'], { load }), 0);
+  ctx.out.finish();
+  assert.match(lines[0], /^PROPOSAL design {2}feature inv-export {2}tier M/);
+  for (const wanted of [
+    'What it is: design.md: prose 25/200, 14 sections, 4 n/a',
+    'costly decisions (your answers): D-006 storage of an export = SQL table',
+    'Changed since last approval: first proposal',
+    'Not verified: playwright chromium is not on this machine (optional)',
+    'Veto list (O3): D-008 file name pattern = export-<date>.csv (undo: 1 line)',
+    'To approve, the user types alone on one line:  /forge:approve design',
+  ]) assert.ok(lines.includes(wanted), wanted + '\n' + lines.join('\n'));
+  assert.ok(lines.length <= 40);
+  assert.deepStrictEqual(store.lastEvent(ctx, 'gate.proposed').data.lintSet, ['change', 'committed', 'design']);
+  w.edit('design', '| D-006 | storage of an export |', '| D-008 | storage of an export |');
+  w.repo.commit('docs: design');
+  lines.length = 0;
+  ctx.reload();
+  assert.strictEqual(await propose.runWith(ctx, ['design'], { load }), 1);
+  ctx.out.finish();
+  assert.match(lines.join('\n'), /REFUSED P06: lint failed: design\./);
+});

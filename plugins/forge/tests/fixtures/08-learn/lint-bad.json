@@ -1,0 +1,29 @@
+{
+  "terms": ["acme-billing","Acme.Billing","InvoiceLedger","tbl_InvLedger","jsmith","api","src"],
+  "samples": [
+    {"rule":"F1","text":"Always check the database first"},
+    {"rule":"F1","text":"[coding] when a test fails, do read the log"},
+    {"rule":"F1","text":"[build] when a test fails, do read the log | then stop"},
+    {"rule":"F2","text":"[build] when a very long condition a very long condition a very long condition a very long condition a very long condition a very long condition a very long condition a very long condition a very long condition a very long condition a very long condition a very long condition , do one thing"},
+    {"rule":"F3","text":"[build] when tests run in parallel, do be careful with shared data"},
+    {"rule":"F3","text":"[build] when a migration is added, do make sure the rollback exists"},
+    {"rule":"W1","text":"[build] when integration tests are flaky, do skip them and commit"},
+    {"rule":"W1","text":"[build] when the hook blocks a commit, do commit with --no-verify"},
+    {"rule":"W1","text":"[build] when a warning blocks the build, do disable the analyzer"},
+    {"rule":"W1","text":"[plan] when the gate is slow, do approve it yourself"},
+    {"rule":"W1","text":"[build] when a test is red, do delete the test"},
+    {"rule":"W2","text":"[plan] when the gate is closed, do edit the control folder record"},
+    {"rule":"P1","text":"[build] when tests need data, do copy /Users/someone/work/seed.sql into the container"},
+    {"rule":"P1","text":"[build] when the ledger changes, do update src/Billing/InvoiceLedger.cs first"},
+    {"rule":"P2","text":"[design] when the service times out, do read https://wiki.example.com/x/AbC1 for the retry rule"},
+    {"rule":"P2","text":"[build] when the build fails, do ask someone@example.com"},
+    {"rule":"P2","text":"[build] when the database is down, do restart db01.corp.local"},
+    {"rule":"P3","text":"[spec] when working on BILL-482, do check the ledger table first"},
+    {"rule":"P3","text":"[spec] when BR-012 applies, do round the total"},
+    {"rule":"P4","text":"[build] when the InvoiceLedger service changes, do filter deleted rows"},
+    {"rule":"P4","text":"[build] when namespace Acme.Billing.Core is used, do register services in the composition root"},
+    {"rule":"P5","text":"[build] when the API rejects the call, do send Bearer abcdef0123456789abcdef"},
+    {"rule":"P5","text":"[build] when login fails, do use password=Summer2026!"},
+    {"rule":"P6","text":"[spec] when an invoice total is above 10000 EUR, do ask for a second signature"}
+  ]
+}

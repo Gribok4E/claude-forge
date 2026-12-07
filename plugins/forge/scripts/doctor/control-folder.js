@@ -1,0 +1,123 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const paths = require('../lib/paths');
+const registry = require('../lib/registry');
+const ledger = require('../lib/ledger');
+const live = require('../lib/live');
+const { isTypedOnly } = require('../lib/events');
+
+const STALE_LOCK_MS = 30000;
+const SYNC_FOLDERS = /(^|\/)(onedrive[^/]*|dropbox|google drive|googledrive|icloud drive|mobile documents|icloud~[^/]*)(\/|$)/i;
+const ADOPT = 'the user types: /forge:approve adopt';
+const CLEAN = 'forgectl clean';
+
+function list(dir) {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    return [];
+  }
+}
+
+function writable(dir) {
+  const probe = path.join(dir, `doctor.tmp-${process.pid}-${Date.now()}`);
+  try {
+    fs.writeFileSync(probe, '');
+    fs.rmSync(probe, { force: true });
+    return null;
+  } catch (err) {
+    return err.code || err.message;
+  }
+}
+
+function leftovers(root, features, nowMs) {
+  const found = [];
+  const dirs = [[root, 'registry.lock'], ...features.map((name) => [path.join(root, name), 'lock'])];
+  for (const [dir, lockName] of dirs) {
+    for (const entry of list(dir)) {
+      const rel = path.relative(root, path.join(dir, entry.name)).replace(/\\/g, '/');
+      if (entry.isFile() && /\.tmp-/.test(entry.name)) found.push('temp file ' + rel);
+      if (entry.isDirectory() && entry.name === lockName) {
+        try {
+          if (nowMs - fs.statSync(path.join(dir, entry.name)).mtimeMs > STALE_LOCK_MS) found.push('stale lock ' + rel);
+        } catch (err) {
+          continue;
+        }
+      }
+    }
+  }
+  return found;
+}
+
+function ledgerFindings(root, feature, out) {
+  const file = paths.featurePaths(root, feature).ledger;
+  let read;
+  try {
+    read = ledger.read(file);
+  } catch (err) {
+    out.fail.push([`feature "${feature}": the ledger cannot be read (${err.code || err.message})`, ADOPT]);
+    return;
+  }
+  if (read.missing || read.events.length === 0) {
+    out.fail.push([`feature "${feature}": the ledger is missing or empty`, ADOPT]);
+    return;
+  }
+  if (read.damage) out.fail.push([`feature "${feature}": the ledger is damaged at line ${read.damage.line} (${read.damage.why})`, ADOPT]);
+  const forged = read.events.find((event) => isTypedOnly(event.type) && event.by !== 'typed');
+  if (forged) {
+    out.warn.push([
+      `feature "${feature}": ledger event ${forged.seq} (${forged.type}) was not written by a typed command; forge ignores it`,
+      'nothing to do for the lock. Ask who wrote the line; the real way is /forge:approve <gate>',
+    ]);
+  }
+}
+
+function branchGone(repo, branch) {
+  if (repo.head.branch === branch || repo.head.branch === '.invalid') return false;
+  return live.refSha(repo, 'refs/heads/' + branch) === null;
+}
+
+function verdict(out, okLine) {
+  for (const status of ['fail', 'warn']) {
+    if (out[status].length > 0) {
+      const more = out[status].length > 1 ? ` (and ${out[status].length - 1} more)` : '';
+      return { status, line: out[status][0][0] + more, fix: out[status][0][1] };
+    }
+  }
+  return { status: 'ok', line: okLine, fix: '' };
+}
+
+function run(ctx) {
+  if (!ctx.repo) return { status: 'ok', line: 'not in a git repository: no control folder here', fix: '' };
+  const root = ctx.controlRoot;
+  const out = { fail: [], warn: [] };
+  const exists = fs.existsSync(root);
+  const denied = writable(exists ? root : ctx.repo.commonDir);
+  if (denied) return { status: 'fail', line: `the control folder is not writable: ${root} (${denied})`, fix: `check the rights of ${exists ? root : ctx.repo.commonDir}` };
+  if (SYNC_FOLDERS.test(ctx.repo.top.replace(/\\/g, '/'))) {
+    out.warn.push(['the repository is in a synced folder: lock folders are not safe there', 'move the repository out of the synced folder']);
+  }
+  if (!exists) return verdict(out, 'no control folder yet: no forge command ran in this repository');
+  let reg;
+  try {
+    reg = registry.read(root);
+  } catch (err) {
+    return { status: 'fail', line: `registry.json is damaged: ${err.message}`, fix: `${ADOPT}. The broken file is ${path.join(root, 'registry.json')}` };
+  }
+  const branches = Object.keys(reg.branches).sort();
+  const features = [...new Set(branches.map((branch) => reg.branches[branch].feature))].sort();
+  for (const feature of features) ledgerFindings(root, feature, out);
+  for (const text of leftovers(root, features, Date.now())) out.warn.push([text, CLEAN]);
+  for (const branch of branches) {
+    if (branchGone(ctx.repo, branch)) {
+      out.warn.push([
+        `feature "${reg.branches[branch].feature}": its branch "${branch}" no longer exists`,
+        'if the branch was renamed, the user types /forge:start on the new branch; else forgectl clean',
+      ]);
+    }
+  }
+  return verdict(out, `writable, ${features.length} feature record${features.length === 1 ? '' : 's'}, every ledger reads without damage`);
+}
+
+module.exports = { name: 'control-folder', quick: true, run };

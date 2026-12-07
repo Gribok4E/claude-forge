@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "categories": [
+    { "id": "authz-vertical", "tags": ["permissions"], "hint": "A user does an action of a higher role" },
+    { "id": "authz-horizontal", "tags": ["permissions", "personal-data"], "hint": "A user reads or changes a record of another user or tenant" },
+    { "id": "state-skip", "tags": ["state"], "hint": "A step of the flow is skipped or done in the wrong order" },
+    { "id": "replay", "tags": ["money", "state"], "hint": "The same request is sent twice" },
+    { "id": "race", "tags": ["money", "state"], "hint": "Two requests run at the same time on the same record" },
+    { "id": "limit-bypass", "tags": ["money"], "hint": "A limit is passed in many small steps or with many accounts" },
+    { "id": "value-tamper", "tags": ["money"], "hint": "The client sends a price, an amount or an id that the server must set" },
+    { "id": "enumeration", "tags": ["personal-data"], "hint": "Ids or error texts show which records or users exist" },
+    { "id": "data-leak", "tags": ["personal-data"], "hint": "A response, a log or an export holds more data than the user may see" },
+    { "id": "time", "tags": ["money", "state"], "hint": "The request comes just before or after a deadline, or with a changed clock" },
+    { "id": "reversal", "tags": ["money", "state"], "hint": "A refund, a cancel or an undo is used to gain value twice" },
+    { "id": "audit-gap", "tags": ["permissions", "money"], "hint": "A sensitive action leaves no record of who did it" }
+  ],
+  "actors": ["user", "careless-user", "insider", "competitor"]
+}

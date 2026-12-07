@@ -1,0 +1,40 @@
+{
+ "v": 1,
+ "branches": {
+  "feature/inv-export": {
+   "feature": "inv-export",
+   "kind": "feature",
+   "state": "armed",
+   "home": "/tmp/fixture/shop",
+   "since": "2026-12-07T09:12:44.120Z"
+  },
+  "main": {
+   "feature": "shop",
+   "kind": "program",
+   "state": "armed",
+   "home": "/tmp/fixture/shop",
+   "since": "2026-12-07T09:12:44.120Z"
+  },
+  "worktree-agent-a1b2": {
+   "feature": "inv-export",
+   "kind": "child",
+   "state": "armed",
+   "parent": "feature/inv-export",
+   "since": "2026-12-07T09:20:00.000Z"
+  },
+  "feature/old": {
+   "feature": "old",
+   "kind": "feature",
+   "state": "paused",
+   "home": "/tmp/fixture/shop",
+   "since": "2026-12-07T09:12:44.120Z"
+  },
+  "spike/q": {
+   "feature": "q",
+   "kind": "quick",
+   "state": "quick",
+   "home": "/tmp/fixture/shop",
+   "since": "2026-12-07T09:12:44.120Z"
+  }
+ }
+}

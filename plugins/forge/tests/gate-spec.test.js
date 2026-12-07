@@ -1,0 +1,408 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { isolateGit, ctxFor, approveFixture } = require('./helpers/store');
+const live = require('../scripts/lib/live');
+const store = require('../scripts/lib/store');
+const speclint = require('../scripts/lib/speclint');
+const propose = require('../scripts/commands/propose');
+const gate = require('../scripts/gates/spec');
+const mutations = require('./fixtures/03-intake-discover-spec/mutations');
+const { makeWorld, forgectl } = require('./fixtures/03-intake-discover-spec/world');
+
+isolateGit();
+
+const SPEC = `docs/${mutations.FEATURE}/spec.md`;
+const RULES_KEY = 'docs/domain.md#rules:BR-014,BR-015,BR-016,BR-017';
+const REMOTE = 'devsql01.corp.example';
+const PLAN_PART = [
+  '## Plan', '', '### Design notes', '', 'none', '', '### Coverage', '',
+  '| Covers | Level | Note |', '|---|---|---|', '| AC-001.1..2 | unit | |', '',
+  '### Verify commands', '', '```forge-verify', 'task: ./dev test', 'milestone: ./dev verify', 'final: ./dev verify',
+  'results: TestResults/**/*.trx trx', '```', '', '### Tasks', '', '- [ ] T-001 Round per line (files: src/Reports/**)', '',
+].join('\n');
+
+const worlds = [];
+test.after(() => worlds.forEach((world) => world.repo.cleanup()));
+
+function world(options) {
+  const made = makeWorld(options);
+  worlds.push(made);
+  return made;
+}
+
+function fresh(w) {
+  return ctxFor(w.repo);
+}
+
+/** Record what the hooks and intake record before a spec proposal: the playback and the two checker runs. */
+function checked(w) {
+  const ctx = fresh(w);
+  if (ctx.feature.control.tier !== 'S') store.append(ctx, 'playback.confirmed', { decisionsHash: 'sha256:00', tier: ctx.feature.control.tier, shape: null });
+  for (const role of ['spec-checker', 'attacker']) store.append(ctx, 'agent.stopped', { role, task: null, status: 'done', blocked: false });
+  return w;
+}
+
+function smallWorld() {
+  const w = world({ tier: 'S', ticket: null });
+  const text = w.repo.read(SPEC);
+  w.repo.write(SPEC, text.slice(0, text.indexOf('## Plan')) + PLAN_PART);
+  return w;
+}
+
+async function runLints(ctx) {
+  const out = {};
+  for (const lint of gate.lints(ctx)) out[lint.name] = await lint.run();
+  return out;
+}
+
+function red(results) {
+  return Object.keys(results).filter((name) => !results[name].ok && results[name].warn !== true);
+}
+
+function addRemoteTarget(w) {
+  const text = JSON.stringify({ ConnectionStrings: { Default: `Server=${REMOTE},1433;Database=shop_dev;User Id=walker;Password=Walk-pw-771;` } }, null, 2) + '\n';
+  w.repo.write('appsettings.Development.json', text);
+}
+
+async function proposeSpec(w) {
+  const chunks = [];
+  const ctx = ctxFor(w.repo, { command: 'propose', origin: 'cli', stream: { write(text) { chunks.push(String(text)); return true; } } });
+  const code = await propose.runWith(ctx, ['spec'], null);
+  ctx.out.finish();
+  return { code, ctx, lines: chunks.join('').split('\n').slice(0, -1) };
+}
+
+test('the module has the four functions of the gate contract', () => {
+  for (const name of ['documents', 'lints', 'summary', 'canApprove']) assert.strictEqual(typeof gate[name], 'function', name);
+  assert.strictEqual(gate.onApproved, undefined);
+});
+
+test('documents: spec.md and the touched rule blocks of the domain file; decisions.md is not a gate document', () => {
+  const w = world();
+  assert.deepStrictEqual(gate.documents(fresh(w)), [
+    { path: SPEC },
+    { path: 'docs/domain.md', key: RULES_KEY, files: ['docs/domain.md'] },
+  ]);
+  const hashes = propose.lib.hashDocs(w.repo.top, gate.documents(fresh(w)));
+  assert.deepStrictEqual(hashes.missing, []);
+  assert.deepStrictEqual(Object.keys(hashes.hashes), [SPEC, RULES_KEY]);
+  w.edit('spec', '- BR-014 new\n', '');
+  w.edit('spec', '- BR-015 relied on\n', '');
+  w.edit('spec', '- BR-016 new\n', '');
+  w.edit('spec', '- BR-017 new\n', '');
+  assert.deepStrictEqual(gate.documents(fresh(w)), [{ path: SPEC }], 'no rule change: only spec.md');
+});
+
+test('documents: the folders of the control record are used, not the text "docs/"', () => {
+  const w = world();
+  const ctx = fresh(w);
+  ctx.feature.control.domainPath = 'specs/rules.md';
+  assert.strictEqual(gate.documents(ctx)[1].path, 'specs/rules.md');
+  assert.match(gate.documents(ctx)[1].key, /^specs\/rules\.md#rules:BR-014,/);
+});
+
+test('lints: one lint per rule code, so the approval stores the rule codes', () => {
+  const w = world();
+  const names = gate.lints(fresh(w)).map((lint) => lint.name);
+  assert.deepStrictEqual(names.filter((name, i) => names.indexOf(name) !== i), []);
+  for (const code of speclint.CODES.concat(['docs', 'T01', 'T02', 'T10', 'T15', 'T21', 'T25', 'T30', 'T60', 'T40', 'B01', 'B02', 'C01', 'C03', 'committed'])) {
+    assert.ok(names.includes(code), code);
+  }
+  assert.ok(!names.includes('P3'), 'the plan part is linted in tier S only');
+  const small = gate.lints(fresh(smallWorld())).map((lint) => lint.name);
+  assert.ok(small.includes('P3') && small.includes('P4') && !small.includes('committed'));
+});
+
+test('the sample before the playback and the checker runs: L03 and L04 are red and canApprove refuses', async () => {
+  const w = world();
+  const results = await runLints(fresh(w));
+  assert.deepStrictEqual(red(results), ['L03', 'L04']);
+  assert.strictEqual(results.L04.lines.length, 2);
+  const can = gate.canApprove(fresh(w));
+  assert.strictEqual(can.ok, false);
+  assert.match(can.reason, /^L03 the user has not confirmed the playback .*; L04 no finished forge:spec-checker run/);
+  assert.strictEqual(typeof can.reason, 'string');
+});
+
+test('the green sample: every lint passes, canApprove is ok and carries the extras', async () => {
+  const w = checked(world());
+  const results = await runLints(fresh(w));
+  assert.deepStrictEqual(red(results), []);
+  assert.deepStrictEqual(Object.keys(results).filter((name) => results[name].warn), []);
+  const can = gate.canApprove(fresh(w));
+  assert.deepStrictEqual(can, {
+    ok: true,
+    reason: '',
+    extras: {
+      ui: false, tier: 'M', depth: 'standard', gates: ['design', 'plan', 'm<N>', 'finish'],
+      shape: 'req=5,features=1,areas=2,data=none,contract=add,component=no,ui=existing,routes=yes',
+      ruleIds: ['BR-014', 'BR-015', 'BR-016', 'BR-017'], acceptedTargets: [],
+    },
+  });
+  assert.ok(JSON.stringify(can.extras).length < 1000, 'the extras fit a ledger event');
+});
+
+test('a red lint of each family reaches the gate: table, join, budget, cite', async () => {
+  const table = checked(world());
+  table.edit('spec', '| BR-014.5 | Paid | * | exported | normal |\n', '');
+  assert.ok(red(await runLints(fresh(table))).includes('L42'), 'a partition combination without a row');
+
+  const join = checked(world());
+  join.edit('spec', 'source: D-006', 'source: D-099');
+  const joined = await runLints(fresh(join));
+  assert.ok(red(joined).some((name) => /^T/.test(name)), JSON.stringify(red(joined)));
+
+  const big = checked(world());
+  big.edit('spec', '## Goals\n', '## Goals\n' + Array.from({ length: 90 }, (_, i) => `- filler goal ${i}`).join('\n') + '\n');
+  assert.ok(red(await runLints(fresh(big))).includes('B01'));
+
+  const cite = checked(world());
+  cite.edit('decisions', 'check: verified; carrier: R-002, BR-014', 'check: unverified; carrier: R-002, BR-014');
+  const cited = await runLints(fresh(cite));
+  assert.ok(red(cited).includes('C03'), JSON.stringify(red(cited)));
+  assert.strictEqual(gate.canApprove(fresh(cite)).ok, false);
+});
+
+test('a missing spec.md: the lint "docs" is red with the way out, nothing throws', async () => {
+  const w = checked(world());
+  fs.rmSync(path.join(w.repo.top, ...SPEC.split('/')));
+  const results = await runLints(fresh(w));
+  assert.deepStrictEqual(red(results), ['docs']);
+  assert.deepStrictEqual(results.docs.lines, [`${SPEC} does not exist. Create it from templates/spec.md (forgectl guide spec).`]);
+  assert.strictEqual(gate.canApprove(fresh(w)).ok, false);
+  assert.strictEqual(gate.summary(fresh(w)).what.length, 1);
+});
+
+test('change: the lint runs first and is red while an open change has no fresh impact run', async (t) => {
+  const changeimpact = require('../scripts/lib/changeimpact');
+  const w = checked(world());
+  assert.strictEqual(gate.lints(fresh(w))[0].name, 'change');
+  assert.deepStrictEqual(red(await runLints(fresh(w))), []);
+  const real = changeimpact.isFresh;
+  t.after(() => {
+    changeimpact.isFresh = real;
+  });
+  changeimpact.isFresh = () => ({ ok: false, msg: 'Change C-1 is open and has no impact run. Run forgectl change impact.' });
+  const results = await runLints(fresh(w));
+  assert.deepStrictEqual(red(results), ['change']);
+  assert.deepStrictEqual(results.change.lines, ['Change C-1 is open and has no impact run. Run forgectl change impact.']);
+  const verdict = gate.canApprove(fresh(w));
+  assert.strictEqual(verdict.ok, false);
+  assert.match(verdict.reason, /Change C-1 is open/);
+});
+
+test('committed (tier M and L): a gate document with an open change is red; tier S has no such lint', async () => {
+  const w = checked(world());
+  w.edit('spec', 'Export one month as CSV', 'Export one month as a CSV file');
+  const results = await runLints(fresh(w));
+  assert.deepStrictEqual(red(results), ['committed']);
+  assert.match(results.committed.lines[0], new RegExp(`^not committed: ${SPEC}\\. Commit the documents of this gate first`));
+  w.repo.commit('docs');
+  assert.deepStrictEqual(red(await runLints(fresh(w))), []);
+  w.repo.write('docs/domain.md', w.repo.read('docs/domain.md') + '\n');
+  assert.deepStrictEqual(red(await runLints(fresh(w))), ['committed'], 'the domain file is a gate document too');
+
+  const small = checked(smallWorld());
+  assert.deepStrictEqual(red(await runLints(fresh(small))), [], 'tier S commits its documents once, at finish');
+});
+
+test('a rule code that the last approval did not hold is a warning, not a failure', async () => {
+  const w = world();
+  const first = fresh(w);
+  store.append(first, 'playback.confirmed', { decisionsHash: 'sha256:00', tier: 'M', shape: null });
+  const older = gate.lints(first).map((lint) => lint.name).filter((name) => name !== 'L04');
+  approveFixture(first, 'spec', [SPEC, RULES_KEY], { lintSet: older });
+  const results = await runLints(fresh(w));
+  assert.deepStrictEqual(red(results), []);
+  assert.strictEqual(results.L04.ok, false);
+  assert.strictEqual(results.L04.warn, true);
+  assert.strictEqual(gate.canApprove(fresh(w)).ok, true);
+
+  const strict = world();
+  const ctx = fresh(strict);
+  store.append(ctx, 'playback.confirmed', { decisionsHash: 'sha256:00', tier: 'M', shape: null });
+  approveFixture(ctx, 'spec', [SPEC, RULES_KEY], { lintSet: gate.lints(ctx).map((lint) => lint.name) });
+  assert.deepStrictEqual(red(await runLints(fresh(strict))), ['L04'], 'a code of the approved set stays an error');
+});
+
+test('hashes: an edit of a touched rule closes the gate, an edit of another rule or of the glossary does not', () => {
+  const w = checked(world());
+  const other = '\n- BR-020 [state] An export file is kept for 30 days.\n  status: confirmed (D-001, 2026-12-05); source: user; area: invoicing\n';
+  w.repo.write('docs/domain.md', w.repo.read('docs/domain.md') + other);
+  approveFixture(fresh(w), 'spec', [SPEC, RULES_KEY]);
+  const before = live.hashKey(w.repo.top, RULES_KEY);
+  assert.match(before, /^sha256:[0-9a-f]{64}$/);
+  w.repo.write('docs/domain.md', w.repo.read('docs/domain.md').replace('kept for 30 days', 'kept for 90 days').replace('- invoice: a bill', '- invoice: one bill'));
+  assert.strictEqual(live.hashKey(w.repo.top, RULES_KEY), before);
+  const same = fresh(w).feature.control;
+  assert.deepStrictEqual(live.hashesFor(w.repo.top, same).spec, same.gates.spec.approved.hashes);
+  w.repo.write('docs/domain.md', w.repo.read('docs/domain.md').replace('Drafts are never exported.', 'Drafts are exported too.'));
+  assert.notStrictEqual(live.hashKey(w.repo.top, RULES_KEY), before);
+  const control = fresh(w).feature.control;
+  assert.notDeepStrictEqual(live.hashesFor(w.repo.top, control).spec, control.gates.spec.approved.hashes);
+  assert.strictEqual(store.lockState(fresh(w)).why, 'stale');
+});
+
+test('data targets: a target that is not local and has no answer stops the approval; excluded and accepted ones are shown', () => {
+  const w = checked(world());
+  addRemoteTarget(w);
+  const state = gate.targetState(fresh(w));
+  assert.deepStrictEqual([state.open.length, state.undecided.length, state.open[0].includes(REMOTE)], [1, 1, true]);
+  const name = state.open[0];
+  const open = gate.canApprove(fresh(w));
+  assert.strictEqual(open.ok, false);
+  assert.strictEqual(open.reason, `A target that is not local is neither accepted nor excluded: ${name}.`);
+  assert.ok(gate.summary(fresh(w)).extra.some((line) => line.startsWith('Data targets: ') && line.endsWith(`NOT DECIDED: ${name}`)));
+
+  store.append(fresh(w), 'targets.confirmed', { mapHash: 'x', open: [name.toLowerCase()], accepted: [], decision: null, unitOnly: true });
+  const excluded = gate.canApprove(fresh(w));
+  assert.deepStrictEqual([excluded.ok, excluded.reason, excluded.extras.acceptedTargets], [true, '', []]);
+  const shown = gate.summary(fresh(w));
+  assert.ok(shown.extra.some((line) => line.includes(`excluded: ${name} (integration tests not verified here)`)), shown.extra.join('\n'));
+  assert.ok(shown.notVerified.some((line) => line.includes(name)));
+  assert.deepStrictEqual(shown.weakened, []);
+
+  store.append(fresh(w), 'targets.confirmed', { mapHash: 'x', open: [name.toLowerCase()], accepted: [name.toLowerCase()], decision: 'D-009', unitOnly: false });
+  const accepted = gate.canApprove(fresh(w));
+  assert.deepStrictEqual([accepted.ok, accepted.extras.acceptedTargets], [true, [name]]);
+  assert.deepStrictEqual(gate.summary(fresh(w)).weakened, [`data target ${name} is not local and accepted (D-009)`]);
+  assert.doesNotMatch(JSON.stringify([gate.summary(fresh(w)), accepted]), /Walk-pw-771|walker/, 'names only, never a credential');
+});
+
+test('summary: the contract shape, at most 34 lines, the lists of the sample', () => {
+  const w = checked(world());
+  const s = gate.summary(fresh(w));
+  assert.deepStrictEqual(Object.keys(s).sort(), ['extra', 'notVerified', 'sourcesNotChecked', 'veto', 'weakened', 'what']);
+  for (const key of Object.keys(s)) assert.ok(Array.isArray(s[key]) && s[key].every((line) => typeof line === 'string' && !line.includes('\n')), key);
+  assert.ok(s.what.length <= 3 && s.extra.length <= 20);
+  assert.ok(s.what.length + s.extra.length + s.sourcesNotChecked.length + s.weakened.length + s.notVerified.length + s.veto.length <= 34);
+  assert.match(s.what[0], /size M, depth standard\. Gates after this: design, plan, m<N>, finish$/);
+  assert.strictEqual(s.what[1], `Read: ${SPEC} (73 prose lines, 5 tables)`);
+  assert.strictEqual(s.what[2], 'Requirements 5, criteria 12');
+  const extra = s.extra.join('\n');
+  assert.match(extra, /^Rules: BR-014 new, BR-015 relied on, BR-016 new, BR-017 new\. Edge rows 11, abuse rows 4, 9 unlisted state pairs rejected\.$/m);
+  assert.match(extra, /^Please check these values: BR-014\.2 /m);
+  assert.match(extra, /^Read by Claude, not checked by a script: FIN-1234 description 2026-12-01$/m);
+  assert.match(extra, /^Accepted without evidence: D-005 .*, D-006 /m);
+  assert.match(extra, /^Conflicts you decided: D-002 Are voided invoices exported$/m);
+  assert.match(extra, /^Taken from sources, not asked: D-004 /m);
+  assert.match(extra, /^Accepted risks: D-007 /m);
+  assert.match(extra, /^Open assumptions: A-001 /m);
+  assert.match(extra, /^Not yet specified: N-001 .* \(owner: compliance officer, due: plan\)$/m);
+  assert.match(extra, /^Checked by: spec-checker \(1 run\), attacker \(1 run\)$/m);
+  assert.doesNotMatch(extra, /^Changed since you last saw it/m, 'first proposal');
+  assert.deepStrictEqual(s.sourcesNotChecked, ['domain (2 rules)', 'code (2 rules)', 'ticket (2 rules)']);
+  assert.deepStrictEqual(s.veto, ['D-008 Rollout']);
+  assert.match(s.notVerified[0], /^nothing was run\. A green spec says the documents are consistent, not that the rules are right\.$/);
+  assert.ok(s.extra.every((line) => line.length <= 200));
+});
+
+test('summary: a manual criterion is counted with its reason; an empty list gives no line', () => {
+  const w = checked(world());
+  w.edit('spec', '- AC-005.1:', '- AC-005.1 [manual: no test tool for the audit screen]:');
+  assert.strictEqual(gate.summary(fresh(w)).what[2], 'Requirements 5, criteria 12 (1 manual: AC-005.1 no test tool for the audit screen)');
+  const small = gate.summary(fresh(checked(smallWorld())));
+  assert.ok(!small.extra.some((line) => /^(Accepted risks|Open assumptions|Not yet specified|Conflicts you decided):/.test(line)), small.extra.join('\n'));
+  assert.deepStrictEqual(small.veto, []);
+});
+
+test('propose spec with the real module: the proposal is saved with the rule codes and names the changed IDs the second time', async () => {
+  const w = checked(world());
+  const first = await proposeSpec(w);
+  assert.strictEqual(first.code, 0, first.lines.join('\n'));
+  assert.ok(first.lines.length <= 40, `${first.lines.length} lines`);
+  assert.match(first.lines[0], /^PROPOSAL spec {2}feature fin-1234-invoice-export {2}tier M {2}\(proposal 1 for this gate\)$/);
+  assert.ok(first.lines.includes('Veto list (O3): D-008 Rollout'));
+  assert.ok(first.lines.includes('Weakened: none'));
+  assert.strictEqual(first.lines[first.lines.length - 1], 'To approve, the user types alone on one line:  /forge:approve spec');
+  const event = store.lastEvent(first.ctx, 'gate.proposed');
+  assert.deepStrictEqual(Object.keys(event.data.hashes), [SPEC, RULES_KEY]);
+  assert.deepStrictEqual(event.data.lintSet, gate.lints(fresh(w)).map((lint) => lint.name));
+  assert.ok(event.data.lintSet.includes('L42') && event.data.lintSet.includes('T10'));
+
+  w.edit('spec', 'Voided invoices\n', 'Voided and cancelled invoices\n');
+  w.repo.commit('docs 2');
+  const second = await proposeSpec(w);
+  assert.strictEqual(second.code, 0, second.lines.join('\n'));
+  assert.ok(second.lines.some((line) => /^Changed since you last saw it: R-002 .* \(text\)$/.test(line)), second.lines.join('\n'));
+  assert.ok(second.lines.length <= 40);
+});
+
+test('propose spec through the real CLI: a red lint refuses with P06 and names the rule codes', () => {
+  const w = world();
+  const run = forgectl(w, ['propose', 'spec']);
+  assert.strictEqual(run.code, 1, run.out + run.err);
+  assert.match(run.out, /^REFUSED P06: lint failed: L03, L04\. Fix and propose again\. Log: /m);
+  assert.strictEqual(store.lastEvent(fresh(w), 'gate.proposed'), null);
+});
+
+test('tier S: the plan part is linted, the summary adds the plan lines, the gate after spec is finish', async () => {
+  const bare = checked(world({ tier: 'S', ticket: null }));
+  assert.deepStrictEqual(red(await runLints(fresh(bare))), ['P3', 'P4'], 'the sample has no verify block and no coverage row');
+  const w = checked(smallWorld());
+  assert.deepStrictEqual(red(await runLints(fresh(w))), []);
+  assert.ok(!fs.existsSync(path.join(w.repo.top, 'docs', mutations.FEATURE, 'decisions.md')), 'tier S has one document');
+  assert.deepStrictEqual(gate.documents(fresh(w)).map((doc) => doc.key || doc.path), [SPEC, 'docs/domain.md#rules:BR-015']);
+  const s = gate.summary(fresh(w));
+  assert.match(s.what[0], /size S, depth standard\. Gates after this: finish$/);
+  assert.ok(s.extra.some((line) => /^Plan tasks: 1 \(T-001\)$/.test(line)), s.extra.join('\n'));
+  assert.ok(s.extra.some((line) => /^Plan verify: task /.test(line)));
+  const can = gate.canApprove(fresh(w));
+  assert.deepStrictEqual([can.ok, can.extras.tier, can.extras.gates, can.extras.ui], [true, 'S', ['finish'], false]);
+});
+
+test('extras.ui is true only when the UI track of tier M or L was started', () => {
+  const w = checked(world());
+  const ctx = fresh(w);
+  ctx.feature.control.extra = { ui: { mode: 'M-existing' } };
+  assert.strictEqual(gate.canApprove(ctx).extras.ui, true);
+  ctx.feature.control.extra = { ui: { mode: 'none' } };
+  assert.strictEqual(gate.canApprove(ctx).extras.ui, false);
+  ctx.feature.control.extra = { ui: { mode: 'S-text' } };
+  assert.strictEqual(gate.canApprove(ctx).extras.ui, false);
+});
+
+test('scenario s-rounding: check, arm, one document, lint, propose through the real CLI (tier S, 2 gates, no decisions.md)', () => {
+  const { makeRepo } = require('./helpers/repo');
+  const { touchAlive } = require('./helpers/store');
+  const code = fs.readFileSync(path.join(mutations.SAMPLE, 'src', 'Reports', 'ReportBuilder.cs'), 'utf8');
+  const repo = makeRepo({ files: { 'src/Reports/ReportBuilder.cs': code, 'docs/domain.md': mutations.base().domain } });
+  const w = { repo };
+  worlds.push(w);
+  const shape = 'features=1,req=1,areas=1,data=none,contract=none,component=no,ui=none,routes=no,tags=money';
+  touchAlive(repo);
+  const check = forgectl(w, ['intake', 'check', '--shape', shape, '--title', 'VAT rounding per line']);
+  assert.strictEqual(check.code, 0, check.out + check.err);
+  const next = check.lines.find((line) => line.startsWith('next'));
+  assert.match(next, /forgectl intake arm --slug \S+ --title "VAT rounding per line" --tier S --depth standard /);
+  const slug = /--slug (\S+)/.exec(next)[1];
+  const arm = forgectl(w, ['intake', 'arm', '--slug', slug, '--title', 'VAT rounding per line', '--tier', 'S', '--depth', 'standard', '--shape', shape]);
+  assert.strictEqual(arm.code, 0, arm.out + arm.err);
+  assert.ok(arm.lines.some((line) => /^gates\s+spec, finish$/.test(line)), arm.out);
+  touchAlive(repo);
+
+  const spec = fs.readFileSync(path.join(__dirname, 'fixtures', '03-intake-discover-spec', 'sample-s', 'spec.md'), 'utf8');
+  repo.write(`docs/${slug}/spec.md`, spec.slice(0, spec.indexOf('## Plan')) + PLAN_PART);
+  const red = forgectl(w, ['propose', 'spec']);
+  assert.strictEqual(red.code, 1, red.out);
+  assert.match(red.out, /^REFUSED P06: lint failed: L04\. /m);
+
+  const ctx = fresh(w);
+  for (const role of ['spec-checker', 'attacker']) store.append(ctx, 'agent.stopped', { role, task: null, status: 'done', blocked: false });
+  const all = forgectl(w, ['lint', 'all']);
+  assert.strictEqual(all.code, 0, all.out + all.err);
+  const proposed = forgectl(w, ['propose', 'spec']);
+  assert.strictEqual(proposed.code, 0, proposed.out + proposed.err);
+  assert.ok(proposed.lines.length <= 40);
+  assert.match(proposed.out, new RegExp(`^PROPOSAL spec {2}feature ${slug} {2}tier S `, 'm'));
+  assert.match(proposed.out, /^What it is: Spec "VAT rounding per line" \(\S+\): size S, depth standard\. Gates after this: finish$/m);
+  assert.match(proposed.out, /^Plan tasks: 1 \(T-001\)$/m);
+  assert.match(proposed.out, /^Changed outside docs: none$/m);
+  assert.ok(!fs.existsSync(path.join(repo.top, 'docs', slug, 'decisions.md')));
+  const event = store.lastEvent(fresh(w), 'gate.proposed');
+  assert.deepStrictEqual(Object.keys(event.data.hashes), [`docs/${slug}/spec.md`, 'docs/domain.md#rules:BR-015']);
+  assert.ok(!event.data.lintSet.includes('committed') && event.data.lintSet.includes('P3'));
+});

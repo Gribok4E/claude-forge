@@ -1,0 +1,10 @@
+{
+  "terms": ["acme-billing","Acme.Billing","InvoiceLedger","tbl_InvLedger","jsmith","api","src"],
+  "samples": [
+    {"kind":"lesson","text":"[build] when a file is read as text, do state the encoding UTF-8 and add a test with other letters"},
+    {"kind":"lesson","text":"[design] when a hash is stored, do use SHA-256 and write dates as ISO-8601"},
+    {"kind":"lesson","text":"[build] when the build prints CS-8618 or NU-1605, do fix the cause in the code"},
+    {"kind":"lesson","text":"[design] when an api returns a list, do add paging and an order"},
+    {"kind":"lesson","text":"[build] when two test projects share one database, do give each its own database name"}
+  ]
+}

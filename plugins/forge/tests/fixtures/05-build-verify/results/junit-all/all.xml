@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="AC-001.1 adds two numbers" time="0.000256" classname="test" file="/work/junit/t/a.test.js"/>
+	<testcase name="AC-001.2 rejects a negative amount &lt;b> &amp; &quot;q&quot;" time="0.000324" classname="test" file="/work/junit/t/a.test.js" failure="Expected values to be strictly equal:&#10;&#10;1 !== 2&#10;">
+		<failure type="testCodeFailure" message="Expected values to be strictly equal:&#10;&#10;1 !== 2">
+[Error [ERR_TEST_FAILURE]: Expected values to be strictly equal:
+
+1 !== 2
+] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.&lt;anonymous> (/work/junit/t/a.test.js:4:69)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+}
+		</failure>
+	</testcase>
+	<testcase name="AC-002.1 skipped by flag" time="0.000033" classname="test" file="/work/junit/t/a.test.js">
+		<skipped type="skipped" message="not ready"/>
+	</testcase>
+	<testcase name="AC-002.2 todo item" time="0.000057" classname="test" file="/work/junit/t/a.test.js" failure="todo body">
+		<skipped type="todo" message="true"/>
+		<failure type="testCodeFailure" message="todo body">
+[Error [ERR_TEST_FAILURE]: todo body] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: todo body
+      at TestContext.&lt;anonymous> (/work/junit/t/a.test.js:6:59)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: 'fail',
+    diff: 'simple'
+  }
+}
+		</failure>
+	</testcase>
+	<testsuite name="group one" time="0.000520" disabled="0" errors="0" tests="2" failures="1" skipped="0" timestamp="2026-12-05T18:12:06.909Z" hostname="host">
+		<testcase name="AC-003.1 nested pass" time="0.000353" classname="group one" file="/work/junit/t/a.test.js"/>
+		<testcase name="AC-003.2 nested fail" time="0.000050" classname="group one" file="/work/junit/t/a.test.js" failure="boom ]]> end">
+			<failure type="testCodeFailure" message="boom ]]> end">
+Error [ERR_TEST_FAILURE]: boom ]]> end
+    at async Promise.all (index 0) {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: Error: boom ]]> end
+      at TestContext.&lt;anonymous> (/work/junit/t/a.test.js:9:46)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1905:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+}
+			</failure>
+		</testcase>
+	</testsuite>
+	<!-- tests 6 -->
+	<!-- suites 1 -->
+	<!-- pass 2 -->
+	<!-- fail 2 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 1 -->
+	<!-- todo 1 -->
+	<!-- duration_ms 78.996875 -->
+</testsuites>

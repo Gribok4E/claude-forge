@@ -1,0 +1,198 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const proc = require('./proc');
+
+const DEFAULT_TIMEOUT_MS = 20 * 60 * 1000;
+const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
+const MAX_WALK = 50000;
+const MAX_DEPTH = 12;
+const SKIP_DIRS = new Set(['.git', 'node_modules']);
+const LAUNCHER = /^dev(\.(cmd|bat|sh|ps1))?$/i;
+const FORMAT_BY_EXT = { '.trx': 'trx', '.xml': 'junit' };
+
+// #region Run
+
+function programOf(word, cwd) {
+  const relative = /[\\/]/.test(word) && !path.isAbsolute(word);
+  return relative ? path.resolve(cwd, word) : word;
+}
+
+function lineEnv(opts) {
+  return Object.assign({}, opts.env, {
+    FORGE: '1',
+    FORGE_SCOPE: opts.scope || '',
+    FORGE_TASK: opts.task || '',
+    FORGE_RESULTS_DIR: opts.resultsDir || '',
+  });
+}
+
+function notStarted(startedMs, message) {
+  return { exit: 127, signal: null, timedOut: false, seconds: 0, startedMs, error: message };
+}
+
+function lastLine(text) {
+  const lines = String(text || '').trim().split(/\r?\n/);
+  return lines[lines.length - 1] || '';
+}
+
+function errorOf(r, timeoutMs) {
+  if (r.timedOut) return `timeout after ${Math.round(timeoutMs / 1000)} s`;
+  if (r.code === 127) return lastLine(r.stderr) || 'the command could not start';
+  return null;
+}
+
+/**
+ * Run one verify line without a shell: runLine(argv, { cwd, env, resultsDir, logFile, scope, task, timeoutMs })
+ * -> { exit, signal, timedOut, seconds, startedMs, error }. Never throws. exit 124 = timeout, 127 = could not start.
+ */
+async function runLine(argv, options) {
+  const opts = options || {};
+  const startedMs = Date.now();
+  try {
+    if (!Array.isArray(argv) || argv.length === 0 || typeof argv[0] !== 'string' || argv[0] === '') return notStarted(startedMs, 'empty command');
+    const cwd = opts.cwd || process.cwd();
+    const timeoutMs = opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS;
+    if (opts.resultsDir) fs.mkdirSync(opts.resultsDir, { recursive: true });
+    if (opts.logFile) {
+      fs.mkdirSync(path.dirname(opts.logFile), { recursive: true });
+      fs.appendFileSync(opts.logFile, `$ ${argv.join(' ')}\n`);
+    }
+    const r = await proc.runAsync(programOf(argv[0], cwd), argv.slice(1), {
+      cwd, env: lineEnv(opts), logFile: opts.logFile, timeoutMs, maxBuffer: MAX_OUTPUT_BYTES,
+    });
+    const error = errorOf(r, timeoutMs);
+    if (opts.logFile) fs.appendFileSync(opts.logFile, `\n[exit ${r.code}${error ? ': ' + error : ''}]\n`);
+    return { exit: r.code, signal: r.signal, timedOut: r.timedOut, seconds: Math.round(r.durationMs / 100) / 10, startedMs, error };
+  } catch (err) {
+    return notStarted(startedMs, err.message);
+  }
+}
+
+/** The launcher verb of a line ('./dev e2e --repeat 3' -> 'e2e'), or null when the line does not start the launcher. */
+function verbOf(argv) {
+  if (!Array.isArray(argv) || argv.length < 2) return null;
+  if (!LAUNCHER.test(path.basename(String(argv[0]).replace(/\\/g, '/')))) return null;
+  const verb = argv.slice(1).find((word) => !String(word).startsWith('-'));
+  return verb === undefined ? null : String(verb);
+}
+
+// #endregion
+
+// #region Result files
+
+/** A glob as a RegExp over a '/' path: '**' crosses folders, '*' and '?' stay inside one name. */
+function globToRegExp(glob) {
+  let source = '';
+  const text = String(glob).replace(/\\/g, '/').replace(/^\.\//, '');
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '*' && text[i + 1] === '*') {
+      const slash = text[i + 2] === '/';
+      source += slash ? '(?:.*/)?' : '.*';
+      i += slash ? 2 : 1;
+    } else if (ch === '*') {
+      source += '[^/]*';
+    } else if (ch === '?') {
+      source += '[^/]';
+    } else {
+      source += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${source}$`, process.platform === 'win32' ? 'i' : '');
+}
+
+function staticPrefix(glob) {
+  const parts = String(glob).replace(/\\/g, '/').replace(/^\.\//, '').split('/');
+  const fixed = [];
+  for (const part of parts.slice(0, -1)) {
+    if (/[*?]/.test(part)) break;
+    fixed.push(part);
+  }
+  return fixed;
+}
+
+function walk(root, relPrefix, depth, state, out) {
+  if (depth > MAX_DEPTH || state.seen > MAX_WALK) return;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch (err) {
+    return;
+  }
+  for (const entry of entries) {
+    state.seen += 1;
+    const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name)) walk(path.join(root, entry.name), rel, depth + 1, state, out);
+    } else if (entry.isFile()) {
+      out.push(rel);
+    }
+  }
+}
+
+function filesUnder(root, relPrefix) {
+  const out = [];
+  walk(root, relPrefix, 0, { seen: 0 }, out);
+  return out;
+}
+
+function parseResultsLine(line) {
+  const m = /^(.*\S)\s+(trx|junit)$/.exec(String(line).trim());
+  if (!m) return null;
+  const glob = m[1].replace(/\\/g, '/');
+  if (path.isAbsolute(glob) || /^[A-Za-z]:/.test(glob) || glob.split('/').includes('..')) return null;
+  return { glob, format: m[2] };
+}
+
+function writtenSince(file, sinceMs) {
+  try {
+    const stat = fs.statSync(file);
+    return stat.isFile() && stat.mtimeMs >= Math.floor((sinceMs || 0) / 1000) * 1000;
+  } catch (err) {
+    return false;
+  }
+}
+
+function real(file) {
+  try {
+    return fs.realpathSync(file);
+  } catch (err) {
+    return path.resolve(file);
+  }
+}
+
+/**
+ * Result files of one line: collectResults(contract, { cwd, resultsDir, sinceMs }) -> [{ path, format }].
+ * A file counts when it matches a "results" glob of the contract (under cwd) or lies in resultsDir (.trx, .xml), and was written after sinceMs.
+ */
+function collectResults(contract, options) {
+  const opts = options || {};
+  const verify = (contract && contract.verify) || contract || {};
+  const found = new Map();
+  const add = (file, format) => {
+    if (!writtenSince(file, opts.sinceMs)) return;
+    const key = real(file);
+    if (!found.has(key)) found.set(key, { path: file, format });
+  };
+  if (opts.resultsDir) {
+    for (const rel of filesUnder(opts.resultsDir, '')) {
+      const format = FORMAT_BY_EXT[path.extname(rel).toLowerCase()];
+      if (format) add(path.join(opts.resultsDir, ...rel.split('/')), format);
+    }
+  }
+  for (const line of Array.isArray(verify.results) ? verify.results : []) {
+    const rule = parseResultsLine(line);
+    if (!rule || !opts.cwd) continue;
+    const fixed = staticPrefix(rule.glob);
+    const test = globToRegExp(rule.glob);
+    for (const rel of filesUnder(path.join(opts.cwd, ...fixed), fixed.join('/'))) {
+      if (test.test(rel)) add(path.join(opts.cwd, ...rel.split('/')), rule.format);
+    }
+  }
+  return [...found.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+// #endregion
+
+module.exports = { runLine, verbOf, collectResults, globToRegExp, DEFAULT_TIMEOUT_MS };

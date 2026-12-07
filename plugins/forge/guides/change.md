@@ -1,0 +1,20 @@
+Used by: `/forge:change <text>` in tier S, M and L, when an approved document must change
+Reads: the text the user typed (it is in the skill message), `decisions.md`, the approved documents
+Exit: forgectl change status
+
+1. Add a row to the log of `decisions.md` (tier S: the part "Decisions" of `spec.md`): the next `D-nnn`, kind, state `decided`, the date of today, origin `change`. The answer holds the words of the user, unchanged. Business questions go to the user first (`forgectl guide asking`).
+2. Run `forgectl change open D-nnn`. It prints the approved gates and the documents you may edit.
+3. Edit the documents from the top down: `spec.md`, then `design.md`, then `plan.md`. Change only what the request needs. Do not edit code: it stays locked.
+4. Commit the documents (tier M and L): `git add docs/<feature>` and `git commit -m "docs(<feature>): change D-nnn"`.
+5. Run `forgectl change impact`. Read the whole list. It names the changed IDs, the tasks and milestones whose proof is out of date, the frozen tests to rewrite and the gates to approve again.
+6. For each gate of the last line, in the printed order: run `forgectl propose <gate>`, show the summary, stop. The summary shows only the delta. The user types `/forge:approve <gate>`. A document edited after the impact run: run `forgectl change impact` again first, the gate asks for it.
+7. Run `forgectl change status`. It must print `closed`. Then run `forgectl next`.
+8. After the approvals do what the impact list named: `forgectl task reopen-test <file> --reason "D-nnn"` for each frozen test, then each affected task again through red and green. A new AC needs a coverage row and a task. An affected milestone is verified again. You write `test-guide.md` and the request file again. A script writes `verify.md`.
+
+Cases:
+- An edit made by mistake: `forgectl change revert <file>` writes the approved text back (`spec.md`, `design.md` or `plan.md`; for `plan.md` only the part above the marker). No change record is needed.
+- Only task cards below the marker of `plan.md` change: no gate closes and no change record is needed.
+- Nothing is approved yet: edit the document and propose it. `forgectl change open` refuses.
+- The change needs more than tier S allows (a data change, a contract, a second component, more than 12 AC): ask the user, then run `forgectl change tier M`. A lower tier is not possible in a running feature.
+- Program documents (tier L): do steps 1 to 6 on the program branch with the gate `product`.
+- One change at a time. A second `/forge:change` waits until `forgectl change status` prints `closed`.

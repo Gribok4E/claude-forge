@@ -1,0 +1,18 @@
+<testsuites id="" name="" tests="3" failures="1" skipped="1" errors="0" time="12.5">
+<testsuite name="flow.spec.ts" timestamp="2026-12-05T18:00:00.000Z" hostname="chromium" tests="3" failures="1" skipped="1" time="11.9" errors="0">
+<testcase name="AC-020.1 login works" classname="flow.spec.ts" time="5.2">
+<failure message="flow.spec.ts:3:1 AC-020.1 login works" type="FAILURE">
+<![CDATA[  [chromium] › flow.spec.ts:3:1 › AC-020.1 login works
+
+    Error: Timed out 5000ms waiting for expect(locator).toBeVisible()
+]]>
+</failure>
+</testcase>
+<testcase name="AC-020.1 login works" classname="flow.spec.ts" time="1.1">
+</testcase>
+<testcase name="AC-020.2 logout" classname="flow.spec.ts" time="0">
+<skipped>
+</skipped>
+</testcase>
+</testsuite>
+</testsuites>

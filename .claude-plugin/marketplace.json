@@ -1,0 +1,12 @@
+{
+  "name": "forge",
+  "description": "Forge: one command from idea to a branch that is ready for a pull request.",
+  "owner": { "name": "Gribok4E" },
+  "plugins": [
+    {
+      "name": "forge",
+      "source": "./plugins/forge",
+      "description": "Interview, spec, design, plan, build with tests, review and verification, behind a hard gate."
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "Edit": { "tool_name": "Edit", "tool_input": { "file_path": "{{top}}/src/app.cs", "old_string": "a", "new_string": "b" } },
+  "Write": { "tool_name": "Write", "tool_input": { "file_path": "{{top}}/src/new.cs", "content": "class New {}" } },
+  "MultiEdit": { "tool_name": "MultiEdit", "tool_input": { "file_path": "{{top}}/src/app.cs", "edits": [{ "old_string": "a", "new_string": "b" }] } },
+  "NotebookEdit": { "tool_name": "NotebookEdit", "tool_input": { "notebook_path": "{{top}}/notebooks/data.ipynb", "new_source": "print(1)" } },
+  "WriteDoc": { "tool_name": "Write", "tool_input": { "file_path": "{{top}}/docs/feat/spec.md", "content": "# Spec" } },
+  "McpRelative": { "tool_name": "mcp__files__write_file", "tool_input": { "path": "src/app.cs", "content": "x" } },
+  "McpRelativeDoc": { "tool_name": "mcp__files__write_file", "tool_input": { "path": "docs/feat/design.md", "content": "x" } },
+  "McpNoPath": { "tool_name": "mcp__serena__replace_symbol_body", "tool_input": { "name_path": "App/Run", "body": "return 1;" } },
+  "McpMove": { "tool_name": "mcp__files__move_file", "tool_input": { "source": "docs/feat/spec.md", "destination": "src/spec.cs" } },
+  "McpRemote": { "tool_name": "mcp__github__create_or_update_file", "tool_input": { "owner": "o", "repo": "r", "path": "src/app.cs", "content": "x" } },
+  "McpShell": { "tool_name": "mcp__ide__execute_terminal_command", "tool_input": { "command": "ls" } }
+}

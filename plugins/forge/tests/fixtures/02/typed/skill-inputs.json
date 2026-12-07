@@ -1,0 +1,27 @@
+{
+  "inputs": {
+    "approve": { "hook_event_name": "PreSkillShellCommand", "command_name": "forge:approve", "invoked_by": "user", "session_id": "{{session}}", "prompt_id": "p-approve-1", "permission_mode": "default", "cwd": "{{cwd}}", "tool_name": "Bash", "tool_input": { "command": "node \"{{root}}/scripts/typed.js\" approve --session \"{{session}}\" spec" } },
+    "pause": { "hook_event_name": "PreSkillShellCommand", "command_name": "forge:pause", "invoked_by": "user", "session_id": "{{session}}", "prompt_id": "p-pause-1", "permission_mode": "default", "cwd": "{{cwd}}", "tool_name": "Bash", "tool_input": { "command": "node \"{{root}}/scripts/typed.js\" pause --session \"{{session}}\" " } },
+    "lessons": { "hook_event_name": "PreSkillShellCommand", "command_name": "forge:lessons", "invoked_by": "user", "session_id": "{{session}}", "prompt_id": "p-lessons-1", "permission_mode": "default", "cwd": "{{cwd}}", "tool_name": "Bash", "tool_input": { "command": "node \"{{root}}/scripts/typed.js\" lessons --session \"{{session}}\" accept 14 16" } },
+    "byClaude": { "hook_event_name": "PreSkillShellCommand", "command_name": "forge:approve", "invoked_by": "claude", "session_id": "{{session}}", "prompt_id": "p-claude-1", "permission_mode": "default", "cwd": "{{cwd}}", "tool_name": "Bash", "tool_input": { "command": "node \"{{root}}/scripts/typed.js\" approve --session \"{{session}}\" spec" } },
+    "byOther": { "hook_event_name": "PreSkillShellCommand", "command_name": "forge:approve", "invoked_by": "other", "session_id": "{{session}}", "prompt_id": "p-other-1", "permission_mode": "default", "cwd": "{{cwd}}", "tool_name": "Bash", "tool_input": { "command": "node \"{{root}}/scripts/typed.js\" approve --session \"{{session}}\" spec" } },
+    "noInvoker": { "hook_event_name": "PreSkillShellCommand", "command_name": "forge:approve", "session_id": "{{session}}", "prompt_id": "p-none-1", "permission_mode": "default", "cwd": "{{cwd}}", "tool_name": "Bash", "tool_input": { "command": "node \"{{root}}/scripts/typed.js\" approve --session \"{{session}}\" spec" } },
+    "otherPlugin": { "hook_event_name": "PreSkillShellCommand", "command_name": "other:deploy", "invoked_by": "user", "session_id": "{{session}}", "prompt_id": "p-deploy-1", "permission_mode": "default", "cwd": "{{cwd}}", "tool_name": "Bash", "tool_input": { "command": "node \"/opt/other/run.js\" now" } },
+    "forgeEntry": { "hook_event_name": "PreSkillShellCommand", "command_name": "forge:start", "invoked_by": "user", "session_id": "{{session}}", "prompt_id": "p-start-1", "permission_mode": "plan", "cwd": "{{cwd}}", "tool_name": "Bash", "tool_input": { "command": "forgectl entry start --session {{session}} --stdin <<'FORGE_EOF'\nadd an export\nFORGE_EOF" } },
+    "otherForm": { "hook_event_name": "PreSkillShellCommand", "command_name": "forge:approve", "invoked_by": "claude", "session_id": "{{session}}", "prompt_id": "p-form-1", "permission_mode": "default", "cwd": "{{cwd}}", "tool_name": "Bash", "tool_input": { "command": "cd /tmp && node \"{{root}}/scripts/typed.js\" approve --session \"{{session}}\" spec" } }
+  },
+  "badTails": [
+    "the user's export",
+    "[build] when a test needs the clock",
+    "spec; rm -rf .",
+    "$(whoami)",
+    "spec > out.txt",
+    "spec && echo done",
+    "spec\nrm x",
+    "`id`",
+    "a b c d e f g h i j",
+    "this-word-is-much-longer-than-forty-characters-in-total"
+  ],
+  "goodTails": ["spec", "M1", "ui-kit", "L-3fa2c1 S-13", "accept 14 16", ""],
+  "typedTokens": { "bad": ["de;sign", "a/b", "x y", "$HOME"], "twoGates": ["spec", "design"] }
+}

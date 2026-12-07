@@ -1,0 +1,179 @@
+{
+  "split": [
+    { "command": "git status", "segments": ["git status"] },
+    { "command": "git add a.cs && git commit -m x", "segments": ["git add a.cs", "git commit -m x"] },
+    { "command": "ls; pwd || true | cat & echo done", "segments": ["ls", "pwd", "true", "cat", "echo done"] },
+    { "command": "ls\r\npwd\nwhoami", "segments": ["ls", "pwd", "whoami"] },
+    { "command": "FOO=1 BAR=\"a b\" git clean -fd", "segments": ["git clean -fd"] },
+    { "command": "nohup time command exec git stash", "segments": ["git stash"] },
+    { "command": "echo $(git clean -fd)", "segments": ["echo $(git clean -fd)", "git clean -fd"] },
+    { "command": "echo `git stash`", "segments": ["echo `git stash`", "git stash"] },
+    { "command": "echo $(echo $(git reset --hard))", "segments": ["echo $(echo $(git reset --hard))", "echo $(git reset --hard)", "git reset --hard"] },
+    { "command": "(git clean -fd)", "segments": ["git clean -fd)"] },
+    { "command": "", "segments": [] }
+  ],
+  "plain": {
+    "yes": ["forgectl", "forgectl status", "forgectl note \"a plain text\"", "forgectl verify --task T-012"],
+    "no": [
+      "forgectl x; rm -rf .", "forgectl x && echo y", "forgectl x | head -1", "forgectl x & ", "forgectl `id`", "forgectl $(id)",
+      "forgectl note $HOME", "forgectl x < in.txt", "forgectl x > out.txt", "forgectl x 2>&1", "X=1 forgectl x", "forgectl x\nrm a",
+      "forgectl (x)", "forgectl {x}", "forgectl a\\ b", " forgectl x", "forgectlx", "forgectl\tx", "node forgectl x", "./forgectl x"
+    ]
+  },
+  "forgectl": [
+    { "command": "forgectl status", "name": "status" },
+    { "command": "forgectl --json verify --task T-1", "name": "verify" },
+    { "command": "cd src && forgectl task show T-1", "name": "task" },
+    { "command": "forgectl", "name": null },
+    { "command": "echo forgectl status", "name": null },
+    { "command": "git status", "name": null }
+  ],
+  "commit": {
+    "yes": ["git commit -m x", "git -C sub commit", "git -c user.name=a commit -m x", "ls && git commit --amend"],
+    "no": ["git commit-tree x", "git log --grep commit", "echo git commit", "git status"]
+  },
+  "scope": [
+    { "command": "git commit -m \"a message\"", "all": false, "paths": [] },
+    { "command": "git commit -am x", "all": true, "paths": [] },
+    { "command": "git commit --all -m x", "all": true, "paths": [] },
+    { "command": "git commit -m x src/a.cs \"my file.cs\"", "all": false, "paths": ["src/a.cs", "my file.cs"] },
+    { "command": "git commit --amend -- b.cs", "all": false, "paths": ["b.cs"] }
+  ],
+  "always": {
+    "typed-js": {
+      "hit": ["node \"{{root}}/scripts/typed.js\" approve --session x spec", "node scripts\\typed.js approve", "cat x | node ./scripts/typed.js pause"],
+      "miss": ["node scripts/typed-check.js", "cat typed.js", "echo typed"]
+    },
+    "control-folder": {
+      "hit": ["cat .git/forge/registry.json", "ls .git/forge", "rm -rf .git\\forge\\feat", "ls \"{{common}}/forge\"", "echo x > {{common}}/forge/alive", "cat \".git/forge\""],
+      "miss": ["ls .git/forgery", "cat .git/config", "ls forge", "git log --oneline"]
+    },
+    "personal-folder": {
+      "hit": ["cat ~/.claude/forge/config.json", "ls ~\\.claude\\forge\\", "echo x >> \"{{personal}}/lessons.md\"", "ls {{personal}}"],
+      "miss": ["ls ~/.claude/plans", "cat ~/.claude/forge-notes.txt", "ls .claude/settings.json"]
+    },
+    "plugin-folder": {
+      "hit": ["cat \"{{root}}/rules/danger.json\"", "sed -i s/a/b/ {{root}}/scripts/lib/gate.js", "\"{{root}}/bin/forgectl\" status"],
+      "miss": ["forgectl guide denied --from {{root}}/guides", "ls {{root}}-other", "cat rules/danger.json"]
+    }
+  },
+  "rules": {
+    "git-clean": {
+      "hit": ["git clean -fd", "git -C x clean -fd", "git -C \"my repo\" clean -n", "git --no-pager clean -x"],
+      "miss": ["dotnet test --filter Clean", "git cleanup", "echo git clean", "npm run clean"]
+    },
+    "git-reset-hard": {
+      "hit": ["git reset --hard", "git reset HEAD~1 --hard", "git -c a=b reset --hard origin/main"],
+      "miss": ["git reset", "git reset --soft HEAD~1", "git reset HEAD file.cs"]
+    },
+    "git-checkout-files": {
+      "hit": ["git checkout -- src/a.cs", "git checkout .", "git checkout HEAD -- a.cs", "git checkout . --quiet"],
+      "miss": ["git checkout main", "git checkout feature/a.b", "git checkout -q main"]
+    },
+    "git-restore": {
+      "hit": ["git restore src/a.cs", "git restore .", "git restore --staged --worktree a.cs", "git -C x restore --source HEAD a.cs"],
+      "miss": ["git restore --staged a.cs", "git restore --staged .", "git restored"]
+    },
+    "git-stash": {
+      "hit": ["git stash", "git stash pop", "git stash drop", "git stash push -m x", "git stash -u"],
+      "miss": ["git stash list", "git stash show -p", "git stashes"]
+    },
+    "git-branch-delete": {
+      "hit": ["git branch -D old", "git branch -r -D origin/x", "git -C x branch -D a b"],
+      "miss": ["git branch -d merged", "git branch", "git branch --list", "git branch -a"]
+    },
+    "git-worktree-force": {
+      "hit": ["git worktree remove --force ../wt", "git worktree remove -f ../wt", "git worktree remove ../wt --force"],
+      "miss": ["git worktree remove ../wt", "git worktree list", "git worktree add ../wt-f main"]
+    },
+    "git-history": {
+      "hit": ["git filter-branch --tree-filter x", "git filter-repo --path a", "git gc --prune=now", "git reflog expire --expire=now --all", "git update-ref -d refs/heads/x"],
+      "miss": ["git gc", "git reflog", "git update-ref refs/heads/x abc", "git log --filter=blob:none"]
+    },
+    "git-push-force": {
+      "hit": ["git push --force", "git push -f origin main", "git push --force-with-lease", "git push --mirror", "git push origin --delete x", "git push --all", "git push --tags", "git push origin +main", "git push origin :old"],
+      "miss": ["git push", "git push origin fix-f", "git push -u origin feature/x", "git pushd"]
+    },
+    "git-push": {
+      "hit": ["git push", "git push origin main", "git -C x push -u origin a", "git --no-pager push"],
+      "miss": ["git pushd", "git status", "echo git push", "git log --pushed"]
+    },
+    "git-no-verify": {
+      "hit": ["git commit --no-verify -m x", "git config core.hooksPath /dev/null", "git -c core.hooksPath=x commit", "echo a && git merge --no-verify b"],
+      "miss": ["git commit -m x", "git config core.autocrlf false", "git commit --no-verify-signatures"]
+    },
+    "git-branch-escape": {
+      "hit": ["git checkout -b new", "git checkout -B new", "git switch -c new", "git switch -C new", "git branch -m other", "git branch -M main"],
+      "miss": ["git checkout main", "git switch main", "git branch --merged", "git branch -a"]
+    },
+    "git-add-all": {
+      "hit": ["git add -A", "git add --all", "git add -u", "git add .", "git add src -A", "git commit -am x", "git commit -a", "git commit --all -m x", "git -C x add ."],
+      "miss": ["git add src/a.cs", "git add .gitignore", "git commit --amend", "git commit -m x", "git add a.cs b.cs", "git add ./src/a.cs"]
+    },
+    "git-add-commit": {
+      "hit": ["git add a.cs && git commit -m x", "git add a.cs; git commit", "git -C x add a.cs\ngit -C x commit -m y"],
+      "miss": ["git add a.cs", "git commit -m x", "git add a.cs && git status", "git commit -m \"git add later\""]
+    },
+    "rm-recursive": {
+      "hit": ["rm -rf /tmp/x", "rm -r ~/work", "rm -fr $HOME/x", "rm -rf ../other", "rm -rf .", "rm -rf *", "rm -Rf .git", "rm --recursive docs", "rm -rf a/../b", "rm -rf build docs/", "rm -rf \"/a b\"", "rm -rf C:\\work"],
+      "miss": ["rm -rf build", "rm -rf node_modules dist", "rm file.txt", "rm -f /tmp/x.log", "rm -rf ./bin obj", "rmdir a"]
+    },
+    "find-delete": {
+      "hit": ["find . -name x -delete", "find . -type f -exec rm {} +", "xargs rm", "xargs -0 rm -f", "shred -u key.pem", "dd if=/dev/zero of=/dev/sda", "mkfs.ext4 /dev/sda1"],
+      "miss": ["find . -name x", "xargs grep a", "dd --help", "findstr x", "find . -exec grep rm {} +"]
+    },
+    "ps-remove": {
+      "hit": ["Remove-Item -Recurse -Force build", "remove-item x -recurse", "rm x -Recurse", "rd /s /q build", "rmdir /s build"],
+      "miss": ["Remove-Item file.txt", "Get-ChildItem -Recurse", "rmdir build"]
+    },
+    "docker-prune": {
+      "hit": ["docker system prune -af", "docker volume prune", "docker image prune", "docker volume rm data"],
+      "miss": ["docker compose down", "docker ps", "docker compose up -d", "docker volume ls", "docker compose logs -v"]
+    },
+    "compose-down-volumes": {
+      "hit": ["docker compose down -v", "docker-compose -p x down --volumes", "docker compose -f a.yml down -v --remove-orphans", "docker compose --project-name shop down -v"],
+      "miss": ["docker compose down", "docker compose up -d", "docker compose logs -v", "docker compose -p x down"]
+    },
+    "kube": {
+      "hit": ["kubectl apply -f a.yml", "kubectl delete pod x", "kubectl exec -it x -- sh", "helm install a b", "helm upgrade a b", "kubectl rollout restart deploy/x"],
+      "miss": ["kubectl get pods", "kubectl describe pod x", "helm list", "helm template a b", "kubectl logs x"]
+    },
+    "terraform": {
+      "hit": ["terraform apply", "terraform destroy -auto-approve", "tofu apply", "terraform state rm a.b", "terraform import a b"],
+      "miss": ["terraform plan", "terraform validate", "terraform state list", "tofu fmt", "terraform init"]
+    },
+    "cloud-cli": {
+      "hit": ["az group delete -n x", "aws s3 rm s3://b --recursive", "gcloud compute instances delete x", "az webapp deploy", "aws s3 cp a s3://b", "gcloud run deploy"],
+      "miss": ["az account show", "aws s3 ls", "aws sts get-caller-identity", "gcloud config list", "az --version", "aws ec2 describe-instances", "az vm list -o table", "gcloud compute instances list", "awsome x", "az"]
+    },
+    "publish": {
+      "hit": ["npm publish", "pnpm publish --access public", "yarn publish", "dotnet nuget push a.nupkg", "nuget push a.nupkg", "docker push a/b", "gh pr create --fill", "gh pr merge 1", "gh release create v1", "gh repo delete x", "gh workflow run ci", "gh api repos/a/b -X POST", "gh api x --method DELETE"],
+      "miss": ["npm run publish-docs", "npm pack", "gh pr view 1", "gh pr list", "gh api repos/a/b", "docker pull a/b", "gh repo view"]
+    },
+    "install": {
+      "hit": ["sudo ls", "npm install -g x", "npm i --global x", "pnpm add -g x", "brew install jq", "dotnet tool install -g x", "dotnet workload install maui", "apt-get install -y jq", "choco install x", "winget install x", "pipx install x"],
+      "miss": ["npm install", "npm ci", "pnpm add x", "dotnet tool install x", "dotnet restore", "brew list", "npm i x", "pseudo x"]
+    },
+    "claude-settings": {
+      "hit": ["echo {} > .claude/settings.json", "cat a | tee .claude/settings.local.json", "sed -i s/a/b/ .claude/settings.json", "mv x .claude\\settings.json", "cp a ~/.claude/settings.json", "rm .claude/settings.local.json", "sed -E -i.bak s/a/b/ .claude/settings.json"],
+      "miss": ["cat .claude/settings.json", "ls .claude", "jq . .claude/settings.json", "cp a .claude/commands/x.md", "grep hooks .claude/settings.json"]
+    },
+    "db-remote": {
+      "hit": ["sqlcmd -S prod-sql.example.net -d App -Q \"select 1\"", "psql -h db.example.net -U app", "mysql --host=db.example.net -u a", "mongosh mongodb://db.example.net/app", "psql postgres://u@db.example.net/app", "sqlcmd -Sdb01 -E"],
+      "miss": ["sqlcmd -S localhost -d App", "psql -h 127.0.0.1 -U app", "mysql --host=localhost -u a", "mongosh mongodb://localhost:27017/app", "psql --version", "sqlcmd -S . -E", "psql -U app -d app", "sqlcmd -S tcp:localhost,1433"]
+    },
+    "db-ef": {
+      "hit": ["dotnet ef database update", "dotnet ef database drop --force", "dotnet ef database update Init --project src/App"],
+      "miss": ["dotnet ef migrations add Init", "dotnet ef migrations list", "dotnet ef dbcontext info", "dotnet test"]
+    }
+  },
+  "quiet": [
+    "./dev up", "./dev down", "./dev test --filter Clean", "dotnet test --filter Clean", "dotnet build", "npm test", "git status", "git diff --cached",
+    "git add src/a.cs", "git commit -m \"add export\"", "git log --oneline -5", "forgectl status", "forgectl next", "ls -la", "node --test tests/"
+  ],
+  "deny-wins": [
+    { "command": "git stash && git commit --no-verify -m x", "id": "git-no-verify" },
+    { "command": "git clean -fd; git push --force", "id": "git-push-force" },
+    { "command": "git push --force", "id": "git-push-force" }
+  ]
+}

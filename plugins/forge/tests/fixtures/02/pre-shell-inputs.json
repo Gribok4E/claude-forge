@@ -1,0 +1,35 @@
+{
+  "guard": "git clean -fd",
+  "guardLong": "cd src && git -C . stash",
+  "denyRule": "git push --force origin main",
+  "addAll": "git add -A",
+  "addCommit": "git add src/app.cs && git commit -m x",
+  "noVerify": "git commit --no-verify -m x",
+  "quiet": ["ls -la", "dotnet test --filter Clean", "./dev up", "git status", "git add src/app.cs"],
+  "typed": "node \"{{root}}/scripts/typed.js\" approve --session s-1 spec",
+  "control": "cat .git/forge/registry.json",
+  "personal": "cat \"{{personal}}/config.json\"",
+  "personalHome": "cat ~/.claude/forge/config.json",
+  "plugin": "cat \"{{root}}/rules/danger.json\"",
+  "commit": "git commit -m \"add settings\"",
+  "commitPath": "git commit -m x src/app.cs",
+  "composeOwn": "docker compose -p forge-feat down -v",
+  "composeOwnLong": "docker-compose --project-name=forge-feat down --volumes",
+  "composeForeign": "docker compose -p shop down -v",
+  "composeNoName": "docker compose down -v",
+  "lessonQuiet": "ls no-lesson",
+  "lessonThrows": "ls lesson-throws",
+  "plain": ["forgectl status", "forgectl", "forgectl note \"a short text\""],
+  "notPlain": [
+    "forgectl status; ls", "forgectl status & ls", "forgectl status | head -1", "forgectl note $HOME", "forgectl status < in.txt",
+    "forgectl status > out.txt", "X=1 forgectl status", "forgectl status && echo y", "forgectl note `id`", "cd . && forgectl status"
+  ],
+  "role": {
+    "reviewerBad": "forgectl verify --milestone",
+    "reviewerOk": "forgectl review-check",
+    "builderNoTask": "forgectl verify",
+    "builderTask": "forgectl verify --task T-001",
+    "second": "forgectl status && forgectl propose spec",
+    "other": "ls -la"
+  }
+}

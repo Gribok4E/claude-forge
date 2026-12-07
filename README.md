@@ -1,0 +1,188 @@
+# Forge
+
+Forge is a plugin for Claude Code. One command takes an idea to a branch that is ready for a pull request.
+It asks questions, writes a spec, a design and a plan, and waits for your approval at each gate.
+Until you approve, a hook blocks code edits. After that it builds with tests first and verifies each milestone.
+At the end it reviews the whole branch and prints the push command and the pull request text.
+Forge never pushes and installs nothing. Read [Limits](#limits) before you rely on it.
+
+## Requirements
+
+- Claude Code 2.1.332 or newer. Terminal: `claude --version`. Desktop app: type `/status` (the app has its own copy).
+- Node 22 or newer on the PATH that Claude Code sees.
+- git.
+- Windows: Git for Windows.
+- Optional: Docker with Compose, for products that start with containers.
+
+## Check your access
+
+The repository is private. This command must print refs without a prompt:
+
+```
+git ls-remote https://github.com/Gribok4E/claude-forge.git
+```
+
+HTTPS needs a stored credential. SSH needs a key in the agent.
+
+## Install
+
+Install a tag, with the full URL (not `owner/repo`):
+
+```
+claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v0.1.0
+claude plugin install forge@forge
+```
+
+Auto-update stays off. That is the default.
+
+## Verify
+
+Open a new session and type `/forge:doctor`. It is not the built-in `/doctor`.
+No line may say `fail`.
+
+## Nothing happens
+
+A forge command prints no block, or `/forge:doctor` prints nothing. Check in this order:
+
+1. The setting `disableSkillShellExecution` is on. Then no forge command can run. Forge does not change it. You decide.
+2. Node is not on the PATH that Claude Code sees. Terminal: `node --version` must print 22 or newer.
+3. The plugin is disabled or not installed. Terminal: `claude plugin list` must show `forge@forge` as enabled.
+4. The session is older than the install. Open a new session.
+
+Then type the command again, alone on one line.
+
+## Permissions
+
+Forge changes no setting of yours.
+
+- Outside a typed forge command, Claude Code asks before each `forgectl` call. To stop these questions, add the allow rule `Bash(forgectl *)` to your own settings. `/forge:doctor` prints the rule.
+- The switch `selfApprove` in `~/.claude/forge/config.json` is `false` as shipped. Only you can set it to `true`, by hand. Then a forge hook allows a plain `forgectl` call with no question.
+
+## Commands
+
+You type every command. Claude cannot start one.
+
+| Command | What it does |
+|---|---|
+| `/forge:start <idea>` | Starts a feature. With no text it resumes the feature of the branch. |
+| `/forge:approve <gate>` | Approves the gate that was proposed. `/forge:approve adopt` adopts a feature from a clone. |
+| `/forge:change <text>` | Changes an approved document. The gate closes until you approve again. |
+| `/forge:pause` | Switches the gate off for the feature of this branch. `/forge:start` resumes it. |
+| `/forge:status` | Prints the phase, the open gate and the next step. |
+| `/forge:doctor` | Checks this machine and the install. |
+| `/forge:lessons` | Lists your lessons. You accept or retire each one. |
+| `/forge:quick <text>` | A small change with no documents and no gate. From 0.2.0. |
+| `/forge:review` | Reviews the whole branch. From 0.2.0. |
+| `/forge:attack` | Runs the attacker against the business rules. From 0.2.0. |
+| `/forge:fix <text>` | Handles a bug that escaped, a review comment or a CI failure. From 0.2.0. |
+
+## What runs in every project
+
+Forge registers hooks for edits, shell commands, skills, session start, compaction, subagents and stop.
+In a project with no active forge feature a hook ends at once. The cost is about 85 ms per tool call.
+
+The gate fails closed. Where Node cannot start, every Edit, Write and shell call is blocked in every project.
+It stays blocked until Node works again or forge is disabled. See the next section.
+
+## Switch forge off
+
+- One feature: `/forge:pause`. `/forge:start` switches it on again.
+- One repository: run `claude plugin disable forge@forge --scope local` in that repository. Then open a new session.
+- The whole machine: `claude plugin disable forge@forge`.
+
+Do not use `disableAllHooks`: it also stops your own hooks.
+
+## Update
+
+Read [Changes](#changes) first. A pinned install cannot be changed in place, so an update is three commands:
+
+```
+claude plugin marketplace remove forge
+claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v<new version>
+claude plugin install forge@forge
+```
+
+Then open a new session. Your lessons and the features in work are not touched.
+`claude plugin update forge@forge` alone does nothing on a pinned install.
+
+## Uninstall
+
+Remove the leftovers first, because the cleanup command leaves with the plugin.
+
+1. In each repository with a forge feature: finish it or run `forgectl clean`. `/forge:doctor` lists leftovers of old features.
+2. `claude plugin uninstall forge@forge`
+3. `claude plugin marketplace remove forge`
+4. Optional: delete `~/.claude/forge/` (your lessons: copy them first) and `<repo>/.git/forge/`.
+
+What stays: `docs/<feature>/` in your repositories (plain documents) and your commits.
+After the uninstall `/forge:approve` is plain text for Claude.
+
+## Your data
+
+Nothing is sent anywhere.
+
+| Data | Place | Why it cannot leak |
+|---|---|---|
+| Lessons, pending lessons, taste, metrics, config, caches | `~/.claude/forge/` | The folder is outside every repository. |
+| Control folder: ledger, approvals, evidence, logs | `<git common dir>/forge/` | It is not in a clone and is never committed. |
+| Doctor output, hook input, environment | memory only | Scripts read named variables only. A report for pasting is redacted first. |
+| Home paths, user name, host name, git identity, account ids, e-mail | this machine | A release test fails when a tracked file holds one. |
+
+## Support
+
+"Tested" means that a person ran the checks there. Nothing else is called supported.
+
+| System | Session | State | Note |
+|---|---|---|---|
+| macOS | Terminal CLI | tested | probes on Claude Code 2.1.332 |
+| macOS | Desktop app, local | not tested | run: forgectl guide machine-check |
+| Windows | Terminal CLI | not tested | the script tests did not run there yet |
+| Windows | Desktop app, local | not tested | run: forgectl guide machine-check |
+| Linux | Terminal CLI | not tested | the script tests did not run there yet |
+| every system | Cloud, claude.ai, Cowork | not supported | no user plugins |
+
+## Limits
+
+1. The gate prevents mistakes. It is not a security boundary. The shell guard is best effort.
+2. One repository per feature. Edits in a second repository or a submodule are not gated.
+3. Forge never pushes and opens no pull request. It prints the command and the text.
+4. Where Node cannot start, every Edit, Write and shell call is blocked in every project until Node is fixed or forge is disabled.
+5. Forge installs nothing. A missing tool turns checks into "not verified".
+6. The data-target check reads config files and listed environment names. A host that code builds at run time is not seen.
+7. Windows and Linux: not tested until the script tests and the guide `machine-check` ran there.
+8. Not supported: claude.ai, Cowork, cloud sessions, desktop SSH and WSL sessions, `claude -p --bare`.
+9. Headless runs: every question of the shell guard is a deny.
+10. Lessons are personal and stay on one machine. They are not synced.
+11. Evidence is valid for the machine that ran it. A teammate adopts a feature and verifies again.
+12. A hook or formatter of your own that rewrites an approved document closes the gate. Approve again.
+13. Deep mode needs workflows. Without them forge uses standard depth.
+14. Every collaborator of a personal GitHub repository can push. Install a tag and read "Changes" before an update.
+15. Later than 1.0: features across several repositories, push and pull request by forge, a hash-chained ledger, a file watch, replay tests for lessons.
+
+## Report a problem
+
+Run `forgectl doctor --report` and paste the output. Home paths, names, e-mail addresses and ids are redacted in it.
+
+## For maintainers
+
+- Develop on a branch of the source checkout. Keep the checkout outside `~/.claude`. Normal sessions load only the installed release.
+- Test: `node plugins/forge/tests/run.js`. A part of a file name runs only the matching files: `node plugins/forge/tests/run.js portability`.
+- Release:
+  1. Raise `version` in `plugins/forge/.claude-plugin/plugin.json`. Add `### <version>` with the changes under "Changes". List each change of `hooks/` and `scripts/`.
+  2. Merge to `main`. Run `node tools/release.js`.
+  3. Push `main` and the tag yourself. Then run `node tools/release.js --verify-install`.
+  4. Update your own install like every user (see "Update").
+- The rules for a change of forge itself are in `CLAUDE.md`.
+
+## Changes
+
+### 0.1.0
+
+First release: the core loop.
+
+- `hooks/`: the gate for edits, the shell guard, the proof of a typed command, the resume card, the role rules for subagents.
+- `scripts/`: the `forgectl` CLI, the control folder with the ledger, typed approval, proposals, status and next, doctor, the data-target check.
+
+## Licence
+
+Private. All rights reserved. Do not pass it on.

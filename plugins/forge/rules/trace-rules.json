@@ -1,0 +1,4 @@
+[
+  { "code": "T40", "gate": "plan", "prefix": "AC", "definedIn": "spec.md", "mustAppearIn": "plan.md", "except": "manual", "message": "{id} is in no row of the coverage map in plan.md" },
+  { "code": "T41", "gate": "design", "prefix": "R", "definedIn": "spec.md", "mustAppearIn": "design.md", "message": "{id} is named in no section of design.md" }
+]

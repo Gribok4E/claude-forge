@@ -1,0 +1,8 @@
+{
+  "SessionStart": { "hook_event_name": "SessionStart", "session_id": "{{session}}", "transcript_path": "{{top}}/t.jsonl", "cwd": "{{top}}", "source": "startup" },
+  "PreCompact": { "hook_event_name": "PreCompact", "session_id": "{{session}}", "cwd": "{{top}}", "trigger": "auto" },
+  "SubagentStart": { "hook_event_name": "SubagentStart", "session_id": "{{session}}", "cwd": "{{top}}", "agent_id": "a-1", "agent_type": "forge:builder" },
+  "SubagentStop": { "hook_event_name": "SubagentStop", "session_id": "{{session}}", "cwd": "{{top}}", "permission_mode": "default", "agent_id": "a-1", "agent_type": "forge:builder", "stop_hook_active": false },
+  "Stop": { "hook_event_name": "Stop", "session_id": "{{session}}", "cwd": "{{top}}", "permission_mode": "default", "stop_hook_active": false, "background_tasks": [] },
+  "PostAgent": { "hook_event_name": "PostToolUse", "session_id": "{{session}}", "cwd": "{{top}}", "permission_mode": "default", "tool_name": "Agent", "tool_input": { "subagent_type": "forge:builder", "description": "task", "prompt": "Build T-001" }, "tool_use_id": "tu-1" }
+}

@@ -1,0 +1,53 @@
+{
+  "v": 1,
+  "files": [
+    "^appsettings(\\..+)?\\.json$",
+    "^local\\.settings\\.json$",
+    "^launchsettings\\.json$",
+    "^secrets\\.json$",
+    "^(web|app)(\\..+)?\\.config$",
+    "\\.runsettings$",
+    "^\\.env(\\..+)?$",
+    "\\.env$",
+    "^(docker-)?compose(\\..+)?\\.ya?ml$",
+    "^package\\.json$",
+    "^(playwright|cypress|vitest|jest|wdio)\\.config\\.(js|cjs|mjs|ts|mts|cts|json)$",
+    "\\.http$",
+    "\\.rest$",
+    "^http-client(\\..+)?\\.env\\.json$",
+    "^application([-.].+)?\\.(properties|ya?ml)$"
+  ],
+  "composeFile": "^(docker-)?compose(\\..+)?\\.ya?ml$",
+  "secretsProject": "(\\.(csproj|fsproj)|^directory\\.build\\.props)$",
+  "dotnetProject": "\\.(csproj|fsproj|vbproj)$",
+  "skipSuffix": [".example", ".sample", ".template", ".tmpl", ".dist"],
+  "deployFile": "(^|[.\\-_])(production|prod|staging|stage|uat|qa|preprod|live|release)([.\\-_]|$)",
+  "deployDir": "(^|/)(deploy|deployment|deployments|k8s|kubernetes|helm|charts|terraform|infra|infrastructure|ansible)(/|$)",
+  "pinVars": ["ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT", "NODE_ENV", "APP_ENV", "RAILS_ENV", "SPRING_PROFILES_ACTIVE"],
+  "deployValue": "^(production|prod|staging|stage|uat|qa|preprod|live|release)$",
+  "ignoreHosts": [
+    "schemas.microsoft.com", "www.w3.org", "json.schemastore.org", "schemas.xmlsoap.org", "go.microsoft.com",
+    "aka.ms", "json-schema.org", "example.com", "example.org"
+  ],
+  "ignoreKeys": ["$schema", "xmlns", "launchurl", "allowedhosts", "homepage", "repository", "bugs", "image", "sslport", "dockerfile"],
+  "ignoreSchemes": ["file", "data", "about", "urn", "mailto", "javascript", "vscode", "chrome", "git", "pack"],
+  "hostKeys": "(host|hostname|hostnames|server|servers|endpoint|url|uri|address|baseaddress|base_url|baseurl|broker|brokers|bootstrapservers|bootstrap_servers|authority|issuer|dsn)$",
+  "connKeys": "server|data source|datasource|host|hostname|address|addr|network address|endpoint|accountendpoint|bootstrap servers?",
+  "dbKeys": "database|initial catalog",
+  "fileDbKeys": "filename|attachdbfilename",
+  "envNames": [
+    "^ConnectionStrings__",
+    "^(DATABASE|DB|REDIS|MONGO|MONGODB|AMQP|RABBITMQ|KAFKA|SQL|MSSQL|POSTGRES|PG|MYSQL|ELASTIC|ELASTICSEARCH|S3|SMTP|API|SERVICE)_?(URL|URI|HOST|SERVER|ENDPOINT|CONNECTION|CONNECTION_STRING|CONNECTIONSTRING)$",
+    "^OTEL_EXPORTER_OTLP_ENDPOINT$",
+    "^E2E_BASE_URL$"
+  ],
+  "envNever": "^(CLAUDE_|ANTHROPIC_|GITHUB_|GH_|npm_|HTTP_PROXY$|HTTPS_PROXY$|ALL_PROXY$|NO_PROXY$)",
+  "cloudSuffix": [
+    ".database.windows.net", ".documents.azure.com", ".servicebus.windows.net", ".core.windows.net", ".azurewebsites.net",
+    ".azure.com", ".amazonaws.com", ".googleapis.com", ".mongodb.net", ".cloudapp.net", ".redis.cache.windows.net"
+  ],
+  "dbSchemes": ["postgres", "postgresql", "mysql", "mariadb", "mongodb", "mongodb+srv", "sqlserver", "mssql", "jdbc"],
+  "disposableDbParts": ["forge", "test", "tests", "e2e", "tmp", "temp"],
+  "maxFileBytes": 1048576,
+  "maxFiles": 2000
+}

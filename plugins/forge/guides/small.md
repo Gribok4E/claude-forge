@@ -1,0 +1,23 @@
+Used by: tier S, the whole path on one page: one document, the gates `spec` and `finish`
+Reads: `spec.md` of the feature with its parts "Decisions" and "Plan", `docs/domain.md`
+Exit: forgectl propose finish
+
+Tier S has one document, `docs/<feature>/spec.md`. It has no `design.md`, no `plan.md`, no milestone gate and no plan-check agent. It is for one component, no data change, no contract change and at most 12 AC.
+
+1. Discover: one round of questions at most (`forgectl guide asking`). Write the answers into the part "Decisions" of `spec.md`.
+2. Write `spec.md` from `templates/spec-s.md` (`forgectl guide spec`). Fill its part "Plan":
+   - "Design notes": at most 10 lines, or `none`. More design means tier M.
+   - "Coverage": every AC in exactly one row with its level. `manual` and `nv` need a reason.
+   - "Verify commands": the block `forge-verify` with `task`, `milestone`, `final` and `results`. No `cd`, no shell operators.
+   - "Tasks": one line per task: `- [ ] T-001 <title> (files: <globs>)`.
+3. Run `forgectl targets`, show the map to the user and wait. Then run `forgectl baseline env` and `forgectl baseline run`. Tests that fail at the baseline stay excluded: tell the user. A new product with nothing to run gets an empty baseline.
+4. Run `forgectl propose spec`. The gate checks the plan part and the tier. Show the summary and stop (`forgectl guide approval`). The user types `/forge:approve spec`. This approval unlocks code.
+5. The lint says `Tier S does not fit`: tell the user the reasons and ask. On yes run `forgectl change tier M`. `spec.md` keeps its approval. The gates `design` and `plan` are then required, so code is locked again. Go on with `forgectl guide design`.
+6. Build each task in order (`forgectl guide build`): `forgectl task start <T>`, the failing test, `forgectl task red <T>`, the smallest code that passes, `forgectl task green <T>`, one commit.
+7. After the last task: `forgectl verify --final`. Red: fix it inside a task and run it again.
+8. Finish (`forgectl guide finish`): one review, the report, one commit of the documents, then `forgectl propose finish`. The user types `/forge:approve finish`. The user pushes by hand.
+
+Cases:
+- `spec.md` must change after its approval: the user types `/forge:change <text>` (`forgectl guide change`). An edit by mistake: `forgectl change revert spec.md`.
+- The change is even smaller (a rename, a text, a few lines): tell the user about `/forge:quick`. It has no document and no gate.
+- A new screen forces tier M. A small UI change stays in tier S and is part of the gate `spec`.

@@ -1,0 +1,1 @@
+<testsuites><testsuite name="e2e" tests="2"><testcase classname="flow.spec.ts" name="AC-020.1 login works"><failure message="timeout"/></testcase><testcase classname="flow.spec.ts" name="AC-020.1 login works"/></testsuite></testsuites>

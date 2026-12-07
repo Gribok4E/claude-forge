@@ -1,0 +1,179 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const harness = require('./fixtures/02/harness');
+const samples = require('./fixtures/02/typed/inputs');
+const { makeRepo } = require('./helpers/repo');
+const tickets = require('../scripts/lib/tickets');
+const handler = require('../scripts/hooks/pre-skill-shell');
+
+const SESSION = '8c1ccdfe-1f4b-454e-a990-249a5f43c159';
+const ROOT = harness.PLUGIN_ROOT;
+
+let armed;
+let plain;
+let outside;
+test.before(() => {
+  armed = harness.armedRepo();
+  plain = makeRepo({ files: { 'src/app.cs': 'class App {}\n' } });
+  outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'forge no repo ')));
+});
+test.after(() => {
+  for (const item of [armed, plain]) if (item) item.cleanup();
+  if (outside) fs.rmSync(outside, { recursive: true, force: true });
+});
+
+function input(name, cwd, more) {
+  return samples.input(name, { root: ROOT, cwd, session: SESSION }, more);
+}
+
+function hook(data, env) {
+  return harness.runHook('pre-skill-shell', data, { env: env || armed.env });
+}
+
+function names(dir) {
+  try {
+    return fs.readdirSync(dir).sort();
+  } catch (err) {
+    return [];
+  }
+}
+
+function repoTickets(top) {
+  return path.join(top, '.git', 'forge', 'tickets');
+}
+
+function personalTickets(personal) {
+  return path.join(personal, 'cache', 'tickets');
+}
+
+function clear() {
+  for (const dir of [repoTickets(armed.top), personalTickets(armed.personal)]) fs.rmSync(dir, { recursive: true, force: true });
+}
+
+function notUser(name) {
+  return `forge: /${name} counts only when the user types it. Nothing changed. Do not try another way. Tell the user to type it alone on one line.\n`;
+}
+
+const K_ARGS = 'forge: /forge:approve takes only names and IDs (letters, digits, "-", ".", "_"). Nothing changed. Type it again on one line, for example: /forge:approve design\n';
+
+test('the handler contract: blocking, runs in every project', () => {
+  assert.strictEqual(handler.blocking, true);
+  assert.strictEqual(handler.scope, 'always');
+});
+
+test('typed by the user in an armed repo: exit 0, no output, one ticket in the control folder', () => {
+  clear();
+  const before = Date.now();
+  const r = hook(input('approve', armed.top));
+  assert.deepStrictEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+  assert.deepStrictEqual(names(repoTickets(armed.top)), ['p-approve-1.json']);
+  const ticket = JSON.parse(fs.readFileSync(path.join(repoTickets(armed.top), 'p-approve-1.json'), 'utf8'));
+  assert.deepStrictEqual(Object.keys(ticket).sort(), ['argv', 'command', 'command_name', 'cwd', 'prompt_id', 'session_id', 'time', 'v']);
+  assert.deepStrictEqual(ticket.argv, ['approve', '--session', SESSION, 'spec']);
+  assert.deepStrictEqual([ticket.v, ticket.session_id, ticket.prompt_id, ticket.command_name, ticket.cwd], [1, SESSION, 'p-approve-1', 'forge:approve', armed.top]);
+  assert.strictEqual(ticket.command, input('approve', armed.top).tool_input.command);
+  assert.ok(ticket.time >= before && ticket.time <= Date.now());
+  assert.deepStrictEqual(names(personalTickets(armed.personal)), []);
+  assert.ok(tickets.consume(repoTickets(armed.top), { sessionId: SESSION, argv: ticket.argv, cwd: armed.top, now: Date.now() }));
+});
+
+test('pause without arguments and lessons with ids get a ticket with the same argv as the shell', () => {
+  clear();
+  assert.strictEqual(hook(input('pause', armed.top)).status, 0);
+  assert.strictEqual(hook(input('lessons', armed.top)).status, 0);
+  const dir = repoTickets(armed.top);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'p-pause-1.json'), 'utf8')).argv, ['pause', '--session', SESSION]);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'p-lessons-1.json'), 'utf8')).argv, ['lessons', '--session', SESSION, 'accept', '14', '16']);
+});
+
+test('the hook touches the liveness file with the permission mode', () => {
+  const file = path.join(armed.top, '.git', 'forge', 'alive');
+  fs.rmSync(file, { force: true });
+  assert.strictEqual(hook(input('forgeEntry', armed.top)).status, 0);
+  const info = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepStrictEqual([info.event, info.session, info.permission_mode], ['PreSkillShellCommand', SESSION, 'plan']);
+});
+
+test('invoked_by claude, other or missing: exit 2 with K-NOTUSER and no ticket', () => {
+  clear();
+  for (const name of ['byClaude', 'byOther', 'noInvoker']) {
+    const r = hook(input(name, armed.top));
+    assert.deepStrictEqual([name, r.status, r.stdout, r.stderr], [name, 2, '', notUser('forge:approve')]);
+  }
+  const short = hook(input('byClaude', armed.top, { command_name: 'approve' }));
+  assert.deepStrictEqual([short.status, short.stderr], [2, notUser('approve')]);
+  const odd = hook(input('byClaude', armed.top, { command_name: 'x\n$(id)' }));
+  assert.deepStrictEqual([odd.status, odd.stderr], [2, notUser('forge:approve')]);
+  assert.deepStrictEqual(names(repoTickets(armed.top)), []);
+  assert.deepStrictEqual(names(personalTickets(armed.personal)), []);
+});
+
+test('a bad argument: exit 2 with K-ARGS and no ticket', () => {
+  clear();
+  for (const tail of samples.data.badTails) {
+    const data = input('approve', armed.top);
+    data.tool_input.command = samples.command(ROOT, 'approve', SESSION, tail);
+    const r = hook(data);
+    assert.deepStrictEqual([tail, r.status, r.stdout, r.stderr], [tail, 2, '', K_ARGS]);
+  }
+  assert.deepStrictEqual(names(repoTickets(armed.top)), []);
+});
+
+test('a bad argument from the model is first of all not typed by the user', () => {
+  const data = input('byClaude', armed.top);
+  data.tool_input.command = samples.command(ROOT, 'approve', SESSION, samples.data.badTails[0]);
+  assert.strictEqual(hook(data).stderr, notUser('forge:approve'));
+});
+
+test('a skill of another plugin: exit 0 and no file at all', () => {
+  const personal = path.join(outside, 'home-other', 'forge');
+  const r = hook(input('otherPlugin', plain.top), harness.hookEnv(personal));
+  assert.deepStrictEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+  assert.strictEqual(fs.existsSync(path.join(plain.top, '.git', 'forge')), false);
+  assert.strictEqual(fs.existsSync(personal), false);
+});
+
+test('a forge entry injection and another form of the typed.js call pass without a ticket', () => {
+  clear();
+  for (const name of ['forgeEntry', 'otherForm']) {
+    const r = hook(input(name, armed.top));
+    assert.deepStrictEqual([name, r.status, r.stdout, r.stderr], [name, 0, '', '']);
+  }
+  assert.deepStrictEqual(names(repoTickets(armed.top)), []);
+});
+
+test('outside a repo and in a repo without forge the ticket goes to the personal cache', () => {
+  const personal = path.join(outside, 'home-a', 'forge');
+  const env = harness.hookEnv(personal);
+  assert.strictEqual(hook(input('lessons', outside), env).status, 0);
+  assert.deepStrictEqual(names(personalTickets(personal)), ['p-lessons-1.json']);
+  assert.strictEqual(hook(input('approve', plain.top), env).status, 0);
+  assert.deepStrictEqual(names(personalTickets(personal)), ['p-approve-1.json', 'p-lessons-1.json']);
+  assert.strictEqual(fs.existsSync(repoTickets(plain.top)), false);
+});
+
+test('each run deletes tickets older than 30 seconds', () => {
+  clear();
+  const dir = repoTickets(armed.top);
+  tickets.write(dir, { v: 1, session_id: SESSION, prompt_id: 'old-one', argv: ['pause', '--session', SESSION], cwd: armed.top, time: Date.now() - 31000 });
+  tickets.write(dir, { v: 1, session_id: SESSION, prompt_id: 'young-one', argv: ['pause', '--session', SESSION], cwd: armed.top, time: Date.now() - 5000 });
+  assert.strictEqual(hook(input('approve', armed.top)).status, 0);
+  assert.deepStrictEqual(names(dir), ['p-approve-1.json', 'young-one.json']);
+});
+
+test('a ticket that cannot be written blocks the command', () => {
+  clear();
+  fs.writeFileSync(repoTickets(armed.top), 'a file where the folder must be');
+  try {
+    const r = hook(input('approve', armed.top));
+    assert.strictEqual(r.status, 2);
+    assert.match(r.stderr, /^forge gate internal error: /);
+    assert.strictEqual(r.stdout, '');
+  } finally {
+    fs.rmSync(repoTickets(armed.top), { force: true });
+  }
+});

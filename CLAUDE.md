@@ -1,0 +1,69 @@
+# Rules for changes of forge itself
+
+This file is for people, and for Claude, who change the plugin. Users of forge do not need it.
+
+## Layout
+
+- The repository is a marketplace with one plugin: `plugins/forge/`.
+- `scripts/commands/<command>.js`: one module per `forgectl` command. `scripts/lib/<name>.js`: shared code.
+- `scripts/hooks/<event>.js`: one handler per hook event. `scripts/doctor/<check>.js`: one file per doctor check.
+- `guides/`, `skills/`, `agents/`, `templates/`, `rules/`: text and data that the scripts read.
+- `tests/<module>.test.js`: one test file per module. Fixtures: `tests/fixtures/<area>/`.
+- Skill and agent files are written from `rules/catalogue.json`. After a change run `catalogue.renderAll(cat)` and write the files. Never edit them by hand.
+- Every file has one owner area. Do not edit a file of another area in the same change.
+
+## Code
+
+- Node 18 or newer, CommonJS, built-in modules only. No npm dependency.
+- Small plain functions. An error carries a `code`.
+- Very few comments. One short doc comment on an exported function is enough.
+- The model proposes, scripts decide. A gate is an exit code of `forgectl`, never a file that the model edits.
+- Fail closed where forge is armed. Be silent and fast where it is not.
+- Forge installs nothing, pushes nothing and never weakens a setting of the user. `tests/no-weaken.test.js` checks it.
+
+## Every system
+
+`tests/portability.test.js` checks these rules.
+
+- Start a child with `proc.run(cmd, args)`. No shell, no `execSync`.
+- Build paths with `path.join`. Home is `os.homedir()`, temp is `os.tmpdir()`.
+- Compare paths with `paths.same` or `paths.isInside`, never as raw text.
+- Split file text with `/\r?\n/` and remove a BOM first. Write `\n` only.
+- Read named environment variables only. Never print the environment or raw hook input.
+- File names are lower case. A `require` path equals the name on disk byte for byte.
+- Paths with spaces must work.
+
+## Text
+
+- Plain English for a reader who is not a native speaker. Short sentences. No filler.
+- A skill has at most 40 lines. A guide has at most 150 lines. A command prints at most 40 lines.
+- Guides name commands in the plain form `forgectl <args>`: no `cd`, no pipe, no redirect.
+- No user name, e-mail, home path or machine name in any file.
+- Committed documents carry facts only, never an order for Claude.
+
+## Tests
+
+- Run all: `node plugins/forge/tests/run.js`. Run some: `node plugins/forge/tests/run.js <part of a file name>`.
+- Write the test first. Each test file passes alone.
+- A test works in a temp folder (`tests/helpers/repo.js`, `tests/helpers/store.js`).
+- A test never touches this repository, the real home folder or the network. Point `HOME` and `CLAUDE_CONFIG_DIR` to a temp folder.
+- A test that needs `claude` or `docker` skips with a printed reason.
+- Break the module on purpose and see the test fail before you trust it.
+
+## Sessions
+
+- Normal sessions load only the installed release. The checkout is loaded only by script tests and by headless runs on fixture repositories.
+- Do not change files under `~/.claude` from a session in this repository.
+
+## Release
+
+The user makes the release. Forge sessions never push and never make a tag on their own.
+
+1. Work on a branch of the source checkout.
+2. Raise `version` in `plugins/forge/.claude-plugin/plugin.json`. Add `### <version>` with the changes to the README. List each change of `hooks/` and `scripts/`.
+3. Merge to `main`. Run `node tools/release.js`.
+4. Push `main` and the tag yourself. Run `node tools/release.js --verify-install`.
+5. Update your own install like every user: README, section "Update".
+
+A test fails when plugin files changed since the last tag and `version` did not.
+`engines` in `plugin.json` names the lowest Claude Code version. Raise it only after a probe run on the new version.

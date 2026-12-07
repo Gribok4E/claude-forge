@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="3" failures="1" errors="0" time="0.5">
+    <testsuite name="src/invoice.test.ts" timestamp="2026-12-05T18:00:00.000Z" hostname="host" tests="3" failures="1" errors="0" skipped="1" time="0.01">
+        <testcase classname="src/invoice.test.ts" name="invoice &gt; AC-012.3 rejects a negative amount" time="0.002">
+            <failure message="expected 1 to be 2 // Object.is equality" type="AssertionError">
+<![CDATA[AssertionError: expected 1 to be 2 <testcase name="fake"/> ]] > ok
+ ❯ src/invoice.test.ts:5:15]]>
+            </failure>
+            <system-out><![CDATA[log line with </testcase> inside]]></system-out>

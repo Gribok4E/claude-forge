@@ -1,0 +1,14 @@
+{
+  "literals": ["Gribok4E/claude-forge", "\"name\": \"Gribok4E\""],
+  "testData": [
+    { "file": "plugins/forge/tests/fixtures/results/", "kinds": ["id"], "why": "made-up run ids of test result files" },
+    { "file": "plugins/forge/tests/fixtures/05-build-verify/results/", "kinds": ["id"], "why": "run ids and test ids of TRX result files; the machine name in them is replaced" },
+    { "file": "plugins/forge/tests/fixtures/08-learn/lint-bad.json", "kinds": ["home-path"], "why": "a made-up home path that the lesson lint must refuse" },
+    { "file": "plugins/forge/tests/gate.test.js", "kinds": ["home-path"], "why": "a made-up folder that does not exist" },
+    { "file": "plugins/forge/tests/lesson-lint.test.js", "kinds": ["home-path"], "why": "a made-up home path that the lesson lint must refuse" },
+    { "file": "plugins/forge/tests/lesson-write.test.js", "kinds": ["home-path"], "why": "a made-up home path that the lesson lint must refuse" },
+    { "file": "plugins/forge/tests/pre-skill-shell.test.js", "kinds": ["id"], "why": "a made-up session id" },
+    { "file": "plugins/forge/tests/shellguard.test.js", "kinds": ["home-path"], "why": "made-up plugin folders of the shell guard cases" },
+    { "file": "plugins/forge/tests/tickets.test.js", "kinds": ["id", "home-path"], "why": "a made-up session id and a made-up plugin folder" }
+  ]
+}

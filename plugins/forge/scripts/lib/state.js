@@ -1,0 +1,212 @@
+'use strict';
+
+const LIMITS = { gateRejections: 3, taskFails: 3, reworkRounds: 3 };
+const PHASE_OF = { spec: 'spec', 'ui-kit': 'ui', 'ui-flows': 'ui', design: 'design', plan: 'plan', product: 'product' };
+const FREE_STATES = new Set(['paused', 'done', 'quick']);
+
+/** The document gates of a record, in order. */
+function gatesFor(record) {
+  const { kind, tier, ui } = record || {};
+  if (kind === 'program') return ['product'];
+  if (kind === 'quick') return [];
+  if (tier === 'S') return ['spec'];
+  return ui === true ? ['spec', 'ui-kit', 'ui-flows', 'design', 'plan'] : ['spec', 'design', 'plan'];
+}
+
+function sameHashes(recorded, current) {
+  const keys = Object.keys(recorded || {});
+  if (keys.length === 0) return false;
+  return keys.every((key) => typeof recorded[key] === 'string' && Boolean(current) && current[key] === recorded[key]);
+}
+
+function firstDiff(recorded, current) {
+  const key = Object.keys(recorded || {}).find((k) => !current || current[k] !== recorded[k]);
+  return key === undefined ? null : key;
+}
+
+/** Own state of one document gate: approved, proposed, stale, redo or none. */
+function own(gate, current) {
+  const approved = gate && gate.approved ? gate.approved : null;
+  const proposed = gate && gate.proposed && (!approved || gate.proposed.seq > approved.seq) ? gate.proposed : null;
+  if (approved && sameHashes(approved.hashes, current)) return 'approved';
+  if (proposed && sameHashes(proposed.hashes, current)) return 'proposed';
+  if (approved) return 'stale';
+  if (proposed) return 'redo';
+  return 'none';
+}
+
+function isNewer(control) {
+  return (typeof control.v === 'number' && control.v > 1) || Boolean(control.damaged && control.damaged.code === 'newer');
+}
+
+/** The code lock: { code, why, gate, doc }. Uses only the control record and the live document hashes. */
+function lock(control, hashes) {
+  const result = (code, why, gate, doc) => ({ code, why, gate: gate || null, doc: doc || null });
+  if (!control || (!control.state && !control.damaged)) return result('free', 'no-feature');
+  if (FREE_STATES.has(control.state)) return result('free', control.state);
+  if (isNewer(control)) return result('locked', 'newer');
+  if (control.damaged || control.state !== 'armed') return result('locked', 'damaged');
+  if (control.kind === 'program') return result('free', 'program');
+  for (const name of gatesFor(control)) {
+    const gate = control.gates[name];
+    const current = hashes && hashes[name];
+    const state = own(gate, current);
+    if (state !== 'approved') {
+      return result('locked', state, name, state === 'stale' ? firstDiff(gate.approved.hashes, current) : null);
+    }
+  }
+  return result('open', 'approved');
+}
+
+function freshness(record, tree) {
+  if (!record) return 'none';
+  if (record.verdict !== 'green') return 'red';
+  if (tree === undefined || tree === null) return 'unknown';
+  return record.tree === tree ? 'fresh' : 'stale';
+}
+
+function limitsOf(control) {
+  const lines = [];
+  for (const name of Object.keys(control.gates || {})) {
+    const n = control.gates[name].proposals || 0;
+    if (n - 1 >= LIMITS.gateRejections) {
+      lines.push(`gate ${name}: proposed ${n} times without approval. Stop patching. Ask the user what is wrong at the root.`);
+    }
+  }
+  for (const id of Object.keys(control.tasks || {})) {
+    const task = control.tasks[id];
+    if (task.fails >= LIMITS.taskFails && task.state !== 'green') lines.push(`task ${id}: 3 failed green runs. Stop and ask the user.`);
+  }
+  for (const m of Object.keys(control.rework || {})) {
+    if (control.rework[m] >= LIMITS.reworkRounds) lines.push(`milestone ${m}: 3 rework rounds. Ask the user.`);
+  }
+  return lines;
+}
+
+function documentWalk(control, hashes, out) {
+  const names = gatesFor(control);
+  let first = null;
+  for (const name of names) {
+    const state = own(control.gates[name], hashes[name]);
+    out.gates.push({ gate: name, own: state, effective: state === 'approved' && !first });
+    if (state === 'stale') out.stale.push(name);
+    if (state === 'approved' && first) out.blocked.push(name);
+    if (state !== 'approved' && !first) first = { name, own: state, isFirst: name === names[0] };
+  }
+  return first;
+}
+
+function milestoneWalk(control, out) {
+  const count = control.tier === 'S' ? 0 : control.milestones || 0;
+  let current = null;
+  for (let k = 1; k <= count; k += 1) {
+    const gate = control.gates['m' + k];
+    const approved = Boolean(gate && gate.approved);
+    const state = approved ? 'approved' : gate && gate.proposed ? 'proposed' : 'none';
+    out.gates.push({ gate: 'm' + k, own: state, effective: approved && current === null });
+    if (!approved && current === null) current = k;
+  }
+  const finish = control.gates.finish;
+  const state = finish && finish.approved ? 'approved' : finish && finish.proposed ? 'proposed' : 'none';
+  out.gates.push({ gate: 'finish', own: state, effective: state === 'approved' && current === null });
+  return current;
+}
+
+function documentPhase(control, first, out) {
+  const gate = control.gates[first.name];
+  const untouched = !gate || (!gate.approved && !gate.proposed && gate.proposals === 0);
+  out.phase = first.isFirst && first.own === 'none' && untouched && !control.playback ? 'discover' : PHASE_OF[first.name];
+  if (first.own === 'proposed') {
+    out.awaited = first.name;
+    out.next = { who: 'user', cmd: '/forge:approve ' + first.name };
+  } else if (first.own === 'stale') {
+    out.reopened = first.name;
+    out.next = { who: 'user', cmd: '/forge:change <what changed>, or undo the edit' };
+  } else if (first.own === 'redo') {
+    out.next = { who: 'claude', cmd: 'forgectl propose ' + first.name };
+  } else {
+    out.next = { who: 'claude', cmd: 'forgectl next' };
+  }
+}
+
+function buildPhase(control, tree, out) {
+  const current = milestoneWalk(control, out);
+  const finish = control.gates.finish;
+  const scope = current !== null
+    ? { gate: 'm' + current, record: control.evidence.milestone[String(current)] || null, verify: 'forgectl verify --milestone' }
+    : { gate: 'finish', record: control.evidence.final, verify: 'forgectl verify --final' };
+  const smallBuild = control.tier === 'S' && !control.evidence.final && !(finish && finish.proposed);
+  out.phase = current !== null || smallBuild ? 'build' : 'finish';
+  out.milestone = current;
+  out.evidence = freshness(scope.record, tree);
+  const proposed = control.gates[scope.gate] && control.gates[scope.gate].proposed;
+  if (out.evidence === 'fresh' && proposed && proposed.tree === tree) {
+    out.awaited = scope.gate;
+    out.next = { who: 'user', cmd: '/forge:approve ' + scope.gate };
+  } else if (out.evidence === 'fresh') {
+    out.next = { who: 'claude', cmd: 'forgectl propose ' + scope.gate };
+  } else if (out.evidence === 'stale' || out.evidence === 'red') {
+    out.next = { who: 'claude', cmd: scope.verify };
+  } else {
+    out.next = { who: 'claude', cmd: 'forgectl next' };
+  }
+}
+
+/** Pure: (control record, live facts) -> computed state. live = { hashes: { gate: { key: hash } }, tree }. */
+function compute(control, live) {
+  const hashes = (live && live.hashes) || {};
+  const tree = live && live.tree !== undefined ? live.tree : null;
+  const out = {
+    state: 'none', armed: false, phase: 'none', milestone: null, milestones: null, awaited: null, reopened: null,
+    lock: lock(control, hashes), gates: [], stale: [], blocked: [], evidence: null, limits: [],
+    next: { who: 'user', cmd: '/forge:start <idea>' },
+  };
+  if (!control || (!control.state && !control.damaged)) return out;
+  out.state = control.state || 'none';
+  out.armed = control.state === 'armed';
+  out.milestones = control.milestones === undefined ? null : control.milestones;
+  out.limits = limitsOf(control);
+  if (isNewer(control)) {
+    out.phase = 'damaged';
+    out.next = { who: 'user', cmd: 'claude plugin update forge@forge' };
+    return out;
+  }
+  if (control.damaged || !control.state) {
+    out.phase = 'damaged';
+    out.next = { who: 'user', cmd: '/forge:approve adopt' };
+    return out;
+  }
+  if (control.state === 'quick' || control.kind === 'quick') {
+    out.phase = 'quick';
+    out.next = { who: 'claude', cmd: 'forgectl next' };
+    return out;
+  }
+  const first = documentWalk(control, hashes, out);
+  if (control.state === 'done') {
+    milestoneWalk(control, out);
+    out.phase = 'done';
+    out.evidence = freshness(control.evidence.final, tree);
+    out.next = out.evidence === 'stale' ? { who: 'user', cmd: '/forge:fix' } : { who: 'user', cmd: 'push and open the pull request' };
+    return out;
+  }
+  if (first) documentPhase(control, first, out);
+  else if (control.kind === 'program') {
+    out.phase = 'program';
+    out.next = { who: 'user', cmd: '/forge:start <feature idea> on a new branch' };
+  } else buildPhase(control, tree, out);
+  if (first && control.kind !== 'program') milestoneWalk(control, out);
+  if (control.state === 'paused') {
+    out.awaited = null;
+    out.next = { who: 'user', cmd: '/forge:start' };
+  }
+  return out;
+}
+
+/** Frozen test files of all tasks: { relPath: hash }. */
+function frozen(control) {
+  const out = {};
+  for (const task of Object.values((control && control.tasks) || {})) Object.assign(out, task.tests || {});
+  return out;
+}
+
+module.exports = { gatesFor, own, lock, compute, frozen, LIMITS };

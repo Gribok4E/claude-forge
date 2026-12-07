@@ -1,0 +1,81 @@
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const gitdir = require('../../scripts/lib/gitdir');
+const alive = require('../../scripts/lib/alive');
+const live = require('../../scripts/lib/live');
+const store = require('../../scripts/lib/store');
+const { createCtx } = require('../../scripts/lib/ctx');
+
+const SESSION = 'test-session-0001';
+const sink = { write() { return true; } };
+
+/** Make git child processes of this test process ignore the git config of the user and of the system. */
+function isolateGit() {
+  process.env.GIT_CONFIG_GLOBAL = os.devNull;
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+  process.env.GIT_TERMINAL_PROMPT = '0';
+}
+
+function topOf(repo) {
+  return typeof repo === 'string' ? repo : repo.top;
+}
+
+function rootOf(repo) {
+  return repo && typeof repo.root === 'string' ? repo.root : path.dirname(topOf(repo));
+}
+
+/** Environment for a test ctx: the personal folder lives next to the temp repo. */
+function envFor(repo, extra) {
+  return Object.assign({ FORGE_HOME: path.join(rootOf(repo), 'forge-home'), CLAUDE_CODE_SESSION_ID: SESSION }, extra);
+}
+
+/** A ctx with origin 'test' for a temp repo of makeRepo (or a path). options go to createCtx. */
+function ctxFor(repo, options) {
+  const opts = Object.assign({ cwd: topOf(repo), origin: 'test', command: 'test', stream: sink }, options);
+  opts.env = opts.env || envFor(repo);
+  return createCtx(opts);
+}
+
+/** Write a fresh liveness file for the repo, as a hook does. */
+function touchAlive(repo, info) {
+  const found = gitdir.findRepo(topOf(repo));
+  if (!found) throw new Error('touchAlive: not a git repository');
+  alive.touch(gitdir.controlRoot(found), Object.assign({ event: 'PreToolUse', session: SESSION, permission_mode: 'default', forge: '0.0.0' }, info));
+  return path.join(gitdir.controlRoot(found), 'alive');
+}
+
+/** Arm a feature on the current branch of a temp repo and return its ctx. options: { feature, tier, depth, ui, kind, branch, docsPath }. */
+function armFixture(repo, options) {
+  const opts = Object.assign({ feature: 'feat', tier: 'M', depth: 'standard', kind: 'feature' }, options);
+  const ctx = ctxFor(repo, opts.ctx);
+  const docsPath = opts.docsPath || 'docs/' + opts.feature;
+  fs.mkdirSync(path.join(ctx.repo.top, ...docsPath.split('/')), { recursive: true });
+  store.arm(ctx, {
+    feature: opts.feature, branch: opts.branch || ctx.branch, kind: opts.kind, program: null, tier: opts.tier, depth: opts.depth,
+    repoType: 'existing', docsPath, domainPath: 'docs/domain.md', base: { ref: null, sha: live.head(ctx.repo) },
+    dirtyAtIntake: [], idea: 'fixture feature', ticket: null, extra: {},
+  });
+  ctx.fixture = { ui: opts.ui };
+  touchAlive(repo);
+  ctx.reload();
+  return ctx;
+}
+
+function liveHashes(ctx, hashes) {
+  if (!Array.isArray(hashes)) return hashes || {};
+  const out = {};
+  for (const key of hashes) out[key] = live.hashKey(ctx.repo.top, key);
+  return out;
+}
+
+/** Propose and approve a gate as a typed command does. hashes: { key: hash } or a list of keys hashed from the files now. */
+function approveFixture(ctx, gate, hashes, extra) {
+  const data = Object.assign({ gate, hashes: liveHashes(ctx, hashes), tree: null }, extra);
+  if (gate === 'spec' && data.ui === undefined && ctx.fixture && ctx.fixture.ui !== undefined) data.ui = ctx.fixture.ui;
+  store.append(ctx, 'gate.proposed', { gate, hashes: data.hashes, tree: data.tree });
+  return { seq: store.append(ctx, 'gate.approved', Object.assign({ lintSet: '1' }, data)).seq };
+}
+
+module.exports = { armFixture, approveFixture, touchAlive, ctxFor, envFor, isolateGit, SESSION };

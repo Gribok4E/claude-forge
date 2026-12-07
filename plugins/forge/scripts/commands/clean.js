@@ -1,0 +1,213 @@
+'use strict';
+const os = require('node:os');
+const cleaner = require('../lib/cleaner');
+const created = require('../lib/created');
+
+const USAGE = 'forgectl clean [--check] [--dry-run] [--drop <id,...>] [--keep <id> --reason "<text>"] [--images] [--machine]';
+const WORDS = {
+  worktree: ['worktree', 'worktrees'], branch: ['branch', 'branches'], dir: ['temp folder', 'temp folders'], file: ['file', 'files'],
+  cache: ['cache folder', 'cache folders'], tracked: ['tracked path', 'tracked paths'], compose: ['compose project', 'compose projects'],
+  image: ['image', 'images'], process: ['process', 'processes'],
+};
+
+function refusal(exit, text) {
+  return Object.assign(new Error(text), { exit });
+}
+
+function usage() {
+  return refusal(2, 'forgectl clean: usage: ' + USAGE);
+}
+
+function parse(argv) {
+  const opts = { check: false, dryRun: false, drop: [], keep: null, reason: null, images: false, machine: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const value = () => {
+      i += 1;
+      if (argv[i] === undefined || String(argv[i]).startsWith('--')) throw usage();
+      return String(argv[i]);
+    };
+    if (arg === '--check') opts.check = true;
+    else if (arg === '--dry-run') opts.dryRun = true;
+    else if (arg === '--images') opts.images = true;
+    else if (arg === '--machine') opts.machine = true;
+    else if (arg === '--drop') opts.drop = opts.drop.concat(value().split(',').map((id) => id.trim()).filter(Boolean));
+    else if (arg === '--keep') opts.keep = value();
+    else if (arg === '--reason') opts.reason = value();
+    else throw usage();
+  }
+  if ((opts.keep === null) !== (opts.reason === null)) throw usage();
+  const modes = [opts.check, opts.dryRun, opts.keep !== null, opts.machine, opts.drop.length > 0 || opts.images].filter(Boolean).length;
+  if (modes > 1) throw usage();
+  return opts;
+}
+
+function size(bytes) {
+  if (bytes >= 1e9) return (bytes / 1e9).toFixed(1) + ' GB';
+  if (bytes >= 1e6) return Math.round(bytes / 1e6) + ' MB';
+  if (bytes >= 1e3) return Math.round(bytes / 1e3) + ' KB';
+  return bytes + ' B';
+}
+
+function shown(ref) {
+  const text = String(ref);
+  let temp = os.tmpdir();
+  try {
+    temp = require('node:fs').realpathSync(temp);
+  } catch (err) {
+    temp = os.tmpdir();
+  }
+  for (const root of [temp, os.tmpdir()]) {
+    if (text.startsWith(root)) return '<temp>' + text.slice(root.length).replace(/\\/g, '/');
+  }
+  return text;
+}
+
+function counts(items) {
+  const by = new Map();
+  for (const item of items) by.set(item.kind, (by.get(item.kind) || 0) + 1);
+  return Array.from(by.keys()).map((kind) => {
+    const n = by.get(kind);
+    const words = WORDS[kind] || [kind, kind];
+    const volumes = kind === 'compose' ? items.reduce((sum, item) => sum + (item.volumes || 0), 0) : 0;
+    return `${n} ${words[n === 1 ? 0 : 1]}` + (volumes > 0 ? ` (${volumes} volume${volumes === 1 ? '' : 's'})` : '');
+  }).join(', ');
+}
+
+function head(ctx, phase) {
+  return ctx.feature ? `clean: feature ${ctx.feature.name}, phase ${phase}` : 'clean: no forge feature on this branch';
+}
+
+function itemLine(entry, reason, ask) {
+  const word = (WORDS[entry.kind] || [entry.kind])[0];
+  return `  ${entry.id} ${word} ${shown(entry.ref)}  ${reason}` + (ask ? ' -> ask the user' : '');
+}
+
+function openItems(view) {
+  const list = [];
+  for (const item of view.keep) if (!item.decided) list.push(itemLine(item.entry, item.reason, true));
+  for (const entry of view.unknown) if (!entry.kept) list.push(itemLine(entry, 'not in the list', true));
+  return list;
+}
+
+function decidedItems(view) {
+  const list = [];
+  for (const item of view.keep) if (item.decided) list.push(itemLine(item.entry, 'kept: ' + (item.entry.reason || item.reason), false));
+  for (const entry of view.unknown) if (entry.kept) list.push(itemLine(entry, 'kept: ' + entry.reason, false));
+  return list;
+}
+
+function tail(ctx, view) {
+  const open = openItems(view);
+  const decided = decidedItems(view);
+  if (open.length > 0) ctx.out.lines([`kept ${open.length}:`].concat(open));
+  if (decided.length > 0) ctx.out.lines([`kept by the user ${decided.length}:`].concat(decided));
+  if (view.wait.length > 0) ctx.out.line(`in use ${view.wait.length}: ` + view.wait.slice(0, 3).map((item) => `${item.entry.id} (${item.reason})`).join(', '));
+  const images = view.images.filter((image) => !image.kept);
+  if (images.length > 0) {
+    ctx.out.line('images (not removed, ask the user): ' + images.map((image) => `${image.ref} ${image.bytes ? size(image.bytes) : image.reason}`).join(', '));
+  }
+  if (view.foreignWorktrees > 0) ctx.out.line(`info: ${view.foreignWorktrees} worktree(s) under .claude/worktrees are not in the list. Forge does not remove them.`);
+  const steps = [];
+  if (open.length > 0) steps.push(`ask the user about the ${open.length} kept item${open.length === 1 ? '' : 's'}, then: forgectl clean --drop <ids>  or  --keep <id> --reason "<text>"`);
+  if (images.length > 0) steps.push('ask the user about the images, then: forgectl clean --images  or  --keep <id> --reason "<text>"');
+  if (steps.length > 0) ctx.out.line('next: ' + steps.join('; '));
+  return open.length + images.length;
+}
+
+function runMachine(ctx) {
+  const rows = cleaner.machine(ctx.personal);
+  const done = cleaner.machineClean(ctx.personal);
+  const gone = new Set(done.removed.map((item) => item.hash));
+  ctx.out.line(`clean: ${rows.length} repo${rows.length === 1 ? '' : 's'} known on this machine`);
+  for (const row of rows) {
+    const features = row.features.map((item) => `${item.name} (${item.state}, ${size(item.bytes)})`).join(', ') || 'none';
+    if (gone.has(row.hash)) ctx.out.line(`  ${row.hash} the repo is gone: temp root removed (${size(row.tempBytes)})`);
+    else if (!row.exists) ctx.out.line(`  ${row.hash} the repo is gone: its temp root is a link and stays`);
+    else ctx.out.line(`  ${row.hash} ${row.commonDir}  temp ${size(row.tempBytes)}  features: ${features}`);
+  }
+  if (done.bytes > 0) ctx.out.line(`freed ${size(done.bytes)}`);
+  if (rows.some((row) => row.exists)) ctx.out.line('next: run forgectl clean inside each listed repo');
+  return 0;
+}
+
+function runKeep(ctx, opts) {
+  const view = cleaner.plan(ctx, { sizes: false });
+  const known = view.keep.map((item) => item.entry.id).concat(view.unknown.map((entry) => entry.id), view.images.map((image) => image.id));
+  if (!known.includes(opts.keep)) {
+    throw refusal(1, `clean: ${opts.keep} is not a kept item. Run forgectl clean --dry-run to see the ids.`);
+  }
+  created.keep(ctx, opts.keep, 'user: ' + opts.reason);
+  ctx.out.line(`clean: ${opts.keep} is kept (${opts.reason.replace(/\s+/g, ' ').trim().slice(0, 100)}). The check no longer names it.`);
+  return 0;
+}
+
+function runCheck(ctx) {
+  const view = cleaner.plan(ctx, { sizes: false });
+  const left = cleaner.leftoversOf(view);
+  if (ctx.feature) {
+    try {
+      ctx.append('clean.ran', { removed: 0, kept: view.keep.length, unknown: view.unknown.length, bytes: 0, check: true });
+    } catch (err) {
+      ctx.out.line('clean: the check could not be written to the ledger');
+    }
+  }
+  ctx.out.line(head(ctx, view.phase));
+  if (left.length === 0) {
+    ctx.out.line(`check: clean (${view.wait.length} in use, ${decidedItems(view).length} kept by the user)`);
+    return 0;
+  }
+  ctx.out.line(`check: ${left.length} leftover${left.length === 1 ? '' : 's'}:`);
+  for (const item of left.slice(0, 25)) ctx.out.line(`  ${item.id} ${(WORDS[item.kind] || [item.kind])[0]} ${shown(item.ref)}  ${item.reason}`);
+  if (left.length > 25) ctx.out.line(`  ... ${left.length - 25} more`);
+  ctx.out.line('next: forgectl clean, then ask the user about what stays: --drop <ids>  or  --keep <id> --reason "<text>"');
+  return 1;
+}
+
+function refuseDrops(view) {
+  if (view.notKept.length > 0) {
+    throw refusal(1, `clean: ${view.notKept[0]} is not a kept item. Run forgectl clean --dry-run to see the ids.`);
+  }
+  if (view.refused.length > 0) throw refusal(1, `clean: ${shown(view.refused[0].ref)} is never deleted by forge.`);
+}
+
+function runDry(ctx, view) {
+  ctx.out.line(head(ctx, view.phase));
+  const would = view.remove.concat(view.gone);
+  ctx.out.line(`would remove ${would.length}` + (would.length > 0 ? `: ${counts(would)}` : ''));
+  for (const entry of view.remove.slice(0, 12)) ctx.out.line(`  ${entry.id} ${(WORDS[entry.kind] || [entry.kind])[0]} ${shown(entry.ref)}  ${size(entry.bytes || 0)}`);
+  if (view.remove.length > 12) ctx.out.line(`  ... ${view.remove.length - 12} more`);
+  ctx.out.line(`would free ${size(view.bytes)}`);
+  if (view.launcher) ctx.out.line('would run ./dev down first (the stack is up)');
+  if (view.doneFeatures.length > 0) ctx.out.line('would remove the control folder of: ' + view.doneFeatures.map((item) => item.feature).join(', '));
+  if (view.docker !== 'ok') ctx.out.line('Docker: not checked (Docker is not running)');
+  tail(ctx, view);
+  return 0;
+}
+
+async function runPlain(ctx, view) {
+  const done = await cleaner.apply(ctx, view);
+  ctx.out.line(head(ctx, view.phase));
+  ctx.out.line(`removed ${done.removed.length}` + (done.removed.length > 0 ? `: ${counts(done.removed)}` : ''));
+  ctx.out.line(`freed ${size(done.bytes)}`);
+  ctx.out.lines(done.notes);
+  const open = tail(ctx, Object.assign({}, view, { keep: done.kept }));
+  return open > 0 ? 1 : 0;
+}
+
+module.exports = {
+  name: 'clean',
+  summary: 'Remove what forge created (worktrees, task branches, temp folders, containers) and list what stays',
+  usage: USAGE,
+  needs: { repo: false, feature: false, alive: 'armed' },
+  async run(ctx, argv) {
+    const opts = parse(argv);
+    if (opts.machine) return runMachine(ctx);
+    if (!ctx.repo) throw refusal(3, 'forgectl: not inside a git repository');
+    if (opts.keep !== null) return runKeep(ctx, opts);
+    if (opts.check) return runCheck(ctx);
+    const view = cleaner.plan(ctx, { drop: opts.drop, images: opts.images });
+    refuseDrops(view);
+    return opts.dryRun ? runDry(ctx, view) : runPlain(ctx, view);
+  },
+};

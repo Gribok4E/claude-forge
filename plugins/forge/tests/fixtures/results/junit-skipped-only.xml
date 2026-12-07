@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="2" failures="0" errors="0" skipped="2" time="0.002">
+  <testsuite name="later" tests="2" failures="0" errors="0" skipped="2" time="0.002">
+    <testcase classname="later" name="AC-050.1 one" time="0.001"><skipped/></testcase>
+    <testcase classname="later" name="AC-050.2 two" time="0.001"><skipped message="blocked"/></testcase>
+  </testsuite>
+</testsuites>

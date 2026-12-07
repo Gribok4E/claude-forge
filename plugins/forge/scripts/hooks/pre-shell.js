@@ -1,0 +1,235 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const gate = require('../lib/gate');
+const shellguard = require('../lib/shellguard');
+
+const EVENT = { asked: 'guard.asked', denied: 'guard.denied', secret: 'secret.found' };
+const NO_SHELL_ROLES = new Set(['attacker', 'saboteur']);
+const ALLOW_TEXT = 'forge: plain forgectl call';
+const MAX_SECRET_EVENTS = 5;
+
+function optional(name) {
+  const file = path.join(__dirname, '..', 'lib', name + '.js');
+  try {
+    require.resolve(file);
+  } catch (err) {
+    return null;
+  }
+  return require(file);
+}
+
+function verdict(kind, text) {
+  return { kind, text: text || '' };
+}
+
+function gateError(message) {
+  return verdict('deny', gate.messages['G-ERROR']({ message }));
+}
+
+function commandOf(input) {
+  const command = input.tool_input && typeof input.tool_input === 'object' ? input.tool_input.command : '';
+  return typeof command === 'string' ? command : '';
+}
+
+function versionOf(pluginRoot) {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(pluginRoot, '.claude-plugin', 'plugin.json'), 'utf8').replace(/^\uFEFF/, ''));
+    return typeof manifest.version === 'string' ? manifest.version : '0.0.0';
+  } catch (err) {
+    return '0.0.0';
+  }
+}
+
+function touch(h, cwd) {
+  const info = {
+    event: 'PreToolUse',
+    session: typeof h.input.session_id === 'string' ? h.input.session_id : null,
+    permission_mode: h.actor.mode,
+    forge: versionOf(h.pluginRoot),
+  };
+  require('../lib/alive').touch(h.armed.repo || null, cwd, h.personalDir, info);
+}
+
+function sessionEnv(h) {
+  const env = Object.assign({}, process.env);
+  if (typeof h.input.session_id === 'string' && h.input.session_id !== '') env.CLAUDE_CODE_SESSION_ID = h.input.session_id;
+  return env;
+}
+
+function ctxFor(h) {
+  const { createCtx } = require('../lib/ctx');
+  return createCtx({ cwd: h.armed.repo.top, origin: 'hook', command: 'pre-shell', pluginRoot: h.pluginRoot, env: sessionEnv(h), now: () => new Date(h.now) });
+}
+
+/** Append a ledger event of the guard. A failure here never changes the decision. */
+function record(state, type, data) {
+  try {
+    const ctx = state.ctx();
+    if (ctx.feature) require('../lib/store').append(ctx, type, data, { waitMs: 2000 });
+  } catch (err) {
+    void err;
+  }
+}
+
+function guardCtx(h, rules, only, projects) {
+  const repo = h.armed.repo || null;
+  return { armed: true, only, rules, commonDir: repo ? repo.commonDir : null, pluginRoot: h.pluginRoot, personalDir: h.personalDir, projects };
+}
+
+/** Compose project names that forge made for this feature (created.jsonl of area 07). A failure gives none. */
+function ownProjects(state, load) {
+  try {
+    const created = load('created');
+    if (!created || typeof created.list !== 'function') return [];
+    return created.list(state.ctx(), { live: true })
+      .filter((item) => item && item.kind === 'compose' && typeof item.ref === 'string' && !item.removed)
+      .map((item) => item.ref);
+  } catch (err) {
+    return [];
+  }
+}
+
+function allowedList(roles, role) {
+  return roles.cliAllowed(role).map((name) => (roles.cliNeeds(role, name) ? `${name} ${roles.cliNeeds(role, name)}` : name)).join(', ');
+}
+
+function roleCheck(h, command, load) {
+  if (!h.actor.isSubagent || !h.actor.agentType) return null;
+  const roles = require('../lib/roles');
+  const config = h.actor.agentType.startsWith('forge:') ? null : require('../lib/config').load(h.personalDir);
+  const role = roles.roleOf(h.actor.agentType, config);
+  const allowed = role ? roles.cliAllowed(role) : null;
+  if (allowed === null) return null;
+  if (NO_SHELL_ROLES.has(role)) {
+    const attack = load('attack');
+    if (!attack || typeof attack.checkCommand !== 'function') return verdict('deny', shellguard.messages['S-NOSHELL']({ role }));
+    const result = attack.checkCommand(command, { role, agentType: h.actor.agentType, cwd: h.input.cwd || process.cwd() });
+    if (!result || result.ok !== true) return verdict('deny', String((result && result.reason) || shellguard.messages['S-NOSHELL']({ role })));
+  }
+  const uiRole = load('ui-role');
+  for (const call of shellguard.forgectlCalls(command)) {
+    if (call.command === null) continue;
+    const needs = roles.cliNeeds(role, call.command);
+    if (!allowed.includes(call.command) || (needs && !call.argv.includes(needs))) {
+      return verdict('deny', shellguard.messages['S-ROLE']({ role, cmd: call.command, list: allowedList(roles, role) }));
+    }
+    if (uiRole && typeof uiRole.cliCheck === 'function') {
+      const result = uiRole.cliCheck(role, call.argv);
+      if (result && result.ok === false) return verdict('deny', String(result.reason || shellguard.messages['S-ROLE']({ role, cmd: call.command, list: allowedList(roles, role) })));
+    }
+  }
+  return null;
+}
+
+function guardRules(h, command, rules, state, load) {
+  const projects = /\bcompose\b/.test(command) ? ownProjects(state, load) : [];
+  const hit = shellguard.check(command, guardCtx(h, rules, 'rules', projects)).hit;
+  if (hit === null) return null;
+  const values = { text: hit.text, segment: hit.segment };
+  const data = { rule: hit.id, class: hit.class, agent: h.actor.agentType, mode: h.actor.mode };
+  if (hit.decision === 'deny') {
+    record(state, EVENT.denied, data);
+    return verdict('deny', shellguard.messages['S-DENY'](values));
+  }
+  if (h.actor.strict) {
+    record(state, EVENT.denied, data);
+    return verdict('deny', gate.messages['S-STRICT'](values));
+  }
+  record(state, EVENT.asked, data);
+  return verdict('ask', gate.messages['S-ASK'](values));
+}
+
+function headPublished(top) {
+  const r = require('../lib/git').git(top, ['for-each-ref', '--count=1', '--contains', 'HEAD', 'refs/remotes'], { timeoutMs: 5000 });
+  return r.code === 0 && r.stdout.trim() !== '';
+}
+
+function commitRules(h, command, state, load) {
+  const gitrules = load('gitrules');
+  if (!gitrules || typeof gitrules.checkCommitCommand !== 'function') return null;
+  const ctx = state.ctx();
+  const base = ctx.feature && ctx.feature.control ? ctx.feature.control.base || null : null;
+  const found = gitrules.checkCommitCommand(command, { branch: ctx.branch, base, headPublished: headPublished(h.armed.repo.top) });
+  return found ? verdict('deny', String(found.message || `forge: this commit breaks the git rule ${found.rule}.`)) : null;
+}
+
+function taskCheck(state, files, load) {
+  const taskloop = load('taskloop');
+  if (!taskloop || typeof taskloop.commitCheck !== 'function') return null;
+  const result = taskloop.commitCheck(state.ctx(), files);
+  if (!result || result.ok !== false) return null;
+  return verdict('deny', String(result.message || 'forge: the open task is not green. Only green code is committed.'));
+}
+
+function commitCheck(h, command, segments, state, load) {
+  const early = commitRules(h, command, state, load);
+  if (early) return early;
+  const secretscan = load('secretscan');
+  if (!secretscan) return gateError('the secret scan is not installed');
+  const scan = secretscan.scanStaged(h.armed.repo.top, shellguard.commitScope(segments));
+  const task = scan.ok && Array.isArray(scan.files) ? taskCheck(state, scan.files, load) : null;
+  if (task) return task;
+  if (scan.tooLarge) return gateError('the staged changes are too large for the secret scan. Commit them in smaller parts, or the user commits by hand');
+  if (!scan.ok) return gateError('the secret scan failed: ' + (scan.error || 'unknown error'));
+  if (scan.hits.length > 0) {
+    for (const hit of scan.hits.slice(0, MAX_SECRET_EVENTS)) record(state, EVENT.secret, { rule: hit.rule, file: hit.file, line: hit.line });
+    return verdict('deny', secretscan.denyText(scan));
+  }
+  return null;
+}
+
+function hasForeign(h, load) {
+  const env = h.env || process.env;
+  const bin = path.join(h.pluginRoot, 'bin');
+  const pathcheck = load('pathcheck');
+  if (pathcheck && typeof pathcheck.findForeign === 'function') return pathcheck.findForeign('forgectl', env, bin).length > 0;
+  const first = require('../doctor/path-shadow').firstOnPath(env, process.platform);
+  return first !== null && !require('../lib/paths').same(path.dirname(first), bin);
+}
+
+function selfApproved(h, command, load) {
+  if (!shellguard.isPlainForgectl(command)) return false;
+  if (require('../lib/config').load(h.personalDir).selfApprove !== true) return false;
+  try {
+    return !hasForeign(h, load);
+  } catch (err) {
+    return false;
+  }
+}
+
+function isGated(found) {
+  return Boolean(found) && Boolean(found.repo) && (found.state === 'armed' || found.state === 'unregistered');
+}
+
+/** The decision for one shell command: { kind: 'pass' | 'deny' | 'ask' | 'allow', text }. load(name) gives an optional lib module or null. */
+function decide(h, load) {
+  const get = load || optional;
+  const command = commandOf(h.input);
+  const cwd = h.input.cwd || process.cwd();
+  if (/\bforgectl\b/.test(command)) touch(h, cwd);
+  if (command.trim() === '') return verdict('pass');
+  const rules = shellguard.loadRules(h.pluginRoot);
+  const always = shellguard.check(command, guardCtx(h, rules, 'always')).hit;
+  if (always) return verdict('deny', always.text);
+  if (isGated(h.armed)) {
+    let ctx = null;
+    const state = { ctx: () => (ctx = ctx || ctxFor(h)) };
+    const segments = shellguard.split(command);
+    const found = roleCheck(h, command, get) || guardRules(h, command, rules, state, get)
+      || (shellguard.isGitCommit(segments) ? commitCheck(h, command, segments, state, get) : null);
+    if (found) return found;
+  }
+  return selfApproved(h, command, get) ? verdict('allow', ALLOW_TEXT) : verdict('pass');
+}
+
+/** PreToolUse for Bash and PowerShell: the shell guard, the liveness file, the secret scan, self-approval. */
+function run(h, load) {
+  const result = decide(h, load);
+  if (result.kind !== 'pass' && result.kind !== 'allow') return h.out[result.kind](result.text);
+  const lesson = isGated(h.armed) ? require('../lib/resume').jitText(h, load || optional) : '';
+  if (result.kind === 'allow') return h.out.allow(result.text, lesson);
+  return lesson === '' ? h.out.pass() : h.out.context('PreToolUse', lesson);
+}
+
+module.exports = { blocking: true, scope: 'always', run, decide, EVENT };

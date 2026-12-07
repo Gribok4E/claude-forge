@@ -1,0 +1,182 @@
+'use strict';
+const store = require('./store');
+const evidence = require('./evidence');
+
+const SOURCES = ['mark', 'skipped-step', 'flaky', 'baseline', 'step', 'area', 'done', 'note', 'fixed'];
+const FIXED = [
+  'The CI run: forge does not push.',
+  'A clean machine: caches of this machine were warm.',
+  'Other operating systems than this one.',
+];
+const MAX_PER_GROUP = 20;
+const MAX_TEXT = 300;
+
+function fail(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
+function guarded(name) {
+  try {
+    return require(name);
+  } catch (err) {
+    if (err.code === 'MODULE_NOT_FOUND') return null;
+    throw err;
+  }
+}
+
+function pick(mods, name) {
+  return mods && Object.prototype.hasOwnProperty.call(mods, name) ? mods[name] : guarded('./' + name);
+}
+
+function safe(fn, fallback) {
+  try {
+    return fn();
+  } catch (err) {
+    return fallback;
+  }
+}
+
+function entry(source, text, check, ids) {
+  return { source, text: String(text), check: check || null, ids: Array.isArray(ids) ? ids : [] };
+}
+
+function capped(source, texts, more) {
+  const out = texts.slice(0, MAX_PER_GROUP).map((text) => entry(source, text, null, []));
+  if (texts.length > MAX_PER_GROUP) out.push(entry(source, `${texts.length - MAX_PER_GROUP} more ${more}`, null, []));
+  return out;
+}
+
+// #region Sources
+
+function marks(ctx) {
+  const rows = safe(() => evidence.acStatus(ctx, { upTo: 'all' }), []);
+  const guide = ctx.feature.docsRel ? `${ctx.feature.docsRel}/test-guide.md` : 'test-guide.md';
+  return rows.filter((row) => row.state === 'manual' || row.state === 'nv').map((row) => (row.state === 'manual'
+    ? entry('mark', `${row.ac} has no automated test: it is checked by hand.`, guide, [row.ac])
+    : entry('mark', `${row.ac} cannot be verified on this machine.`, null, [row.ac])));
+}
+
+function latestRecords(ctx) {
+  const seen = new Set();
+  const out = [];
+  for (const record of safe(() => evidence.list(ctx, { finished: true }), [])) {
+    if (record.scope !== 'milestone' && record.scope !== 'final') continue;
+    const key = `${record.scope}:${record.milestone}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(record);
+  }
+  return out.reverse();
+}
+
+function label(record) {
+  return record.scope === 'final' ? 'final' : `M${record.milestone}`;
+}
+
+function skippedSteps(records) {
+  const out = [];
+  for (const record of records) {
+    for (const step of record.steps || []) {
+      if (step.status === 'skipped') out.push(entry('skipped-step', `${label(record)}: the step "${step.id}" did not run (${record.run}).`, null, []));
+    }
+  }
+  return out;
+}
+
+function flaky(records) {
+  const names = [...new Set(records.flatMap((record) => record.flaky || []))].sort();
+  return capped('flaky', names.map((name) => `Flaky test (failed, then passed on the same code): ${name}`), 'flaky tests');
+}
+
+function baseline(ctx, mods) {
+  const lib = pick(mods, 'baseline');
+  const record = lib ? safe(() => lib.read(ctx), null) : null;
+  if (!record) return [];
+  const failed = (record.failed || []).map((name) => `Known failing test of the baseline: ${name}`);
+  const cannot = (record.cannotRun || []).map((name) => `Could not run at the baseline: ${name}`);
+  return capped('baseline', failed, 'known failing tests').concat(capped('baseline', cannot, 'things that could not run'));
+}
+
+function stepLines(records) {
+  const out = [];
+  const seen = new Set();
+  const add = (text) => {
+    if (typeof text !== 'string' || text === '' || seen.has(text)) return;
+    seen.add(text);
+    out.push(entry('step', text.slice(0, MAX_TEXT), null, []));
+  };
+  for (const record of records) {
+    for (const step of record.steps || []) (step.notVerified || []).forEach(add);
+    (record.notVerified || []).forEach(add);
+  }
+  return out;
+}
+
+function area(ctx, mods) {
+  const signals = pick(mods, 'signals');
+  if (!signals || typeof signals.notVerifiedEntries !== 'function') return [];
+  const lines = safe(() => signals.notVerifiedEntries(ctx), []);
+  return (Array.isArray(lines) ? lines : []).filter((text) => typeof text === 'string' && text !== '' && !FIXED.includes(text)).map((text) => entry('area', text.slice(0, MAX_TEXT), null, []));
+}
+
+function approvedHashes(control) {
+  const out = {};
+  for (const gate of Object.values((control && control.gates) || {})) {
+    if (gate && gate.approved) Object.assign(out, gate.approved.hashes || {});
+  }
+  return out;
+}
+
+function doneItems(ctx, mods) {
+  const donelist = pick(mods, 'donelist');
+  if (!donelist) return [];
+  return safe(() => {
+    const control = ctx.feature.control;
+    const events = store.events(ctx, {});
+    const catalogue = guarded('./catalogue');
+    const stage = catalogue ? catalogue.pluginStage(ctx.pluginRoot) : 0;
+    const options = { tier: control.tier, depth: control.depth, facts: {}, tree: ctx.live.tree(), approvedHashes: approvedHashes(control) };
+    if (stage > 0) options.stage = stage;
+    return donelist.itemsFor(donelist.load(ctx.pluginRoot), options)
+      .filter((row) => donelist.proofState(row.item, events, options) === 'not-verified')
+      .map((row) => entry('done', `Done list "${row.item.key}": ${row.item.title}.`, null, []));
+  }, []);
+}
+
+function notes(ctx) {
+  return store.events(ctx, { type: 'notverified.added' }).map((event) => entry('note', (event.data && event.data.text) || '', null, (event.data && event.data.ids) || []));
+}
+
+// #endregion
+
+/**
+ * The "not verified" list of the feature: list(ctx) -> [{ source, text, check, ids }].
+ * The order of the sources is fixed: mark, skipped-step, flaky, baseline, step, area, done, note, fixed. The three fixed lines are always there.
+ * options.modules: { baseline, signals, donelist } replaces a provider module (tests; null = not installed).
+ */
+function list(ctx, options) {
+  if (!ctx || !ctx.feature) throw fail('ENOFEATURE', 'no forge feature on this branch');
+  const mods = options && options.modules;
+  const records = latestRecords(ctx);
+  return [
+    ...marks(ctx),
+    ...skippedSteps(records),
+    ...flaky(records),
+    ...baseline(ctx, mods),
+    ...stepLines(records),
+    ...area(ctx, mods),
+    ...doneItems(ctx, mods),
+    ...notes(ctx),
+    ...FIXED.map((text) => entry('fixed', text, null, [])),
+  ];
+}
+
+/** Add one line to the list: add(ctx, text, ids) -> { seq }. Nothing removes a line. Throws EREFUSED for an empty text. */
+function add(ctx, text, ids) {
+  const clean = String(text === undefined || text === null ? '' : text).replace(/\s+/g, ' ').trim();
+  if (clean === '') throw fail('EREFUSED', 'the not-verified text is empty');
+  const idList = (Array.isArray(ids) ? ids : String(ids || '').split(',')).map((id) => String(id).trim()).filter(Boolean);
+  return ctx.append('notverified.added', { text: clean.slice(0, MAX_TEXT), ids: idList });
+}
+
+module.exports = { list, add, FIXED, SOURCES };
