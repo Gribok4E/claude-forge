@@ -321,3 +321,35 @@ test('lessons-check: without the checks module the result is "not verified"', ()
   assert.strictEqual(none.code, 3);
   assert.match(none.err, /check needs an active forge feature on this branch/);
 });
+
+test('real verify: a red run and a mixed run of forgectl verify become the incidents verify-red and verify-mixed', async (t) => {
+  const loop = require('./fixtures/05b-task-loop/loop');
+  const walk = require('./fixtures/05c-verify-gate-done/walk');
+  const { ctxFor } = require('./helpers/store');
+  const verify = require('../scripts/commands/verify');
+  const store = require('../scripts/lib/store');
+  const I = require('../scripts/lib/incidents');
+  const before = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+  const home = loop.isolateHome();
+  const toy = walk.makeWalk();
+  t.after(() => {
+    toy.cleanup();
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+    for (const name of Object.keys(before)) {
+      if (before[name] === undefined) delete process.env[name];
+      else process.env[name] = before[name];
+    }
+  });
+  walk.tasksDone(toy, ['T-001', 'T-002', 'T-003'], 1);
+  const run = () => walk.runCommand(toy, 'verify', (ctx) => verify.runWith(ctx, ['--milestone', 'M1'], { modules: walk.NO_MODULES, stage: 1 }));
+  const red = await loop.withMode('failfirst', run);
+  assert.strictEqual(red.code, 1, red.lines.join('\n'));
+  const mixed = await run();
+  assert.ok(mixed.lines.some((line) => line.startsWith('RESULT: mixed.')), mixed.lines.join('\n'));
+  const events = store.events(ctxFor(toy.repo), {});
+  const list = I.build(events, events);
+  assert.deepStrictEqual(list.map((incident) => [incident.rule, incident.cause, incident.count, incident.milestone]), [
+    ['verify-red', 'other', 1, 1],
+    ['verify-mixed', 'test.shared-state', 1, 1],
+  ]);
+});

@@ -112,6 +112,8 @@ test('gate-ui-flows: map cut in Weakened', (t) => {
   assert.ok(summary.weakened.includes('map cut since ui-kit: SC-012 state empty changed from designed to n/a'));
   assert.ok(summary.what.includes('Map: 2 cuts since ui-kit (see Weakened).'));
   assert.strictEqual(summary.what[0], 'Browser checks: run on Chrome 158');
+  assert.deepStrictEqual(summary.extra, summary.what.slice(3));
+  assert.match(summary.extra[summary.extra.length - 1], /^You opened \d+ of \d+ cells; /);
   assert.strictEqual(gate.canApprove(w.ctx).extras.weakened, 2);
   w.setMap((map) => { map.screens.push({ id: 'SC-016', name: 'history', kind: 'screen', roles: ['clerk'], traits: [], states: {} }); });
   assert.strictEqual(gate.summary(w.ctx).weakened.length, 2, 'a grown map is not a cut');

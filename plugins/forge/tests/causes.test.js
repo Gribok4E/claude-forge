@@ -155,6 +155,10 @@ test('findRule: the first rule that fits wins; events that are no incident give 
   assert.strictEqual(name('rework.started', { milestone: 2, count: 1 }), 'rework');
   assert.strictEqual(name('verify.recorded', { scope: 'milestone', verdict: 'red', reason: 'zero-tests' }), 'verify-zero');
   assert.strictEqual(name('verify.recorded', { scope: 'milestone', verdict: 'red', reason: 'mixed-rerun' }), 'verify-mixed');
+  assert.strictEqual(name('verify.recorded', { scope: 'milestone', verdict: 'red', step: 'check', reason: 'zero tests ran' }), 'verify-zero', 'the text of verdict.judge');
+  assert.strictEqual(name('verify.recorded', { scope: 'final', verdict: 'red', step: null, reason: 'mixed:' }), 'verify-mixed', 'the text of verify.js for a mixed run');
+  assert.strictEqual(name('verify.recorded', { scope: 'milestone', verdict: 'red', step: 'check', reason: '1 failed' }), 'verify-red');
+  assert.strictEqual(name('verify.recorded', { scope: 'milestone', verdict: 'red', step: 'check', reason: 'toy :: not mixed: a name' }), 'verify-red');
   assert.strictEqual(name('verify.recorded', { scope: 'final', verdict: 'red' }), 'verify-red');
   assert.strictEqual(name('verify.recorded', { scope: 'task', verdict: 'red' }), null);
   assert.strictEqual(name('verify.recorded', { scope: 'milestone', verdict: 'green' }), null);
@@ -189,4 +193,27 @@ test('findRule: the first rule that fits wins; events that are no incident give 
   assert.strictEqual(name('hook.failed', { event: 'Stop' }), 'hook-error');
   assert.strictEqual(name('incident.recorded', { cause: 'other' }), null);
   assert.strictEqual(causes.findRule(ev('gate.denied', { rule: 'G-ROLE' }), vocab).cause, 'process.scope-creep');
+});
+
+test('matchRule: "~text" fits a value that holds the text, "^text" a value that starts with it, also inside a list', () => {
+  const rule = (reason) => ({ match: { type: 'verify.recorded', reason } });
+  const event = (reason) => ev('verify.recorded', { reason });
+  assert.strictEqual(causes.matchRule(rule('~zero tests'), event('broken result file: a.xml; zero tests ran')), true);
+  assert.strictEqual(causes.matchRule(rule('~zero tests'), event('1 failed')), false);
+  assert.strictEqual(causes.matchRule(rule('~zero tests'), event(undefined)), false);
+  assert.strictEqual(causes.matchRule(rule('~zero tests'), event(7)), false);
+  assert.strictEqual(causes.matchRule(rule('^mixed:'), event('mixed: 2 tests')), true);
+  assert.strictEqual(causes.matchRule(rule('^mixed:'), event('not mixed: 2 tests')), false);
+  assert.strictEqual(causes.matchRule(rule(['mixed-rerun', '^mixed:']), event('mixed-rerun')), true);
+  assert.strictEqual(causes.matchRule(rule(['mixed-rerun', '^mixed:']), event('mixed:')), true);
+  assert.strictEqual(causes.matchRule(rule(['mixed-rerun', '^mixed:']), event('red')), false);
+  assert.strictEqual(causes.matchRule(rule([['mixed:']]), event('mixed:')), false, 'a list inside a list is no form');
+});
+
+test('real verdict: the reason of a run with zero tests is the text the rule verify-zero reads', () => {
+  const verdict = require('../scripts/lib/verdict');
+  const judged = verdict.judge({ files: ['a.xml'], problems: [], total: 0, passed: 0, failed: 0, skipped: 0, result: { tests: [] } }, 0, null);
+  assert.strictEqual(judged.status, 'red');
+  const rule = causes.findRule(ev('verify.recorded', { scope: 'milestone', verdict: 'red', step: 'check', reason: judged.reasons[0] }), vocab);
+  assert.strictEqual(rule.rule, 'verify-zero');
 });

@@ -892,7 +892,7 @@ function judgeTap(record, snap) {
 
 /**
  * Check the signals of the e2e run in the tap and scan the output for markers: Promise of the record.
- * @remarks Writes `evidence/signals-observe-<tree>.json` and appends `signals.observed`. Refusals throw `EOBSREFUSED`. Tier S without a tap gives a record with `result: "skipped"`. A tap record without a time does not count when `since` is known.
+ * @remarks Writes `evidence/signals-observe-<tree>.json` and appends `signals.observed`. Refusals throw `EOBSREFUSED`. Tier S without a tap or without a running stack gives a record with `result: "skipped"`. A tap record without a time does not count when `since` is known.
  */
 async function observe(ctx, options) {
   needFeature(ctx);
@@ -900,6 +900,11 @@ async function observe(ctx, options) {
   let upTo = milestoneNumber(opts.milestone);
   if (upTo === null && opts.milestone === undefined) upTo = milestoneNumber(ctx.state().milestone);
   if (!isService(ctx)) return observeOutputOnly(ctx, upTo, opts);
+  if (ctx.feature.control.tier === 'S' && readRun(ctx.repo.top) === null) {
+    const none = Object.assign(emptyObserve(ctx, upTo), { result: 'skipped', reason: 'signals observe: the stack is not up, so there is no tap. Not verified.' });
+    none.notVerified.push('signals in the tap (the stack is not up)');
+    return finishObserve(ctx, none, { seen: 0, skipped: 0 });
+  }
   const input = observeInputs(ctx, opts);
   const record = emptyObserve(ctx, upTo);
   if (input.tapFile === null) {
@@ -1169,6 +1174,7 @@ async function drill(ctx, options) {
   }
   const ok = record.dependencies.every((item) => item.ok) && record.monitoringStopped.ok && record.notRestored.length === 0;
   record.result = ok ? 'green' : 'red';
+  record.problems = drillLines(record).slice(1).map((line) => line.trim()).filter((line) => line.startsWith('red'));
   return finishDrill(ctx, record);
 }
 

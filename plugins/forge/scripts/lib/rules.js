@@ -70,6 +70,7 @@ function bodyOf(sec) {
 /**
  * Split a section into rule blocks: [{ id, title, line, body, form, calc }].
  * @remarks Two forms open a block: the heading "### BR-nnn Title" and the marker "<!-- forge:rule BR-nnn -->" (with " calc": several results per combination).
+ * The marker "<!-- forge:states <field> initial=<state> -->" opens a block with id null: a state table with no rule id.
  */
 function blocks(sec) {
   const out = [];
@@ -78,7 +79,11 @@ function blocks(sec) {
     const line = sec.offset + index;
     const head = /^###\s+(BR-\d{3})\s+(.+?)\s*$/.exec(text);
     const mark = /^<!--\s*forge:rule\s+(BR-\d{3})(\s+calc)?\s*-->$/.exec(text.trim());
-    if (head || mark) {
+    const field = /^<!--\s*forge:states\s+(\S+)\s+initial=(\S+)\s*-->$/.exec(text.trim());
+    if (field) {
+      current = { id: null, title: field[1], line, body: [], form: 'states', calc: false, field: field[1], initial: field[2] };
+      out.push(current);
+    } else if (head || mark) {
       current = head
         ? { id: head[1], title: head[2], line, body: [], form: 'heading', calc: false }
         : { id: mark[1], title: mark[1], line, body: [], form: 'comment', calc: Boolean(mark[2]) };
@@ -184,8 +189,8 @@ function matchCell(cond, cell) {
   if (cell === '*') return { match: cond.parts.map((_, index) => index), given: '*' };
   const value = cond.type === 'bool' && BOOL_WORDS[cell.toLowerCase()] ? BOOL_WORDS[cell.toLowerCase()] : cell;
   if (cond.type === 'range') {
-    const n = Number(value);
-    const index = value === '' || Number.isNaN(n) ? -1 : cond.parts.findIndex((part) => n >= part.lo && n <= part.hi);
+    const n = Number(value.replace(/,/g, ''));
+    const index = value.trim() === '' || Number.isNaN(n) ? -1 : cond.parts.findIndex((part) => n >= part.lo && n <= part.hi);
     return index < 0 ? null : { match: [index], given: n };
   }
   const index = cond.parts.findIndex((part) => part.text.toLowerCase() === value.toLowerCase());
@@ -324,13 +329,16 @@ function lintDecision(block, errors) {
 // #region State tables
 
 function fieldOf(block, key) {
-  const head = new RegExp('^' + key + ':', 'i');
-  const item = block.body.find((entry) => head.test(entry.text.trim()));
-  return item ? item.text.trim().slice(key.length + 1).trim() : null;
+  const head = new RegExp('^(?:-\\s+)?' + key + ':\\s*(.*)$', 'i');
+  for (const entry of block.body) {
+    const m = head.exec(entry.text.trim());
+    if (m) return m[1].trim();
+  }
+  return null;
 }
 
 function readStates(text) {
-  return text.split(',').map((part) => part.trim()).filter((part) => part !== '').map((part) => {
+  return text.split(/[,|]/).map((part) => part.trim()).filter((part) => part !== '').map((part) => {
     const m = /^(.+?)(?:\s*\((initial|final)\))?$/.exec(part);
     return { name: m[1].trim(), mark: m[2] || '' };
   });
@@ -339,24 +347,25 @@ function readStates(text) {
 function readStateRow(block, states, events, col, row, pairs, err) {
   const out = {
     id: cellAt(row, col('id')), from: cellAt(row, col('from')), event: cellAt(row, col('event')), to: cellAt(row, col('to')),
-    guard: cellAt(row, col('guard')) || '-', kind: cellAt(row, col('kind')), line: row.line,
+    guard: cellAt(row, col('guard')) || '-', kind: col('kind') < 0 ? 'normal' : cellAt(row, col('kind')), line: row.line,
   };
-  const idProblem = rowIdProblem(block.id, out.id);
+  const name = col('id') < 0 ? `${out.from} + ${out.event}` : out.id;
+  const idProblem = col('id') < 0 ? null : rowIdProblem(block.id, out.id);
   if (idProblem) err(row.line, idProblem);
-  if (!ROW_KINDS.includes(out.kind)) err(row.line, `${out.id}: kind must be normal, edge or abuse`);
-  if (!states.some((state) => state.name === out.from)) err(row.line, `${out.id}: unknown state "${out.from}"`);
-  if (out.to !== 'REJECT' && !states.some((state) => state.name === out.to)) err(row.line, `${out.id}: unknown state "${out.to}"`);
-  if (!events.includes(out.event)) err(row.line, `${out.id}: unknown event "${out.event}"`);
+  if (!ROW_KINDS.includes(out.kind)) err(row.line, `${name}: kind must be normal, edge or abuse`);
+  if (!states.some((state) => state.name === out.from)) err(row.line, `${name}: unknown state "${out.from}"`);
+  if (out.to !== 'REJECT' && !states.some((state) => state.name === out.to)) err(row.line, `${name}: unknown state "${out.to}"`);
+  if (!events.includes(out.event)) err(row.line, `${name}: unknown event "${out.event}"`);
   const key = out.from + '|' + out.event;
   const before = pairs.get(key) || [];
   if (before.length > 0 && (out.guard === '-' || before.some((other) => other.guard === '-'))) {
-    err(row.line, `${out.id}: the pair (${out.from}, ${out.event}) is listed twice without guards`);
+    err(row.line, `${name}: the pair (${out.from}, ${out.event}) is listed twice without guards`);
   }
   pairs.set(key, before.concat(out));
   return out;
 }
 
-function reachProblems(block, states, rows, err) {
+function reachProblems(block, states, rows, err, warn) {
   const reach = new Set(states.filter((state) => state.mark === 'initial').map((state) => state.name));
   for (let changed = true; changed;) {
     changed = false;
@@ -372,16 +381,17 @@ function reachProblems(block, states, rows, err) {
     const exits = rows.filter((row) => row.from === state.name && row.to !== 'REJECT' && row.to !== state.name).length;
     const outgoing = rows.filter((row) => row.from === state.name && row.to !== 'REJECT').length;
     if (state.mark === 'final' && outgoing > 0) err(block.line, `final state "${state.name}" has an outgoing row`);
-    if (state.mark !== 'final' && exits === 0) err(block.line, `state "${state.name}" is a dead end; mark it (final)`);
+    if (state.mark !== 'final' && exits === 0) warn(block.line, `state "${state.name}" is a dead end; mark it (final)`);
   }
 }
 
-function generatedRows(ruleId, states, events, pairs) {
+function generatedRows(ruleId, states, events, pairs, used) {
   const out = [];
   let n = 101;
   for (const state of states) {
     for (const event of events) {
       if (pairs.has(state.name + '|' + event)) continue;
+      while (used && used.has(`${ruleId}.${n}`)) n += 1;
       out.push({ id: `${ruleId}.${n}`, from: state.name, event, to: 'REJECT', guard: '-', kind: 'generated' });
       n += 1;
     }
@@ -389,9 +399,10 @@ function generatedRows(ruleId, states, events, pairs) {
   return out;
 }
 
-function lintState(block, errors) {
+function lintState(block, errors, warnings) {
   const own = [];
   const err = (line, msg) => own.push({ id: block.id, line, msg });
+  const warn = (line, msg) => warnings.push({ id: block.id, line, msg });
   const done = (value) => {
     errors.push(...own);
     return value;
@@ -404,12 +415,12 @@ function lintState(block, errors) {
     return done(null);
   }
   const states = readStates(statesText);
-  const events = eventsText.split(',').map((part) => part.trim()).filter((part) => part !== '');
+  const events = eventsText.split(/[,|]/).map((part) => part.trim()).filter((part) => part !== '');
   const initial = states.filter((state) => state.mark === 'initial');
   if (initial.length !== 1) err(block.line, `exactly one state must be marked (initial); found ${initial.length}`);
   if (new Set(states.map((state) => state.name)).size !== states.length) err(block.line, 'a state is listed twice');
   const col = (name) => table.header.indexOf(name);
-  for (const need of ['id', 'from', 'event', 'to', 'guard', 'kind']) {
+  for (const need of ['from', 'event', 'to']) {
     if (col(need) < 0) err(block.line, `table has no column "${need}"`);
   }
   if (own.length > 0) return done(null);
@@ -418,14 +429,14 @@ function lintState(block, errors) {
   const seen = new Set();
   const rows = table.rows.map((row) => {
     const out = readStateRow(block, states, events, col, row, pairs, err);
-    if (seen.has(out.id)) err(row.line, `row id ${out.id} is used twice`);
+    if (out.id !== '' && seen.has(out.id)) err(row.line, `row id ${out.id} is used twice`);
     seen.add(out.id);
     return out;
   });
-  reachProblems(block, states, rows, err);
+  reachProblems(block, states, rows, err, warn);
   return done({
-    id: block.id, title: block.title, kind: 'state', line: block.line, field: fieldOf(block, 'field'),
-    states, events, rows, generated: generatedRows(block.id, states, events, pairs), properties: [],
+    id: block.id, title: block.title, kind: 'state', line: block.line, field: fieldOf(block, 'field'), hasIds: col('id') >= 0,
+    states, events, rows, generated: generatedRows(block.id, states, events, pairs, seen), properties: [],
   });
 }
 
@@ -453,10 +464,16 @@ function readAbuseRow(table, row, known, errors, out) {
   };
   const err = (msg) => errors.push({ id: item.id || 'AB', line: row.line, msg });
   if (!/^AB-\d{3}$/.test(item.id)) err('id must be AB-nnn');
-  if (out.rows.some((other) => other.id === item.id)) err(`id ${item.id} is used twice`);
+  if (out.rows.concat(out.naRows).some((other) => other.id === item.id)) err(`id ${item.id} is used twice`);
   if (!CATEGORY_TAGS.has(item.category)) err(`unknown category "${item.category}"`);
   if (!ACTORS.includes(item.actor)) err('actor must be one of: ' + ACTORS.join(', '));
   const risk = /^risk (D-\d{3})$/.exec(item.ends);
+  if (item.ends === 'n/a') {
+    if (!/^n\/a \(.+\)$/.test(item.text)) err('an n/a row needs the reason in the case cell: n/a (<reason>)');
+    else if (CATEGORY_TAGS.has(item.category)) out.na.push(item.category);
+    out.naRows.push(item);
+    return;
+  }
   if (risk) {
     if (!known.answered.has(risk[1])) err(`accepted risk needs an answered ${risk[1]} in the decisions`);
     else out.risks.push(`${item.id} -> ${risk[1]}`);
@@ -469,7 +486,7 @@ function readAbuseRow(table, row, known, errors, out) {
 }
 
 function lintAbuse(sec, known, errors) {
-  const out = { rows: [], na: [], generatedNa: [], risks: [] };
+  const out = { rows: [], na: [], naRows: [], generatedNa: [], risks: [] };
   if (!sec) {
     if (known.selected.length > 0) errors.push({ id: 'AB', line: 0, msg: 'section "Abuse cases" is missing; categories needed: ' + known.selected.join(', ') });
     out.generatedNa = CATEGORIES.map((item) => item.id).filter((id) => !known.selected.includes(id));
@@ -487,8 +504,10 @@ function lintAbuse(sec, known, errors) {
     for (const row of table.rows) readAbuseRow(table, row, known, errors, out);
   }
   const covered = (id) => out.rows.some((row) => row.category === id) || out.na.includes(id);
-  for (const id of known.selected) {
-    if (!covered(id)) errors.push({ id: 'AB', line: sec.offset, msg: `category "${id}" has no AB row and no "n/a: ${id} (reason)" line` });
+  for (const tag of known.tags) {
+    const fit = CATEGORIES.filter((item) => item.tags.includes(tag)).map((item) => item.id);
+    if (fit.length === 0 || fit.some(covered)) continue;
+    errors.push({ id: 'AB', line: sec.offset, msg: `the feature touches "${tag}" and has no abuse row for it (categories: ${fit.join(', ')}). Add an AB row or a line "n/a: <category> (reason)"` });
   }
   out.generatedNa = CATEGORIES.map((item) => item.id).filter((id) => !known.selected.includes(id) && !covered(id));
   return out;
@@ -512,6 +531,18 @@ function definedIds(specText) {
   return out;
 }
 
+/** The section "Rule changes": Map of BR id -> 'new' | 'changed' | 'relied on', or null when the spec has no such section. */
+function ruleChanges(specText) {
+  const sec = section(specText, 'Rule changes');
+  if (!sec) return null;
+  const out = new Map();
+  for (const item of bodyOf(sec)) {
+    const m = /^-\s+(BR-\d{3})\s+(new|changed|relied on)$/.exec(item.text.trim());
+    if (m) out.set(m[1], m[2]);
+  }
+  return out;
+}
+
 function noTableIds(sec) {
   const out = new Set();
   if (!sec) return out;
@@ -524,24 +555,29 @@ function noTableIds(sec) {
 
 /**
  * Lint the rule tables, state tables and abuse register of a spec text.
- * Returns { errors: [{ id, line, msg }], rules, touched, tags, selected, abuse: { rows, na, generatedNa, risks } }.
+ * Returns { errors: [{ id, line, msg }], warnings, rules, touched, tags, selected, markerStates, abuse: { rows, na, naRows, generatedNa, risks } }.
  * @remarks lint(ctx, gate) is the call of the gate modules: it returns the result of gateLint.
+ * It accepts every form that specdoc.parseSpec reads. With a section "Rule changes", a rule that is only "relied on" needs no table and gives no tag.
+ * A state table of the marker form "forge:states" has no rule id: it is counted in markerStates and gives no row id and no export file.
+ * warnings are not red: a money rule without a property line, a dead-end state without (final).
  */
 function lint(specText, options) {
   if (specText !== null && typeof specText === 'object') return gateLint(specText, options);
   const { domainTags = {}, answered = new Set(), draft = false } = options || {};
   const errors = [];
+  const warnings = [];
   const rules = [];
   const decisionPart = section(specText, 'Rules by example');
   const statePart = section(specText, 'State machines');
-  const decisionBlocks = decisionPart ? blocks(decisionPart) : [];
-  const stateBlocks = statePart ? blocks(statePart) : [];
+  const decisionBlocks = (decisionPart ? blocks(decisionPart) : []).filter((block) => block.id !== null);
+  const allStates = statePart ? blocks(statePart) : [];
+  const stateBlocks = allStates.filter((block) => block.id !== null);
   for (const block of decisionBlocks) {
     const rule = lintDecision(block, errors);
     if (rule) rules.push(rule);
   }
   for (const block of stateBlocks) {
-    const rule = lintState(block, errors);
+    const rule = lintState(block, errors, warnings);
     if (rule) rules.push(rule);
   }
   const have = new Set();
@@ -551,20 +587,22 @@ function lint(specText, options) {
   }
   const noTable = noTableIds(decisionPart);
   const touched = touchedIds(specText);
+  const changes = ruleChanges(specText);
+  const relied = (id) => changes !== null && changes.get(id) === 'relied on';
   for (const id of touched) {
     if (!Object.prototype.hasOwnProperty.call(domainTags, id)) errors.push({ id, line: 0, msg: 'is not in the domain file. Every BR- needs a line there with its tags' });
-    else if (!have.has(id) && !noTable.has(id)) errors.push({ id, line: 0, msg: `has no table and no "no table: ${id} (reason)" line` });
+    else if (!have.has(id) && !noTable.has(id) && !relied(id)) errors.push({ id, line: 0, msg: `has no table and no "no table: ${id} (reason)" line` });
   }
   for (const rule of rules) {
     if ((domainTags[rule.id] || []).includes('money') && rule.properties.length === 0 && rule.kind === 'decision') {
-      errors.push({ id: rule.id, line: rule.line, msg: `money rule needs a line "property ${rule.id}.90: <invariant>"` });
+      warnings.push({ id: rule.id, line: rule.line, msg: `money rule needs a line "property ${rule.id}.90: <invariant>"` });
     }
   }
-  const tags = new Set(touched.flatMap((id) => domainTags[id] || []));
+  const tags = new Set(touched.filter((id) => !relied(id)).flatMap((id) => domainTags[id] || []));
   const selected = CATEGORIES.filter((item) => item.tags.some((tag) => tags.has(tag))).map((item) => item.id);
-  const ids = new Set([...definedIds(specText), ...rules.flatMap((rule) => rule.rows.map((row) => row.id))]);
-  const abuse = lintAbuse(section(specText, 'Abuse cases'), { selected, ids, answered, draft }, errors);
-  return { errors, rules, touched, tags: [...tags].sort(), selected, abuse };
+  const ids = new Set([...definedIds(specText), ...rules.flatMap((rule) => rule.rows.map((row) => row.id).filter(Boolean))]);
+  const abuse = lintAbuse(section(specText, 'Abuse cases'), { selected, tags: [...tags].sort(), ids, answered, draft }, errors);
+  return { errors, warnings, rules, touched, tags: [...tags].sort(), selected, markerStates: allStates.length - stateBlocks.length, abuse };
 }
 
 // #endregion
@@ -596,7 +634,7 @@ function decisionExport(rule) {
 
 function stateExport(rule) {
   const initial = rule.states.find((state) => state.mark === 'initial');
-  const plain = ({ id, from, event, to, guard, kind }) => ({ id, from, event, to, guard, kind });
+  const plain = ({ id, from, event, to, guard, kind }) => ({ id: id === '' ? null : id, from, event, to, guard, kind });
   const rows = rule.rows.map(plain).concat(rule.generated.map(plain));
   return {
     data: {
@@ -722,7 +760,7 @@ function requiredRows(ctx) {
   if (!result) return [];
   const out = [];
   for (const rule of result.rules) {
-    for (const row of rule.rows) out.push({ id: row.id, kind: 'row', rule: rule.id });
+    for (const row of rule.rows) if (row.id !== '') out.push({ id: row.id, kind: 'row', rule: rule.id });
     for (const row of rule.generated) out.push({ id: row.id, kind: 'generated', rule: rule.id });
     for (const prop of rule.properties) out.push({ id: prop.id, kind: 'property', rule: rule.id });
   }
@@ -735,7 +773,7 @@ function requiredIds(ctx) {
 }
 
 function edgeLine(rule, row) {
-  if (rule.kind === 'state') return `${row.id} ${row.kind}: ${row.from} + ${row.event} -> ${row.to}`;
+  if (rule.kind === 'state') return `${row.id || rule.id} ${row.kind}: ${row.from} + ${row.event} -> ${row.to}`;
   const given = rule.conds.map((cond) => `${cond.name}=${row.given[cond.name] === undefined ? row.shown[cond.name] : row.given[cond.name]}`).join(', ');
   return `${row.id} ${row.kind}: ${given} -> ${row.result}`;
 }

@@ -251,6 +251,7 @@ function storedStep(step, result) {
   if (result.data !== undefined) out.data = result.data;
   if (result.detail) out.detail = result.detail;
   if (result.reused) out.reused = result.reused;
+  if (result.hitLines && result.hitLines.length > 0) out.hitLines = result.hitLines;
   return out;
 }
 
@@ -298,6 +299,12 @@ function writeVerifyMd(ctx, modules, lines) {
   }
 }
 
+/** The reason code that rules/causes.json reads, or null: 'mixed-rerun', 'zero-tests'. */
+function reasonCode(record, bad) {
+  if (record.status === 'mixed') return 'mixed-rerun';
+  return bad && (bad.reasons || []).includes('zero tests ran') ? 'zero-tests' : null;
+}
+
 function recorded(ctx, record, extra) {
   const bad = record.steps.find((step) => !['green', 'skipped', 'not-run'].includes(step.status));
   const data = {
@@ -307,7 +314,8 @@ function recorded(ctx, record, extra) {
   if (record.scope === 'milestone') data.milestone = record.milestone;
   if (record.status !== 'green') {
     data.step = bad ? bad.id : null;
-    data.reason = cut(`${record.status === 'red' ? '' : record.status + ': '}${(bad && bad.reasons[0]) || record.reason || ''}`, 200);
+    data.text = cut(`${record.status === 'red' ? '' : record.status + ': '}${(bad && bad.reasons[0]) || record.reason || ''}`, 200);
+    data.reason = reasonCode(record, bad) || data.text;
   }
   ctx.append('verify.recorded', Object.assign(data, extra));
 }
@@ -504,7 +512,7 @@ async function runCanary(ctx, deps) {
   }
   const result = await canary.run(ctx, { depth: ctx.feature.control.depth });
   const lines = typeof canary.lines === 'function' ? canary.lines(result) : [`canary: ${result.ok ? 'ok' : 'RED'}`];
-  return { code: result.ok ? 0 : 1, lines: Array.isArray(lines) ? lines : String(lines).split('\n') };
+  return { code: result.ok ? 0 : 1, lines: Array.isArray(lines) ? lines : String(lines).split(/\r?\n/) };
 }
 
 // #endregion

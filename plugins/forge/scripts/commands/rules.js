@@ -6,6 +6,7 @@ const threat = require('../lib/threat');
 
 const USAGE = 'forgectl rules lint [--draft] [--gate spec|design] [--json] | forgectl rules export [--check] | forgectl rules routes --dump <file> [--baseline]';
 const MAX_ERRORS = 30;
+const MAX_WARNINGS = 5;
 const JSON_ERRORS = 28;
 const JSON_MSG = 180;
 
@@ -65,6 +66,8 @@ function lintLines(args, result, errors, isSensitive) {
   const lines = [`rules lint ${args.gate}: ${c.rules} rules (${c.decision} decision, ${c.state} state), ${c.rows} rows, ${c.generated} generated REJECT rows: ${state}`];
   for (const error of errors.slice(0, MAX_ERRORS)) lines.push(errorLine(error, args.draft));
   if (errors.length > MAX_ERRORS) lines.push(`  ... ${errors.length - MAX_ERRORS} more. Fix these first.`);
+  for (const item of (result.warnings || []).slice(0, MAX_WARNINGS)) lines.push(`  warning ${item.id}${item.line > 0 ? ` line ${item.line}` : ''}: ${item.msg}`);
+  if (result.markerStates > 0) lines.push(`  ${result.markerStates} state ${result.markerStates === 1 ? 'table has' : 'tables have'} no rule id (marker form): no row id and no export file`);
   const risks = result.abuse.risks.length > 0 ? result.abuse.risks.join(', ') : 'none';
   lines.push(`abuse: ${result.abuse.rows.length} rows, ${result.abuse.na.length + result.abuse.generatedNa.length} n/a, accepted risks: ${risks}`);
   const tags = result.tags.length > 0 ? result.tags.join(', ') : 'none';
@@ -91,6 +94,7 @@ function jsonLines(data, result, errors, isSensitive) {
     `"na": ${JSON.stringify(result.abuse.na)},`,
     `"generatedNa": ${JSON.stringify(result.abuse.generatedNa)},`,
     `"risks": ${JSON.stringify(result.abuse.risks)},`,
+    `"warnings": ${(result.warnings || []).length}, "markerStates": ${result.markerStates || 0},`,
     '"errors": [',
     ...shown.map((error, index) => cutMessage(error) + (index < shown.length - 1 ? ',' : '')),
     ']}',

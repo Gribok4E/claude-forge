@@ -123,8 +123,8 @@ function notVerifiedRows(ctx) {
   const summary = report && typeof report.summary === 'function' ? quiet(() => report.summary(ctx), {}) : {};
   const rows = (Array.isArray(summary.notVerified) ? summary.notVerified : []).map((line) => '- ' + oneLine(String(line).replace(/^-\s+/, '')));
   const base = quiet(() => store.lastEvent(ctx, 'base.checked'), null);
-  if (base && base.data.behind > 0) rows.push(`- The branch is behind ${oneLine(base.data.ref)} by ${base.data.behind} commit${base.data.behind === 1 ? '' : 's'}.`);
-  return rows.filter((line) => line !== CI_LINE);
+  if (base && base.data.behind > 0) rows.unshift(`- The branch is behind ${oneLine(base.data.ref)} by ${base.data.behind} commit${base.data.behind === 1 ? '' : 's'}.`);
+  return rows.filter((line, i) => line !== CI_LINE && rows.indexOf(line) === i);
 }
 
 function noteRows(ctx) {

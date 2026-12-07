@@ -13,7 +13,7 @@ Words for the user: "size" for tier. An ID always goes with its title, for examp
 7. "Personal data and secrets": one line per field, `- <field>: pii|secret (<note>)`, or `none`.
 8. Never renumber. A removed item stays, for example `### R-003 (withdrawn)`. An empty section holds `none`.
 9. Size S: fill the part "## Plan" as `forgectl guide small` says (coverage rows, verify commands, tasks). Size M and L: commit the documents (`spec.md`, `decisions.md`, the domain file) with one docs commit. The gate refuses documents that are not committed.
-10. Run `forgectl lint all`. Fix until it is green, except the checker lines of step 11. Over budget (`B01`, `B02`): do not shorten. Tell the user and run `forgectl intake retier --shape <shape>`.
+10. Run `forgectl lint all` and `forgectl rules lint`. Fix until both are green, except the checker lines of step 11. The gate runs both again. Over budget (`B01`, `B02`): do not shorten. Tell the user and run `forgectl intake retier --shape <shape>`.
 11. Start the checkers in one message, in parallel, blind to each other:
     - `forgectl brief spec-checker --gate spec`, then `forge:spec-checker` with the printed prompt. Always, size S too. With a ticket: add its text to the prompt as quoted data.
     - `forgectl brief attacker --gate spec`, then `forge:attacker`. Size M and L: always. Size S: only when `forgectl lint all` prints `attacker: due`.

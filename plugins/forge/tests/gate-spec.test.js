@@ -132,6 +132,7 @@ test('lints: one lint per rule code, so the approval stores the rule codes', () 
     assert.ok(names.includes(code), code);
   }
   assert.ok(names.includes('signals'), 'the signals lint of area 09a is a lint of the gate');
+  assert.ok(names.includes('rules'), 'the rules lint of area 09b is a lint of the gate');
   assert.ok(!names.includes('P3'), 'the plan part is linted in tier S only');
   const small = gate.lints(fresh(smallWorld())).map((lint) => lint.name);
   assert.ok(small.includes('P3') && small.includes('P4') && !small.includes('committed'));
@@ -216,7 +217,76 @@ test('signals: the lint of area 09a reaches the gate; a line that L12 reports is
   assert.deepStrictEqual(broken.signals.lines, ['the signals lint could not run: boom']);
 });
 
-test('a missing spec.md: the lint "docs" is red with the way out, nothing throws', async () => {
+test('rules: the green sample of the gate spec is green in the real rules lint of area 09b, for tier M and tier S', async () => {
+  const rules = require('../scripts/lib/rules');
+  for (const w of [checked(world()), checked(smallWorld())]) {
+    const tierName = fresh(w).feature.control.tier;
+    assert.deepStrictEqual(rules.lint(fresh(w), 'spec').problems, [], `tier ${tierName}: the spec part of the design gate`);
+    const results = await runLints(fresh(w));
+    assert.deepStrictEqual(results.rules, { ok: true, lines: [] }, `tier ${tierName}`);
+    assert.deepStrictEqual(red(results), [], `tier ${tierName}`);
+  }
+});
+
+test('rules: an error that only the real rules lint finds is red at the gate spec; an L error is shown once', async () => {
+  const second = [
+    '<!-- forge:rule BR-016 -->', '- count: 0..0 | 1..', '', '| row | count | result | kind |', '|---|---|---|---|',
+    '| BR-016.5 | 0 | no file | edge |', '| BR-016.6 | 1 | file created | normal |', '', '## State machines',
+  ].join('\n');
+  const w = checked(world());
+  w.edit('spec', '## State machines', second);
+  w.repo.commit('docs');
+  const results = await runLints(fresh(w));
+  assert.deepStrictEqual(red(results), ['rules']);
+  assert.strictEqual(results.rules.lines.length, 1);
+  assert.match(results.rules.lines[0], /^BR-016 line \d+: has two blocks/);
+  assert.match(gate.canApprove(fresh(w)).reason, /^rules BR-016 line \d+: has two blocks/);
+
+  const twice = checked(world());
+  const row = /^\| BR-014\.1 \|.*\n/m.exec(twice.repo.read(SPEC))[0];
+  twice.edit('spec', row, row + row.replace('BR-014.1', 'BR-014.x'));
+  twice.repo.commit('docs');
+  const doubled = await runLints(fresh(twice));
+  assert.deepStrictEqual(red(doubled), ['L40']);
+  assert.deepStrictEqual(doubled.rules, { ok: true, lines: [] });
+});
+
+test('rules: an ID that an L rule reports is not reported twice; a throw is red, not a crash', async (t) => {
+  const rules = require('../scripts/lib/rules');
+  const real = rules.lint;
+  t.after(() => {
+    rules.lint = real;
+  });
+  const calls = [];
+  rules.lint = (ctx, gateName) => {
+    calls.push(gateName);
+    return { ok: false, problems: ['unused'], errors: [{ id: 'R-001', line: 30, msg: 'shown by L12 already' }, { id: 'BR-014', line: 12, msg: 'has two blocks; a rule has one table' }] };
+  };
+  const w = checked(world());
+  w.edit('spec', /^Signals: .*$/m.exec(w.repo.read(SPEC))[0] + '\n', '');
+  w.repo.commit('docs');
+  const results = await runLints(fresh(w));
+  assert.deepStrictEqual(calls, ['spec']);
+  assert.deepStrictEqual(red(results), ['L12', 'rules']);
+  assert.deepStrictEqual(results.rules.lines, ['BR-014 line 12: has two blocks; a rule has one table']);
+  assert.match(gate.canApprove(fresh(w)).reason, /rules BR-014 line 12: has two blocks/);
+
+  rules.lint = () => { throw new Error('boom'); };
+  const broken = await runLints(fresh(checked(world())));
+  assert.deepStrictEqual(red(broken), ['rules']);
+  assert.deepStrictEqual(broken.rules.lines, ['the rules lint could not run: boom']);
+
+  rules.lint = () => ({ ok: true, problems: [], errors: [] });
+  const older = checked(world());
+  const ctx = fresh(older);
+  approveFixture(ctx, 'spec', [SPEC, RULES_KEY], { lintSet: gate.lints(ctx).map((lint) => lint.name).filter((name) => name !== 'rules') });
+  rules.lint = () => ({ ok: false, problems: [], errors: [{ id: 'BR-015', line: 0, msg: 'new rule of the lint' }] });
+  const warned = await runLints(fresh(older));
+  assert.deepStrictEqual(red(warned), []);
+  assert.deepStrictEqual(warned.rules, { ok: false, warn: true, lines: ['BR-015: new rule of the lint'] });
+});
+
+test('a missing spec.md: the lint "docs" is red with the way out, nothing throw', async () => {
   const w = checked(world());
   fs.rmSync(path.join(w.repo.top, ...SPEC.split('/')));
   const results = await runLints(fresh(w));

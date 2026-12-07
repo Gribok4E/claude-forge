@@ -14,6 +14,7 @@ const testguide = require('../lib/testguide');
 
 const MAX_NOT_VERIFIED = 8;
 const MAX_STEP_LINES = 12;
+const MAX_LESSON_HITS = 4;
 const TEXT_CHARS = 110;
 const COMMANDS = {
   'second-author': 'forgectl guide build',
@@ -145,6 +146,16 @@ function stepLines(record) {
   return lines;
 }
 
+/** The lesson check hits of the verify run, one line each. */
+function lessonLines(record) {
+  const step = record ? record.steps.find((item) => item.id === 'lessons') : null;
+  const hits = step && Array.isArray(step.hitLines) ? step.hitLines : [];
+  const total = step && step.data && Number.isInteger(step.data.hits) ? step.data.hits : hits.length;
+  const lines = hits.slice(0, MAX_LESSON_HITS).map((line) => `lesson check: ${cut(line, TEXT_CHARS)}`);
+  if (total > lines.length) lines.push(`lesson check: ... and ${total - lines.length} more hits (forgectl lessons check)`);
+  return lines;
+}
+
 function severityLine(ctx, n) {
   const findings = parts.optionalLib(ctx, 'findings');
   if (!findings || typeof findings.list !== 'function') return 'findings: the review check is not part of this version';
@@ -237,6 +248,7 @@ module.exports = {
     const extra = stepLines(record);
     const noRed = noRedProof(ctx, n);
     if (noRed.length > 0) extra.push(`Tasks without a red proof: ${noRed.join(', ')}`);
+    extra.push(...lessonLines(record));
     extra.push(severityLine(ctx, n));
     extra.push(`Test it: ${guideRel(ctx)}, part M${n}`);
     extra.push(`Then type /forge:approve m${n}, or write what is wrong.`);

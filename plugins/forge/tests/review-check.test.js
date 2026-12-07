@@ -332,6 +332,63 @@ test('review-check: depth deep: pack names the workflow and add takes its result
   assert.strictEqual((await s.call('round')).lines[2], 'decision: CONTINUE');
 });
 
+test('review-check: add takes the result file of the deep attack run (actor, ab, steps)', async (t) => {
+  const s = setup(t, { depth: 'deep' });
+  s.repo.write('tests/attack/a1-refund.test.js', 'test\n');
+  s.repo.write('docs/feat/spec.md', SPEC + '- AB-003 a customer replays a refund\n');
+  s.repo.commit('test: attack test');
+  const data = {
+    mode: 'final',
+    findings: [
+      { actor: 'a1', ab: 'AB-003', title: 'A refund can be replayed', steps: ['POST /refunds with the same key', 'send it again'], test: 'tests/attack/a1-refund.test.js', severity: 'blocker', verdict: 'confirmed' },
+      { actor: 'a2', ab: 'rate limit', title: 'No limit on refund calls', steps: ['call POST /refunds 500 times in one minute'], severity: 'major', verdict: 'refuted' },
+      { actor: 'a2', ab: 'AB-003', title: 'A test that is not committed', steps: ['open the page', 'send the form twice'], test: 'tests/attack/a2-new.test.js', severity: 'minor', verdict: 'unverified' },
+    ],
+    incomplete: false,
+  };
+  const checked = require('../scripts/lib/deep').checkResult('attack', data);
+  assert.deepStrictEqual(checked.errors || [], [], 'the input has the shape that the deep run stores');
+  data.findings.push({ error: 'no answer of the attacker for actor a3' });
+  const result = await s.call('add', s.file(data), '--source', 'attack');
+  assert.strictEqual(result.code, 0, result.text);
+  assert.ok(result.lines.includes('finding 4: the run gave no result: no answer of the attacker for actor a3'), result.text);
+  assert.ok(result.lines.includes('recorded 3 new findings, rejected 0 (source attack)'), result.text);
+  const added = s.events('finding.added').map((event) => event.data);
+  assert.deepStrictEqual(added.map((item) => [item.source, item.severity, item.file, item.line, item.refs]), [
+    ['attack', 'blocker', 'tests/attack/a1-refund.test.js', 1, ['AB-003']],
+    ['attack', 'major', null, null, []],
+    ['attack', 'minor', null, null, ['AB-003']],
+  ]);
+  assert.strictEqual(added[0].evidence, 'actor a1; steps: POST /refunds with the same key | send it again');
+  assert.strictEqual(added[1].evidence, 'actor a2; category rate limit; steps: call POST /refunds 500 times in one minute');
+  assert.strictEqual(added[2].failing, 'attack test, not committed: tests/attack/a2-new.test.js');
+  const judged = s.events('finding.judged').map((event) => event.data);
+  assert.deepStrictEqual(judged.map((item) => [item.id, item.verdict, item.proof, item.test]), [['FD-001', 'confirmed', 'test', 'tests/attack/a1-refund.test.js']]);
+  assert.strictEqual(s.events('review.reported').length, 0);
+
+  const bad = await s.call('add', s.file({ mode: 'final', findings: [{ actor: 'a1', ab: 'AB-777', title: 'Unknown row', steps: [], severity: 'major', verdict: 'unverified' }] }), '--source', 'attack');
+  assert.strictEqual(bad.code, 1);
+  assert.ok(bad.lines.includes('finding 1: AB-777 is not in the documents of this feature and is no practice ID.'), bad.text);
+  assert.ok(bad.lines.includes('finding 1: "evidence" is empty or shorter than 20 characters.'), bad.text);
+
+  const strict = await s.call('add', s.file({ findings: [{ severity: 'major', title: 'A plain attack finding', evidence: 'It has no place and no ID at all, written by hand.' }] }), '--source', 'attack');
+  assert.strictEqual(strict.code, 1);
+  assert.ok(strict.lines.includes('finding 1: no file:line. Give "file" and "line" of a file that exists at HEAD.'), strict.text);
+});
+
+test('review-check: close refuses a --cause that is not in rules/causes.json', async (t) => {
+  const s = setup(t);
+  await s.call('add', s.file({ findings: [{ severity: 'minor', title: 'Please rename the endpoint', evidence: 'The reviewer says the name does not fit the API guide.' }] }), '--source', 'human');
+  const sha = s.repo.git(['rev-parse', '--short', 'HEAD']);
+  const refused = await s.call('close', 'FD-001', '--fixed', sha, '--missed-by', 'review', '--cause', 'human-review');
+  assert.strictEqual(refused.code, 2);
+  assert.strictEqual(refused.message, 'forgectl review-check: --cause "human-review" is not a cause code of rules/causes.json. For a defect that reached a person or CI: review.missed.');
+  assert.strictEqual(s.events('finding.closed').length, 0);
+  const closed = await s.call('close', 'FD-001', '--fixed', sha, '--missed-by', 'review', '--cause', 'review.missed');
+  assert.strictEqual(closed.code, 0, closed.message);
+  assert.strictEqual(s.events('finding.closed')[0].data.cause, 'review.missed');
+});
+
 test('review-check: sources human, ci and bug need no round and no file:line', async (t) => {
   const s = setup(t);
   const result = await s.call('add', s.file({ findings: [{ severity: 'major', title: 'Please rename the endpoint', evidence: 'The reviewer says the name does not fit the API guide.' }] }), '--source', 'human');

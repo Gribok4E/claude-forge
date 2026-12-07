@@ -139,10 +139,11 @@ test('coldstart: toy repo is green', async (t) => {
 
 test('coldstart: 12 sabotaged launchers are red at the named step', async () => {
   assert.equal(SABOTAGE.length, 12);
-  const results = await Promise.all(SABOTAGE.map(runCase));
+  const results = [];
+  for (let i = 0; i < SABOTAGE.length; i += 4) results.push(...await Promise.all(SABOTAGE.slice(i, i + 4).map(runCase)));
   for (const { name, want, record } of results) {
     assert.equal(record.result, 'red', `${name} must be red`);
-    assert.ok(want.includes(firstRed(record)), `${name}: red at ${firstRed(record)}, wanted ${want.join(' or ')}`);
+    assert.ok(want.includes(firstRed(record)), `${name}: red at ${firstRed(record)}, wanted ${want.join(' or ')}: ${JSON.stringify(record.steps.find((s) => !s.ok && !s.levelOnly))}`);
   }
   const by = (name) => results.find((r) => r.name === name).record;
   assert.deepEqual(by('partly-hollow-e2e').hollow, ['AC-003.1 the list is shown']);
@@ -397,4 +398,26 @@ test('coldstart: the stack of the working checkout stays intact', async (t) => {
   assert.notEqual(record.instance, neighbour.instance);
   assert.equal(await launcher.portClosed(neighbour.baseUrl), false, 'the working stack still answers');
   assert.equal((await launcher.runVerb(repo.top, 'down', { env: opts.env, timeoutMs: 30000 })).code, 0);
+});
+
+test('coldstart: the verify step of area 05 runs the real module and reads green, red and skipped', async (t) => {
+  const steps = require('../scripts/lib/steps');
+  const { repo, ctx } = makeToy();
+  t.after(() => repo.cleanup());
+  const green = steps.mapResult('coldstart', await coldstart.runColdstart(ctx, optionsFor(repo, { mode: 'full' })));
+  assert.equal(green.status, 'green', JSON.stringify(green));
+
+  const bad = makeToy(patched('e2e-ok-when-down'));
+  t.after(() => bad.repo.cleanup());
+  const record = await coldstart.runColdstart(bad.ctx, optionsFor(bad.repo, { mode: 'full' }));
+  const red = steps.mapResult('coldstart', record);
+  assert.equal(red.status, 'red');
+  assert.equal(red.reasons[0], 'cold start is red: control-stack-down');
+  const saved = JSON.parse(fs.readFileSync(path.join(bad.ctx.feature.dir, ...record.record.split('/')), 'utf8'));
+  assert.equal(saved.problems, undefined);
+
+  const none = makeRepo({ files: { 'readme.txt': 'x\n' } });
+  t.after(() => none.cleanup());
+  const skipped = steps.mapResult('coldstart', await steps.ADAPTERS.coldstart.call(coldstart, armFixture(none, { tier: 'S' }), {}));
+  assert.equal(skipped.status, 'skipped');
 });

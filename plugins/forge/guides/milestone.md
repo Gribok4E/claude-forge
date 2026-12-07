@@ -1,6 +1,6 @@
 Used by: phase build, the close of a milestone and the rework after a rejection
 Reads: the demo scenario of the milestone in `plan.md`, the verify log, `templates/test-guide.md`, `templates/request.http`
-Exit: `forgectl propose <m>` printed a summary, and you stopped
+Exit: forgectl propose <m>
 
 Evidence is for committed code. Every fix is a task: a card, a red run, a green run, one commit. Tier S does not use this guide: it goes from the last task to `forgectl verify --final`.
 

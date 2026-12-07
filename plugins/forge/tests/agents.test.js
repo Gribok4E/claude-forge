@@ -92,10 +92,13 @@ test('body rules: word budget, Output block, Questions rule, wt sync for isolate
   assert.match(read('scout'), /\nOutput \(at most 40 lines, nothing else; the first line is `FACTS`\)\nFACTS\n/);
   assert.ok(read('builder').includes('Stage explicit paths (`git add -- <path>`), never all files.'));
   assert.ok(read('reviewer').includes('You never edit, build or run tests.') && read('reviewer').includes('one fenced JSON block'));
-  assert.ok(read('ui-reviewer').includes('the mode (review, rank, walk, refute, compare or final)'));
+  assert.ok(read('ui-reviewer').includes('the mode (review, rank, walk, refute, compare, final or rtl)'));
   assert.ok(read('ui-reviewer').includes('- Mode final: write no file. Your answer is one JSON block.'));
   for (const name of ['designer', 'ui-reviewer']) assert.ok(read(name).includes('- The caller gives an answer form: fill it too.'), name);
   assert.deepStrictEqual(require('../scripts/briefs/ui-reviewer.js').MODES, ['review', 'rank', 'walk', 'refute', 'compare', 'final']);
+  const uiBrief = require('../scripts/briefs/ui-reviewer.js');
+  const named = /the mode \(([^)]*)\)/.exec(read('ui-reviewer'))[1].split(/, | or /);
+  assert.deepStrictEqual(named, uiBrief.MODES.concat(uiBrief.DEEP_MODES || []), 'the agent text names every mode of the brief module');
   assert.ok(read('attacker').includes('You have no shell and no network.'));
 });
 

@@ -286,3 +286,55 @@ test('check-proof: queue and accept use the proof, and the saved check runs', (t
   assert.strictEqual(result.ran, 1);
   assert.deepStrictEqual(result.hits.map((hit) => [hit.id, hit.level, hit.line]), [[source.id, 'warn', 1]]);
 });
+
+test('real verify: the step lessons of forgectl verify runs the real checks; block makes it red, warn stays green', async (t) => {
+  const loop = require('./fixtures/05b-task-loop/loop');
+  const walk = require('./fixtures/05c-verify-gate-done/walk');
+  const { ctxFor } = require('./helpers/store');
+  const verify = require('../scripts/commands/verify');
+  const evidence = require('../scripts/lib/evidence');
+  const { git } = require('../scripts/lib/git');
+  const before = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+  const home = loop.isolateHome();
+  const toy = walk.makeWalk();
+  t.after(() => {
+    toy.cleanup();
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+    for (const name of Object.keys(before)) {
+      if (before[name] === undefined) delete process.env[name];
+      else process.env[name] = before[name];
+    }
+  });
+  walk.tasksDone(toy, ['T-001', 'T-002', 'T-003'], 1);
+  fs.mkdirSync(path.join(toy.top, 'extra'), { recursive: true });
+  fs.writeFileSync(path.join(toy.top, 'extra', 'SlowTests.cs'), 'class A {\n  void M() { Thread.Sleep(500); }\n}\n');
+  assert.strictEqual(git(toy.top, ['add', '-A']).code, 0);
+  assert.strictEqual(git(toy.top, ['commit', '-q', '-m', 'slow test']).code, 0);
+  const personal = ctxFor(toy.repo).personal;
+  fs.mkdirSync(personal, { recursive: true });
+  const setLevel = (level) => fs.writeFileSync(path.join(personal, 'lessons.md'), L.HEADERS.lessons + L.formatLine(with_(SLEEP, { level })) + '\n');
+  const modules = Object.assign({}, walk.NO_MODULES);
+  delete modules['lesson-checks'];
+  const run = () => walk.runCommand(toy, 'verify', (ctx) => verify.runWith(ctx, ['--milestone', 'M1'], { modules, stage: 2 }));
+  const step = (record) => record.steps.find((item) => item.id === 'lessons');
+
+  setLevel('block');
+  const red = await run();
+  assert.strictEqual(red.code, 1, red.lines.join('\n'));
+  assert.ok(red.lines.some((line) => /lessons\s+RED\s+L-3fa2c1 extra\/SlowTests\.cs:2 Thread\.Sleep\(/.test(line)), red.lines.join('\n'));
+  assert.ok(red.lines.some((line) => line.startsWith('RESULT: red at step lessons.')));
+
+  setLevel('warn');
+  const green = await run();
+  assert.strictEqual(green.code, 0, green.lines.join('\n'));
+  const records = evidence.list(ctxFor(toy.repo), { scope: 'milestone' });
+  assert.deepStrictEqual(records.map((record) => [step(record).status, step(record).data.hits, step(record).data.ran]).sort(), [['green', 1, 1], ['red', 1, 1]]);
+
+  const ctx = ctxFor(toy.repo);
+  assert.deepStrictEqual(
+    store.events(ctx, { type: 'lesson.checked' }).map((event) => [event.data.id, event.data.level, event.data.hits, event.data.ok]),
+    [['L-3fa2c1', 'block', 1, false], ['L-3fa2c1', 'warn', 1, true]],
+  );
+  const recorded = store.events(ctx, { type: 'verify.recorded' });
+  assert.deepStrictEqual(recorded.map((event) => [event.data.verdict, event.data.step || null]), [['red', 'lessons'], ['green', null]]);
+});

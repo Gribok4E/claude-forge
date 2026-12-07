@@ -58,8 +58,9 @@ function documentChecks(ctx, list) {
       const doc = pathOfKey(firstDiff(gate.approved.hashes, hashes[name]));
       const dir = path.join(ctx.feature.paths.approved, name);
       const copy = paths.toRel(ctx.repo.top, dir) || dir.replace(/\\/g, '/');
+      const locked = c.kind === 'program' ? '' : ' Code is locked.';
       list.push(item('K03', 'warn',
-        `${doc} changed after the approval of gate ${name}. Code is locked. Undo the edit (approved copy: ${copy}/) or the user types /forge:change <text>`,
+        `${doc} changed after the approval of gate ${name}.${locked} Undo the edit (approved copy: ${copy}/) or the user types /forge:change <text>`,
         '/forge:change <text>', { gate: name, path: doc, approvedDir: dir }));
     } else if (own === 'redo') {
       const doc = pathOfKey(firstDiff(gate.proposed.hashes, hashes[name]));

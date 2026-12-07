@@ -149,6 +149,8 @@ test('gate-ui-kit: summary size, browser line is line 1, map line', (t) => {
   assert.ok(summary.what.includes('Map: 2 screens, 2 flows (1 top), 3 cells. Your approval also confirms this list.'));
   assert.ok(summary.what.includes('Look: b.'));
   assert.strictEqual(summary.what[summary.what.length - 1], 'You opened 0 of 3 cells; 3 accepted on script evidence (page record, not proof).');
+  assert.deepStrictEqual(summary.extra, summary.what.slice(3), 'propose prints 3 lines of "what" and then "extra"');
+  assert.deepStrictEqual(summary.extra, ['Look: b.', 'You opened 0 of 3 cells; 3 accepted on script evidence (page record, not proof).']);
   assert.ok(summary.notVerified.includes('the logo is a placeholder'));
   w.checked('kit', { browser: null, notRun: ['browser checks B01-B12: no Chrome-family browser found'] });
   summary = gate.summary(w.ctx);

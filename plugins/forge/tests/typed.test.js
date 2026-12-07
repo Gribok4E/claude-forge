@@ -273,6 +273,19 @@ test('plan: extras of the gate module are stored and folded; verify.md is rewrit
   assert.deepStrictEqual(spec.lines, [NO_TICKET]);
 });
 
+test('the real verify.md library of area 05 runs after the approval: the file names the approval, no check line', async () => {
+  const w = build({ tier: 'S' });
+  await proposeGate(w, 'spec');
+  const r = await call(w, ['approve', 'spec'], { libs: { verifymd: require('../scripts/lib/verifymd') } });
+  assert.strictEqual(r.lines[0], 'FORGE OK approve spec  feature feat');
+  assert.deepStrictEqual(r.lines.filter((line) => line.startsWith('check:')), []);
+  const text = fs.readFileSync(path.join(w.repo.top, 'docs', 'feat', 'verify.md'), 'utf8');
+  assert.match(text, /^- spec: approved by the user \(ledger \d+, /m);
+  assert.match(text, /^- finish: not approved$/m);
+  const view = store.gateView(w.repo.top);
+  assert.strictEqual(view.lock.code, 'open', 'the generated verify.md does not lock the code again');
+});
+
 test('a step after the approval that fails does not undo it: one check line', async () => {
   const w = build();
   const mods = world.modules();

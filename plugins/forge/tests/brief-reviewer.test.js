@@ -169,3 +169,38 @@ test('brief-reviewer: forgectl brief composes both modes in at most 150 lines, a
   assert.ok(refute.lineCount <= 150, `refute brief has ${refute.lineCount} lines`);
   assert.throws(() => reviewer.build(ctx, { mode: 'refute' }), (err) => err.exit === 2 && /too many for one verifier/.test(err.message));
 });
+
+test('brief-reviewer: a quick record has no documents folder: both modes work with --range', (t) => {
+  const repo = makeRepo({ files: { 'src/Refund.cs': CODE } });
+  const env = envFor(repo, { HOME: path.join(repo.root, 'home'), CLAUDE_CONFIG_DIR: path.join(repo.root, 'home', '.claude') });
+  repo.git(['checkout', '-q', '-b', 'fix/small']);
+  const { ctxFor } = require('./helpers/store');
+  const first = ctxFor(repo, { env });
+  const started = require('../scripts/lib/quick').start(first, { idea: 'rename a field' });
+  repo.write('src/Refund.cs', CODE + 'line 6\n');
+  repo.commit('fix: one more line');
+  const ctx = ctxFor(repo, { env });
+  findings.deps.quality = null;
+  findings.deps.specdoc = null;
+  findings.deps.evidence = { testPassed: () => false };
+  t.after(() => {
+    for (const key of Object.keys(findings.deps)) delete findings.deps[key];
+    fs.rmSync(ctx.tempRoot, { recursive: true, force: true });
+    repo.cleanup();
+  });
+  assert.strictEqual(ctx.feature.control.kind, 'quick');
+  assert.strictEqual(ctx.feature.docsRel, null);
+  const range = `${started.base.slice(0, 7)}..HEAD`;
+  const review = brief.compose(ctx, brief.parseArgs(['reviewer', '--range', range]));
+  assert.strictEqual(review.mode, 'review');
+  const text = review.textFor('reviewer-1');
+  assert.doesNotMatch(text, /null|undefined/);
+  assert.match(text, /git diff [0-9a-f]{7,}\.\.[0-9a-f]{7,} -- \.\n/);
+  assert.ok(text.includes('- src/Refund.cs (+1 -0)'));
+  assert.ok(text.includes('this record has no forge documents'));
+
+  const added = findings.add(ctx, finding({ refs: ['P-input'] }), { source: 'human' });
+  const refute = reviewer.build(ctx, { mode: 'refute', part: added.id, range });
+  checkShape(refute, 'refute');
+  assert.doesNotMatch(refute.sections.inputs.join('\n'), /null|undefined|exclude/);
+});

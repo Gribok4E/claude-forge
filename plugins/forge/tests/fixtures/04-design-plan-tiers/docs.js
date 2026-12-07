@@ -350,11 +350,17 @@ Signals: none (no new event)
 
 ## Rules by example
 
-none
+no table: BR-001 (a fact without conditions)
 
 ## Abuse cases
 
-none
+n/a: value-tamper (the report only reads)
+n/a: replay (the report only reads)
+n/a: race (the report only reads)
+n/a: limit-bypass (no limit in this feature)
+n/a: time (no deadline in this feature)
+n/a: reversal (nothing to undo)
+n/a: audit-gap (the report writes nothing)
 
 ## Assumptions
 

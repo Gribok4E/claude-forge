@@ -282,6 +282,25 @@ test('parallelSets: no dependency path and no shared hot area', () => {
 
 // #region Card and record
 
+test('card program: a branch with no record shows the roadmap of the only program; two programs give no line', () => {
+  const w = world();
+  w.approve();
+  w.repo.git(['switch', '-q', '-c', 'chore/readme']);
+  const bare = w.fresh();
+  assert.strictEqual(bare.feature, null);
+  assert.deepStrictEqual(card.status(bare), [
+    'program billing | roadmap: F-00 ready, F-01 planned, F-02 planned, F-03 planned',
+    'ready to start: F-00 -> forgectl guide program, step 5',
+  ]);
+  const real = program.programNames;
+  program.programNames = () => ['billing', 'shop'];
+  try {
+    assert.deepStrictEqual(card.status(bare), []);
+  } finally {
+    program.programNames = real;
+  }
+});
+
 test('baseOf: integration uses the program branch, host the default branch, the record wins after the approval', () => {
   const found = { control: { branch: 'program/billing', base: { ref: 'main' }, extra: {} } };
   assert.deepStrictEqual(program.baseOf(found, { model: { value: 'integration' } }), { model: 'integration', baseBranch: 'program/billing' });

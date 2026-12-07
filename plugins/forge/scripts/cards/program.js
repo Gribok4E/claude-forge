@@ -32,15 +32,30 @@ function nextLine(rows) {
   return null;
 }
 
+function hostName(ctx) {
+  if (!ctx || ctx.feature) return null;
+  const names = program.programNames(ctx);
+  return names.length === 1 ? names[0] : null;
+}
+
 module.exports = {
   name: 'program',
   order: 40,
-  /** The roadmap items with their computed states; one more line for a merge that waits, a stacked branch or a ready item. */
+  /**
+   * The roadmap items with their computed states; one more line for a merge that waits, a stacked branch or a ready item.
+   * @remarks On a branch with no forge record the only program of the repository is shown (branch model host). Two or more programs give no line.
+   */
   status(ctx) {
-    const found = program.programOf(ctx);
+    const host = hostName(ctx);
+    const options = host ? { program: host } : undefined;
+    const found = program.programOf(ctx, options);
     if (!found) return [];
-    const rows = program.itemStates(ctx);
+    const rows = program.itemStates(ctx, options);
     if (rows.length === 0) return [];
+    if (host) {
+      const second = nextLine(rows);
+      return [`program ${host} | ${roadmapLine(rows)}`].concat(second ? [second] : []);
+    }
     if (!found.own) {
       const item = ctx.feature.control.extra && ctx.feature.control.extra.roadmapItem;
       const mine = rows.filter((row) => row.id === item);

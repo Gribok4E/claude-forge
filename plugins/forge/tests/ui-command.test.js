@@ -140,6 +140,41 @@ test('ui-command: check --built with a compare module', async (t) => {
   assert.strictEqual(sabotage.lines[sabotage.lines.length - 1], 'ui check --built --sabotage: the compare missed 2 of 5 planted changes: swap two texts, add a button. The parity record is red.');
 });
 
+test('ui-command: the parity event of check --built proves the done-list items ui-parity and ui-sabotage in the real done list', async (t) => {
+  const donelist = require('../scripts/lib/donelist');
+  const all = donelist.load(path.resolve(__dirname, '..'));
+  const pick = (facts) => donelist.itemsFor(all, { tier: 'M', gate: 'm1', facts }).map((entry) => entry.item).filter((item) => /^ui-/.test(item.key));
+  const items = pick({ 'has-ui': true });
+  assert.deepStrictEqual(items.map((item) => item.key), ['ui-parity', 'ui-sabotage']);
+  assert.deepStrictEqual(pick({ 'has-ui': false }), []);
+  const w = flowsGreen(world(t));
+  approveFixture(w.ctx, 'ui-flows', [w.FLOWS_KEY]);
+  w.repo.write('docs/inv/plan.md', '# Plan\n');
+  approveFixture(w.ctx, 'plan', ['docs/inv/plan.md'], { milestones: 2 });
+  w.ctx.reload();
+  w.ctx.uiDeps.targets = { guard: () => ({ ok: true }) };
+  const record = { tree: 'c10335', cells: 3, browser: 'Chrome 158', levels: {}, groups: [], sabotage: null, verdict: 'green' };
+  w.ctx.uiDeps['ui-compare'] = { compareBuilt: async () => record };
+  const states = (tree) => {
+    const opts = { tree, tier: 'M', gate: 'm1', facts: { 'has-ui': true }, stage: 4 };
+    return items.map((item) => donelist.proofState(item, store.events(w.ctx), opts));
+  };
+  assert.deepStrictEqual(states('c10335'), ['open', 'open']);
+  assert.strictEqual((await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000'])).code, 0);
+  assert.strictEqual(store.lastEvent(w.ctx, 'ui.parity-recorded').data.milestone, 1);
+  assert.deepStrictEqual(states('c10335'), ['proven', 'open'], 'a run with no --sabotage does not prove ui-sabotage');
+  record.sabotage = { planted: 5, found: 5, missed: [] };
+  assert.strictEqual((await run(w, ['check', '--built', '--sabotage', '--base-url', 'http://127.0.0.1:5000'])).code, 0);
+  assert.deepStrictEqual(states('c10335'), ['proven', 'proven']);
+  record.sabotage = null;
+  assert.strictEqual((await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000'])).code, 0);
+  assert.deepStrictEqual(states('c10335'), ['proven', 'proven'], 'a later run with no --sabotage keeps the sabotage proof of this tree');
+  assert.deepStrictEqual(states('other'), ['stale', 'stale']);
+  record.verdict = 'red';
+  assert.strictEqual((await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000'])).code, 1);
+  assert.strictEqual(states('c10335')[0], 'open');
+});
+
 test('ui-command: init', async (t) => {
   const w = world(t);
   packet.setUi(w.ctx, { mode: null });

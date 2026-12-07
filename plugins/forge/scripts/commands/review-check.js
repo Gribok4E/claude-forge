@@ -3,6 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const findings = require('../lib/findings');
 const reviewpack = require('../lib/reviewpack');
+const causes = require('../lib/causes');
+const gitlib = require('../lib/git');
 
 const USAGE = 'forgectl review-check pack|add|verdict|close|round|list [arguments]';
 const SUBS = ['pack', 'add', 'verdict', 'close', 'round', 'list'];
@@ -14,6 +16,7 @@ const RANK = { blocker: 0, major: 1, minor: 2 };
 const ENDS = { fixed: 'fixed', rejected: 'refuted', accepted: 'accepted', deferred: 'deferred', duplicate: 'duplicate' };
 const LIST_MAX = 34;
 const MAX_FILE_BYTES = 1024 * 1024;
+const DOC_ID = /^[A-Z]{1,3}-\d{1,4}(?:\.\d{1,3})?$/;
 
 function refusal(exit, text) {
   return Object.assign(new Error(text), { exit });
@@ -123,9 +126,38 @@ function pack(ctx, argv) {
 
 // #region add
 
+function isAttack(data) {
+  const list = Array.isArray(data.findings) ? data.findings : [];
+  return list.some((item) => item && (item.ab !== undefined || item.actor !== undefined || Array.isArray(item.steps)));
+}
+
 function isDeep(data) {
   const list = Array.isArray(data.findings) ? data.findings : [];
-  return data.counts !== undefined || list.some((item) => item && (item.claim !== undefined || item.ids !== undefined));
+  return data.counts !== undefined || isAttack(data) || list.some((item) => item && (item.claim !== undefined || item.ids !== undefined));
+}
+
+function atHead(ctx, file) {
+  if (!ctx.repo || /^[\/]|^[a-z]:|(^|\/)\.\.(\/|$)/i.test(file)) return false;
+  return gitlib.git(ctx.repo.top, ['cat-file', '-e', 'HEAD:' + file]).code === 0;
+}
+
+/**
+ * One finding of the deep attack run ({ actor, ab, title, steps, test, severity, verdict }) as a finding of 4.4.
+ * <remarks>The AB ID becomes the ref; a category goes into the evidence. The test file is the place only when it is committed. A verdict is kept only as "confirmed" with a test.</remarks>
+ */
+function fromAttack(ctx, item) {
+  const f = item || {};
+  const ab = typeof f.ab === 'string' ? f.ab.trim() : '';
+  const isId = DOC_ID.test(ab);
+  const steps = (Array.isArray(f.steps) ? f.steps : []).map((step) => String(step).trim()).filter(Boolean).join(' | ');
+  const test = typeof f.test === 'string' && f.test.trim() !== '' ? f.test.trim().replace(/\\/g, '/') : null;
+  const placed = test !== null && atHead(ctx, test);
+  const evidence = [f.actor ? `actor ${f.actor}` : null, !isId && ab !== '' && ab !== 'none' ? `category ${ab}` : null, steps !== '' ? `steps: ${steps}` : null];
+  return {
+    severity: f.severity, lens: 'security', title: f.title, file: placed ? test : null, line: placed ? 1 : null, refs: isId ? [ab] : [],
+    evidence: evidence.filter(Boolean).join('; '), failing: test !== null && !placed ? `attack test, not committed: ${test}` : undefined,
+    verdict: f.verdict === 'confirmed' && test !== null ? 'confirmed' : undefined, proof: 'test', test: test === null ? undefined : test,
+  };
 }
 
 function fromDeep(item) {
@@ -136,10 +168,20 @@ function fromDeep(item) {
   };
 }
 
-function numbered(data) {
+function numbered(ctx, data) {
   const deep = isDeep(data);
+  const attack = isAttack(data);
   const list = Array.isArray(data.findings) ? data.findings : [];
-  return list.map((item, index) => ({ n: index + 1, finding: deep ? fromDeep(item) : item || {} }));
+  return list.map((item, index) => {
+    const n = index + 1;
+    if (attack && item && item.error !== undefined && item.title === undefined) return { n, error: String(item.error).replace(/\s+/g, ' ').trim().slice(0, 200) };
+    if (attack) return { n, finding: fromAttack(ctx, item), loose: true };
+    return { n, finding: deep ? fromDeep(item) : item || {} };
+  });
+}
+
+function errorLine(item) {
+  return `finding ${item.n}: the run gave no result: ${item.error}`;
 }
 
 function limit(items) {
@@ -158,12 +200,16 @@ function row(id, finding) {
 }
 
 function addPlain(ctx, data, source) {
-  const { kept, dropped } = isDeep(data) ? { kept: numbered(data), dropped: 0 } : limit(numbered(data));
+  const { kept, dropped } = isDeep(data) ? { kept: numbered(ctx, data), dropped: 0 } : limit(numbered(ctx, data));
   const lines = [];
   let bad = 0;
   const ok = [];
   for (const item of kept) {
-    const faults = findings.validate(item.finding, ctx, { source, n: item.n })
+    if (item.error !== undefined) {
+      lines.push(errorLine(item));
+      continue;
+    }
+    const faults = findings.validate(item.finding, ctx, { source, n: item.n, loose: item.loose })
       .filter((text) => !/no ID in "refs"|is not in the documents/.test(text));
     if (faults.length > 0) {
       bad += 1;
@@ -191,9 +237,13 @@ function inlineVerdict(ctx, id, finding, lines) {
 }
 
 function recordOne(ctx, item, source, lines, done) {
+  if (item.error !== undefined) {
+    lines.push(errorLine(item));
+    return;
+  }
   let result;
   try {
-    result = findings.add(ctx, item.finding, { source, n: item.n });
+    result = findings.add(ctx, item.finding, { source, n: item.n, loose: item.loose });
   } catch (err) {
     if (err.code !== 'EINVALID') throw err;
     lines.push(...err.messages);
@@ -244,7 +294,7 @@ function add(ctx, argv) {
   const started = reviewpack.current(ctx);
   if (!started && ROUND_SOURCES.has(source)) throw refusal(1, NO_ROUND);
   const deep = isDeep(data);
-  const { kept, dropped } = deep ? { kept: numbered(data), dropped: 0 } : limit(numbered(data));
+  const { kept, dropped } = deep ? { kept: numbered(ctx, data), dropped: 0 } : limit(numbered(ctx, data));
   const lines = [];
   const done = { count: 0, rejected: 0, added: [] };
   for (const item of kept) recordOne(ctx, item, source, lines, done);
@@ -315,6 +365,20 @@ function closeOptions(opts) {
   return c;
 }
 
+/** Refuses a --cause that is no code of rules/causes.json. A list that cannot be read is not a reason to refuse. */
+function checkCause(ctx, code) {
+  if (code === undefined) return;
+  let vocab;
+  try {
+    vocab = causes.load(ctx.pluginRoot);
+  } catch (err) {
+    return;
+  }
+  if (causes.cause(code, vocab) === null) {
+    throw usage(`--cause "${code}" is not a cause code of rules/causes.json. For a defect that reached a person or CI: review.missed.`);
+  }
+}
+
 function close(ctx, argv) {
   needFeature(ctx);
   const { words, opts } = parse(argv, {
@@ -323,6 +387,7 @@ function close(ctx, argv) {
   const id = words[0];
   if (!/^FD-\d{3,}$/.test(String(id)) || words.length !== 1) throw usage('usage: forgectl review-check close <FD-nnn> --fixed <sha> [--test <name> | --no-test <reason>] | --rejected <reason> | --accepted <D-nnn> | --deferred <D-nnn> | --duplicate <FD-nnn>');
   const c = closeOptions(opts);
+  checkCause(ctx, c.cause);
   try {
     findings.close(ctx, id, c);
   } catch (err) {

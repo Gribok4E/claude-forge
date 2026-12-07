@@ -484,3 +484,63 @@ test('lostDocsLines: documents of a feature the registry knows give no warning, 
   custom.git(['checkout', '-q', '-b', 'other']);
   assert.deepStrictEqual(card.lostDocsLines(ctxFor(custom, { pluginRoot: plugin })), [], 'the docs path of the record counts, not only the feature name');
 });
+
+const SHIPPED = path.join(__dirname, '..');
+const SHIPPED_CARDS = ['change', 'fix', 'jobs', 'lessons', 'program', 'task'];
+
+function realCtx(options) {
+  const repo = makeRepo({ files: DOCS });
+  repos.push(repo);
+  return armFixture(repo, Object.assign({ ui: false }, options, { ctx: { pluginRoot: SHIPPED } }));
+}
+
+test('shipped plugin: every phase and every next gate has its guide file', () => {
+  const have = new Set(fs.readdirSync(path.join(SHIPPED, 'guides')).map((file) => file.replace(/\.md$/, '')));
+  const phases = ['none', 'discover', 'spec', 'ui', 'design', 'plan', 'build', 'finish', 'done', 'program', 'product', 'quick'];
+  const names = phases.map((phase) => card.guideOfPhase(phase, 'feature')).concat(card.guideOfPhase('discover', 'program'), 'small');
+  assert.deepStrictEqual(names.filter((name) => !have.has(name)), []);
+  assert.strictEqual(card.guideOfPhase('discover', 'program'), 'discover-product');
+});
+
+test('shipped plugin: the real card modules keep the contract on a real feature and never throw', () => {
+  const dir = path.join(SHIPPED, 'scripts', 'cards');
+  assert.deepStrictEqual(fs.readdirSync(dir).filter((file) => file.endsWith('.js')).map((file) => file.slice(0, -3)).sort(), SHIPPED_CARDS);
+  const ctx = realCtx();
+  approveDocs(ctx);
+  store.append(ctx, 'task.started', { task: 'T-001', milestone: 1 });
+  ctx.reload();
+  for (const name of SHIPPED_CARDS) {
+    const mod = require(path.join(dir, name + '.js'));
+    assert.strictEqual(mod.name, name);
+    assert.ok(Number.isFinite(mod.order), name + ' order');
+    for (const kind of ['status', 'next', 'resume']) {
+      if (mod[kind] === undefined) continue;
+      const lines = mod[kind](ctx);
+      assert.ok(Array.isArray(lines) && lines.every((line) => typeof line === 'string'), `${name}.${kind} gives a list of strings`);
+    }
+  }
+});
+
+test('shipped plugin: status, next and resume cards of every phase stay inside their caps with the real cards, guides and lessons', () => {
+  const walk = (ctx) => {
+    assert.ok(card.statusLines(ctx).length <= 9);
+    assert.ok(card.resumeLines(ctx, { bound: true }).length <= 15);
+    const next = card.nextLines(ctx);
+    assert.ok(next.length > 3 && next.length <= card.MAX_NEXT);
+    return next;
+  };
+  const ctx = realCtx();
+  assert.match(walk(ctx)[0], /^forge: feat \| phase discover \| tier M, standard$/);
+  approveFixture(ctx, 'spec', ['docs/feat/spec.md']);
+  assert.match(walk(ctx)[0], /phase design/);
+  approveFixture(ctx, 'design', ['docs/feat/design.md']);
+  assert.match(walk(ctx)[0], /phase plan/);
+  approveFixture(ctx, 'plan', ['docs/feat/plan.md#contract'], { milestones: 1 });
+  assert.match(walk(ctx)[0], /phase build, milestone 1 of 1/);
+  const small = realCtx({ tier: 'S' });
+  approveFixture(small, 'spec', ['docs/feat/spec.md']);
+  const lines = walk(small);
+  assert.match(lines[0], /phase finish|phase build/);
+  const program = realCtx({ kind: 'program', tier: 'L' });
+  assert.match(walk(program)[0], /phase discover \| program$/);
+});

@@ -76,6 +76,7 @@ module.exports = {
     ctx.append('base.checked', {
       ref: state.ref, sha: state.sha, behind: state.behind, ahead: state.ahead, fetchedAt: state.fetchedAt,
       overlap: state.overlap.length, conflicts: state.rehearsal ? state.rehearsal.conflicts.length : null, published: state.published,
+      tree: ctx.live.tree(),
     });
     ctx.out.lines(render(state, { branch: ctx.branch, now: ctx.now(), sync: git.sync }));
     return 0;

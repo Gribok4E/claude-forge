@@ -56,7 +56,10 @@ test('CRLF and a BOM change nothing', () => {
 
 test('a rule that is not in the domain file, or has no table, is an error', () => {
   assert.ok(has(rules.lint(SPEC, { domainTags: { 'BR-001': ['money'], 'BR-002': ['state'] }, answered: ANSWERED }), /^BR-003: is not in the domain file/));
-  assert.ok(has(lint(swap('no table: BR-003 (a fact without conditions)', '')), /^BR-003: has no table and no "no table: BR-003/));
+  const bare = swap('no table: BR-003 (a fact without conditions)', '');
+  assert.ok(has(lint(bare.replace('- BR-003 relied on', '- BR-003 new')), /^BR-003: has no table and no "no table: BR-003/));
+  assert.ok(has(lint(bare.replace('## Rule changes', '## Notes')), /^BR-003: has no table and no "no table: BR-003/), 'no section "Rule changes": every named rule needs a table');
+  assert.deepStrictEqual(messages(lint(bare)), [], 'a rule that is only relied on needs no table');
 });
 
 test('decision table: a missing combination and two results are named', () => {
@@ -99,14 +102,19 @@ test('decision table: more than 16 rows asks for a split', () => {
 });
 
 test('a money rule needs a property line with an id from .90 to .99', () => {
-  assert.ok(has(lint(swap('property BR-001.90: the discount is never below 0% and never above 5%', '')), /money rule needs a line "property BR-001\.90: <invariant>"/));
+  const bare = lint(swap('property BR-001.90: the discount is never below 0% and never above 5%', ''));
+  assert.deepStrictEqual(messages(bare), [], 'the spec lint of area 03 asks for no property line, so it is a warning');
+  assert.deepStrictEqual(bare.warnings.map((item) => `${item.id}: ${item.msg}`), ['BR-001: money rule needs a line "property BR-001.90: <invariant>"']);
+  assert.deepStrictEqual(lint(SPEC).warnings, []);
   assert.ok(has(lint(swap('property BR-001.90:', 'property BR-001.12:')), /property id must be BR-001\.90 to BR-001\.99/));
 });
 
 test('state table: initial, reach, dead end, final and unknown names', () => {
   assert.ok(has(lint(swap('draft (initial), sent', 'draft, sent')), /exactly one state must be marked \(initial\); found 0/));
   assert.ok(has(lint(swap('sent, closed (final)', 'sent, closed (final), lost (final)')), /state "lost" cannot be reached/));
-  assert.ok(has(lint(swap('closed (final)', 'closed')), /state "closed" is a dead end; mark it \(final\)/));
+  const dead = lint(swap('closed (final)', 'closed'));
+  assert.deepStrictEqual(messages(dead), []);
+  assert.deepStrictEqual(dead.warnings.map((item) => `${item.id}: ${item.msg}`), ['BR-002: state "closed" is a dead end; mark it (final)']);
   assert.ok(has(lint(swap('| BR-002.3 | draft | close | REJECT | - | abuse |', '| BR-002.3 | closed | send | sent | - | abuse |')), /final state "closed" has an outgoing row/));
   assert.ok(has(lint(swap('| BR-002.2 | sent | close | closed |', '| BR-002.2 | sent | close | gone |')), /BR-002\.2: unknown state "gone"/));
   assert.ok(has(lint(swap('| BR-002.2 | sent | close |', '| BR-002.2 | sent | shut |')), /BR-002\.2: unknown event "shut"/));
@@ -120,7 +128,13 @@ test('state table: a pair is listed once unless both rows have a guard', () => {
 });
 
 test('abuse register: a selected category needs a row or an n/a line with a reason of 3 words', () => {
-  assert.ok(has(lint(swap('n/a: time (no deadline in this feature)\n', '')), /^AB: category "time" has no AB row and no "n\/a: time \(reason\)" line$/));
+  assert.deepStrictEqual(messages(lint(swap('n/a: time (no deadline in this feature)\n', ''))), [], 'one row per tag is enough');
+  const personal = { domainTags: Object.assign({}, TAGS, { 'BR-003': ['personal-data'] }) };
+  assert.deepStrictEqual(messages(lint(SPEC, personal)), [], 'a rule that is only relied on gives no tag');
+  const touched = lint(SPEC.replace('- BR-003 relied on', '- BR-003 changed'), personal);
+  assert.deepStrictEqual(messages(touched), ['AB: the feature touches "personal-data" and has no abuse row for it (categories: authz-horizontal, enumeration, data-leak). Add an AB row or a line "n/a: <category> (reason)"']);
+  assert.deepStrictEqual(touched.tags, ['money', 'personal-data', 'state']);
+  assert.deepStrictEqual(messages(lint(SPEC.replace('- BR-003 relied on', '- BR-003 changed') + 'n/a: enumeration (no id is shown)\n', personal)), []);
   assert.ok(has(lint(swap('n/a: time (no deadline in this feature)', 'n/a: time (not needed)')), /n\/a for time needs a reason of 3 words or more/));
   assert.ok(has(lint(swap('n/a: time (', 'n/a: clock (')), /unknown category "clock"/));
   const none = lint(SPEC.slice(0, SPEC.indexOf('## Abuse cases')));
@@ -255,4 +269,65 @@ test('the abuse table needs no column "touches"; "case" and "ends as" stay requi
   assert.ok(has(lint(swap(header, '| id | category | actor | case | touches | result |')), /AB: table has no column "ends as"/));
   assert.ok(has(lint(swap(header, '| id | category | actor | text | touches | ends as |')), /AB: table has no column "case"/));
   assert.deepStrictEqual(messages(lint(swap(header, '| id | category | actor | scenario | touches | end |'))), []);
+});
+
+const SAMPLE_03 = path.join(__dirname, 'fixtures', '03-intake-discover-spec');
+
+function sample03() {
+  const specdoc = require('../scripts/lib/specdoc');
+  const speclint = require('../scripts/lib/speclint');
+  const spec = fs.readFileSync(path.join(SAMPLE_03, 'sample', 'docs', 'fin-1234-invoice-export', 'spec.md'), 'utf8');
+  const domain = specdoc.parseDomain(fs.readFileSync(path.join(SAMPLE_03, 'sample', 'docs', 'domain.md'), 'utf8'));
+  const domainTags = {};
+  for (const rule of domain.rules) domainTags[rule.id] = rule.tags;
+  return { spec, domainTags, answered: new Set(['D-007']), specdoc, speclint };
+}
+
+test('D-B: the sample spec of area 03 (marker form, yes/no, one abuse row per tag, an n/a row, marker states) is green', () => {
+  const s = sample03();
+  const result = rules.lint(s.spec, { domainTags: s.domainTags, answered: s.answered });
+  assert.deepStrictEqual(messages(result), []);
+  assert.deepStrictEqual(result.rules.map((rule) => `${rule.id} ${rule.rows.length}`), ['BR-014 5', 'BR-015 4', 'BR-016 4', 'BR-017 5']);
+  assert.strictEqual(result.markerStates, 1);
+  assert.deepStrictEqual(result.abuse.naRows.map((row) => row.id), ['AB-004']);
+  assert.ok(result.abuse.na.includes('state-skip'));
+  assert.ok(!result.tags.includes('money'), 'BR-015 is only relied on');
+  assert.deepStrictEqual(result.warnings.map((item) => item.id), ['BR-015']);
+  const ids = result.rules.flatMap((rule) => rule.rows.map((row) => row.id));
+  const theirs = s.specdoc.parseSpec(s.spec).rules.flatMap((table) => table.rows.map((row) => row[0]));
+  assert.deepStrictEqual(ids, theirs, 'the same row ids as specdoc.parseSpec');
+});
+
+test('D-B: the heading form of the area 03 fixture is green and gives the same row ids as the marker form', () => {
+  const s = sample03();
+  const forms = require('./fixtures/03-intake-discover-spec/forms');
+  const text = forms.swap(forms.headingSpec(s.spec), 'State machines', forms.STATES);
+  const tags = Object.assign({}, s.domainTags, { 'BR-020': ['state'] });
+  const result = rules.lint(text, { domainTags: tags, answered: s.answered });
+  assert.deepStrictEqual(messages(result), []);
+  assert.deepStrictEqual(result.rules.map((rule) => `${rule.id} ${rule.kind}`), ['BR-014 decision', 'BR-016 decision', 'BR-017 decision', 'BR-020 state']);
+});
+
+test('D-B: a state table with only from, event, to is read; its rows have no id; "- states:" and "|" lists are read', () => {
+  const text = swap('| id | from | event | to | guard | kind |\n|---|---|---|---|---|---|\n| BR-002.1 | draft | send | sent | at least one line | normal |\n| BR-002.2 | sent | close | closed | - | normal |\n| BR-002.3 | draft | close | REJECT | - | abuse |',
+    '| from | event | to |\n|---|---|---|\n| draft | send | sent |\n| sent | close | closed |\n| draft | close | REJECT |')
+    .replace('states: draft (initial), sent, closed (final)', '- states: draft (initial) | sent | closed (final)').replace('events: send, close', '- events: send | close')
+    .replace('| BR-002 | BR-002.3 |', '| BR-002 | R-001 |');
+  const result = lint(text);
+  assert.deepStrictEqual(messages(result), []);
+  const state = result.rules.find((rule) => rule.id === 'BR-002');
+  assert.deepStrictEqual(state.rows.map((row) => [row.id, row.kind, row.guard]), [['', 'normal', '-'], ['', 'normal', '-'], ['', 'normal', '-']]);
+  assert.strictEqual(state.generated.length, 3);
+  assert.deepStrictEqual(JSON.parse(rules.exportRules([state]).files[0].json).rows[0], { id: null, from: 'draft', event: 'send', to: 'sent', guard: '-', kind: 'normal' });
+  assert.ok(has(lint(text.replace('| sent | close | closed |', '| sent | close | gone |')), /sent \+ close: unknown state "gone"/));
+});
+
+test('D-B: an abuse row that ends as n/a needs "n/a (<reason>)" in the case cell; a number may hold commas', () => {
+  const na = swap('| BR-002 | risk D-014 |\n', '| BR-002 | risk D-014 |\n| AB-005 | time | user | n/a (no deadline in this feature) | BR-002 | n/a |\n').replace('n/a: time (no deadline in this feature)\n', '');
+  const result = lint(na);
+  assert.deepStrictEqual(messages(result), []);
+  assert.deepStrictEqual(result.abuse.rows.length, 4);
+  assert.ok(result.abuse.na.includes('time'));
+  assert.ok(has(lint(na.replace('n/a (no deadline in this feature)', 'not needed')), /AB-005: an n\/a row needs the reason in the case cell/));
+  assert.deepStrictEqual(messages(lint(swap('| BR-001.5 | true | 900000 |', '| BR-001.5 | true | 900,000 |'))), []);
 });

@@ -120,6 +120,18 @@ test('K03 is not reported for a paused feature', () => {
   assert.deepStrictEqual(runCheck(repo).list, []);
 });
 
+test('K03 for a program: the line does not say that code is locked, and the lock is free', () => {
+  const repo = newRepo();
+  const ctx = arm(repo, { kind: 'program', tier: 'L' });
+  helper.approveFixture(ctx, 'product', [SPEC]);
+  repo.write(SPEC, '# Spec\n\nnew item\n');
+  const got = runCheck(repo);
+  assert.deepStrictEqual(codes(got.list), ['K03']);
+  assert.strictEqual(got.list[0].line,
+    `${SPEC} changed after the approval of gate product. Undo the edit (approved copy: .git/forge/inv-export/approved/product/) or the user types /forge:change <text>`);
+  assert.strictEqual(got.ctx.state().lock.code, 'free');
+});
+
 test('K04: a proposed document changed after it was presented', () => {
   const repo = newRepo();
   const ctx = arm(repo);

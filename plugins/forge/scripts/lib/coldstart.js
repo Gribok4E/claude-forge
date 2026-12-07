@@ -162,6 +162,14 @@ function coldstartVerdict(ctx, treeId) {
   return { ok: true, reason: 'cold start is green' };
 }
 
+function redLines(record) {
+  const red = (record.steps || []).find((s) => s.ok !== true && !s.levelOnly);
+  const detail = red && red.timedOut ? ' (timed out)' : red && Array.isArray(red.problems) && red.problems.length > 0 ? ': ' + red.problems[0] : '';
+  const lines = [`cold start is red: ${red ? red.name : 'unknown step'}${detail}`];
+  if (record.log) lines.push(`log: ${record.log}`);
+  return lines;
+}
+
 function eventOk(ctx, record) {
   if (record.dirty) return false;
   if (record.result === 'green') return true;
@@ -616,7 +624,7 @@ function preflight(ctx, options) {
 
 /**
  * Run the cold start: runColdstart(ctx, { mode, ifNeeded, allowDirty, keep, workDir, stepTimeoutMs, onStep }) -> Promise of the record.
- * @remarks A refusal throws ECOLDREFUSED with the message for the user; nothing has run then. One cold start per repo: the lock folder is `<control root>/locks/coldstart`. The record and one `coldstart.run` event are written before the Promise ends.
+ * @remarks A refusal throws ECOLDREFUSED with the message for the user; nothing has run then. A red record carries `problems` with the red step, for the verify step of area 05. One cold start per repo: the lock folder is `<control root>/locks/coldstart`. The record and one `coldstart.run` event are written before the Promise ends.
  */
 async function runColdstart(ctx, options) {
   const opts = Object.assign({ mode: 'full' }, options);
@@ -635,6 +643,7 @@ async function runColdstart(ctx, options) {
     throw err;
   }
   saveRecord(ctx, record);
+  if (record.result === 'red') record.problems = redLines(record);
   if (opts.mode === 'level' && Number.isInteger(record.level)) {
     const stored = ctx.feature.control.extra && ctx.feature.control.extra.launcherLevel;
     if (stored !== record.level) ctx.append('feature.updated', { extra: { launcherLevel: record.level } });

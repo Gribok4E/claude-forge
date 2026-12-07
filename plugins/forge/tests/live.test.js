@@ -203,3 +203,21 @@ test('hasher key: #contract keeps its own meaning and never loads a hasher', () 
   assert.strictEqual(planted.hashKey(top, 'docs/f/plan3.md#contract:x'), null);
   assert.strictEqual(planted.hashKey(top, 'docs/f/plan3.md#other'), null);
 });
+
+test('hasher key: the shipped hashers rules and ui answer the call of live.hashKey', () => {
+  const domain = fs.readFileSync(path.join(__dirname, 'fixtures', '03-intake-discover-spec', 'sample', 'docs', 'domain.md'), 'utf8');
+  put('docs/real/domain.md', domain);
+  const key = 'docs/real/domain.md#rules:BR-014,BR-015';
+  const first = live.hashKey(top, key);
+  assert.match(first, /^sha256:[0-9a-f]{64}$/);
+  put('docs/real/domain.md', domain + '\ntext after the rules\n');
+  assert.match(live.hashKey(top, key), /^sha256:[0-9a-f]{64}$/);
+  assert.strictEqual(live.hashKey(top, 'docs/real/domain.md#rules:not-an-id'), null, 'a bad argument');
+  assert.strictEqual(live.hashKey(top, 'docs/real/none.md#rules:BR-014'), null, 'a missing file');
+  assert.strictEqual(live.hashKey(top, 'docs/real/ui/#ui:kit'), null, 'no UI folder: null, no throw');
+  for (const name of ['rules', 'ui']) {
+    const mod = require(path.join(__dirname, '..', 'scripts', 'hashers', name + '.js'));
+    assert.strictEqual(mod.name, name);
+    assert.strictEqual(typeof mod.hash, 'function');
+  }
+});

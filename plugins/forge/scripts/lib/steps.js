@@ -11,6 +11,7 @@ const evidence = require('./evidence');
 const MAX_REASONS = 5;
 const MAX_DATA_CHARS = 4000;
 const TEXT_CHARS = 200;
+const MAX_HIT_LINES = 10;
 const WINDOW_SMALL = ['observe', 'guide'];
 const WINDOW_FULL = ['observe', 'rules-export', 'rules-routes', 'ui', 'guide', 'drill'];
 
@@ -73,6 +74,7 @@ function mapResult(id, raw) {
   const state = r.result || r.status || r.verdict;
   const notVerified = texts(r.notVerified).concat(texts(r.manual).map((text) => `manual request: ${text}`));
   const base = { reasons: [], notVerified, data: smallData(r), lines: texts(r.lines).slice(0, MAX_REASONS) };
+  if (Array.isArray(r.hitLines) && r.hitLines.length > 0) base.hitLines = r.hitLines;
   if (r.skipped === true || state === 'skipped' || r.measured === false) {
     const why = texts([r.reason || r.line || '']).filter(Boolean)[0];
     return Object.assign(base, { status: 'skipped', notVerified: notVerified.concat(`the step "${id}" did not measure${why ? ': ' + why : ''}`) });
@@ -89,6 +91,12 @@ function mapResult(id, raw) {
   return Object.assign(base, { status: 'red', reasons });
 }
 
+/** The task argument of a range of another area: the task id, 'M<n>' for a milestone, undefined for final. */
+function scopeTask(env) {
+  if (env.scope === 'task') return env.task;
+  return env.scope === 'milestone' && env.milestone !== null && env.milestone !== undefined ? `M${env.milestone}` : undefined;
+}
+
 /**
  * One entry per check of another area: { owner, lib, stage, repoCode, call(mod, ctx, env) }.
  * `repoCode` marks a check that runs code of the repo: the code tree id is compared after it.
@@ -98,20 +106,35 @@ const ADAPTERS = {
     owner: '08', lib: 'lesson-checks', stage: 2, repoCode: false,
     call: (mod, ctx) => {
       const r = mod.run(ctx, {});
-      return { ok: !r.blocked, problems: (r.hits || []).filter((hit) => hit.level === 'block').map((hit) => `${hit.id} ${hit.file}:${hit.line} ${hit.text}`), hits: (r.hits || []).length, ran: r.ran };
+      const line = (hit) => `${hit.id} ${hit.level} ${hit.file}:${hit.line} ${hit.text}`;
+      const hits = r.hits || [];
+      return { ok: !r.blocked, problems: hits.filter((hit) => hit.level === 'block').map(line), hitLines: texts(hits.map(line)).slice(0, MAX_HIT_LINES), hits: hits.length, ran: r.ran };
     },
   },
   diffcheck: {
     owner: '09b', lib: 'diffcheck', stage: 2, repoCode: false,
-    call: (mod, ctx, env) => mod.run(ctx, { scope: env.scope, task: env.scope === 'task' ? env.task : env.milestone === null ? undefined : `M${env.milestone}` }),
+    call: (mod, ctx, env) => {
+      const r = mod.run(ctx, { scope: env.scope, task: scopeTask(env) });
+      const place = (item) => (item.line ? `${item.file}:${item.line}` : item.file);
+      const red = (r.red || []).map((item) => (typeof item === 'string' ? item : [item.kind, item.rule, place(item)].filter(Boolean).join(' ')));
+      return Object.assign({}, r, { red, weakened: (r.weakened || []).length, warn: (r.warn || []).length });
+    },
   },
   stacklint: {
     owner: '09a', lib: 'stacklint', stage: 2, repoCode: false,
-    call: (mod, ctx, env) => mod.run(ctx, { scope: env.scope, changed: env.tier === 'S' }),
+    call: (mod, ctx, env) => {
+      const r = mod.run(ctx, { scope: env.scope, changed: env.tier === 'S' && env.range && env.range.from ? env.range.from : null });
+      return r && r.result === 'skipped' && r.ok === true ? Object.assign({}, r, { result: 'green', nothingToCheck: true }) : r;
+    },
   },
   observe: {
     owner: '09a', lib: 'signals', stage: 2, repoCode: true,
-    call: (mod, ctx, env) => mod.observe(ctx, { milestone: env.milestone, since: env.startedMs }),
+    call: async (mod, ctx, env) => {
+      const r = await mod.observe(ctx, { milestone: env.milestone, since: env.startedMs });
+      const ids = (r.notVerified || []).filter((item) => /^R-\d{3}$/.test(item));
+      const other = (r.notVerified || []).filter((item) => !/^R-\d{3}$/.test(item));
+      return Object.assign({}, r, { notVerified: other.concat(ids.length > 0 ? [`requirements without an executed e2e path: ${ids.join(', ')}`] : []) });
+    },
   },
   'rules-export': { owner: '09b', lib: 'rules', stage: 2, repoCode: false, call: (mod, ctx) => mod.exportCheck(ctx) },
   'rules-routes': { owner: '09b', lib: 'rules', stage: 2, repoCode: true, call: (mod, ctx) => mod.routesCheck(ctx) },
@@ -123,21 +146,38 @@ const ADAPTERS = {
     owner: '05', lib: 'httpfile', stage: 2, repoCode: true,
     call: (mod, ctx, env) => mod.runDir({ docsDir: ctx.feature.docsAbs, top: env.top }),
   },
-  drill: { owner: '09a', lib: 'signals', stage: 2, repoCode: true, call: (mod, ctx) => mod.drill(ctx) },
+  drill: {
+    owner: '09a', lib: 'signals', stage: 2, repoCode: true,
+    call: async (mod, ctx) => {
+      const r = await mod.drill(ctx);
+      const lines = typeof mod.drillLines === 'function' ? mod.drillLines(r) : [];
+      return Object.assign({}, r, { problems: lines.filter((line) => /^\s*red\b/.test(line)).map((line) => line.trim()) });
+    },
+  },
   coverage: {
     owner: '09b', lib: 'coverage', stage: 2, repoCode: false,
     call: (mod, ctx, env) => {
-      const r = mod.runFor(ctx, { scope: env.scope });
-      return env.tier === 'S' && r && r.measured !== false ? Object.assign({}, r, { ok: true }) : r;
+      const r = mod.runFor(ctx, { scope: env.scope, task: scopeTask(env) });
+      if (!r || r.measured === false) return r;
+      const head = typeof mod.headLine === 'function' ? `coverage: ${mod.headLine(r)}` : null;
+      return Object.assign({}, r, { ok: env.tier === 'S' ? true : r.ok, notVerified: [], problems: r.ok || !head ? [] : [head] });
     },
   },
   canary: {
     owner: '09b', lib: 'canary', stage: 2, repoCode: true,
-    call: (mod, ctx) => mod.run(ctx, { depth: ctx.feature.control.depth }),
+    call: async (mod, ctx) => {
+      const r = await mod.run(ctx, { depth: ctx.feature.control.depth });
+      return Object.assign({}, r, { problems: r.ok || typeof mod.lines !== 'function' ? [] : mod.lines(r).filter((line) => /^canary: /.test(line)) });
+    },
   },
   coldstart: {
     owner: '09a', lib: 'coldstart', stage: 2, repoCode: true,
-    call: (mod, ctx) => mod.runColdstart(ctx, { mode: 'full' }),
+    call: async (mod, ctx) => {
+      const r = await mod.runColdstart(ctx, { mode: 'full' });
+      const bad = (r.steps || []).filter((step) => step.ok === false && !step.levelOnly).map((step) => `cold start step "${step.name}" is red${step.exit === undefined || step.exit === null ? '' : ` (exit ${step.exit})`}`);
+      const outside = (r.outsideHome || []).map((dir) => `cold start wrote a build cache outside the temp home: ${dir}`);
+      return Object.assign({}, r, { problems: bad.concat(outside) });
+    },
   },
 };
 
@@ -209,10 +249,29 @@ function countsText(set, baseline) {
   return `${set.total} tests, ${set.failed} failed${skipped}`;
 }
 
+/** The variables of an attack line from attack.runEnv of area 09b: { ok, env, problems }. Not installed: no extra variable. */
+function attackEnv(ctx, env) {
+  const attack = load(env.modules, 'attack');
+  if (!attack || typeof attack.runEnv !== 'function') return { ok: true, env: {}, problems: [] };
+  const view = Object.create(ctx);
+  Object.defineProperty(view, 'repo', { value: Object.assign({}, ctx.repo, { top: env.top }), enumerable: true });
+  const found = attack.runEnv(view) || {};
+  return { ok: found.ok === true, env: found.env || {}, problems: texts(found.problems) };
+}
+
 async function runLine(ctx, step, env) {
+  let runEnv = env.runEnv;
+  if (step.attack) {
+    const extra = attackEnv(ctx, env);
+    if (!extra.ok) {
+      const reasons = (extra.problems.length > 0 ? extra.problems : ['the attack environment is not known']).slice(0, MAX_REASONS).map((text) => `attack run refused: ${text}`);
+      return { status: 'red', seconds: 0, reasons, failed: [] };
+    }
+    runEnv = Object.assign({}, env.runEnv, extra.env);
+  }
   const resultsDir = env.run.resultsDir(step.id);
   const r = await runner.runLine(step.argv, {
-    cwd: env.cwd, env: env.runEnv, resultsDir, logFile: env.run.logFile, scope: env.scope, task: env.task || '', timeoutMs: env.timeoutMs,
+    cwd: env.cwd, env: runEnv, resultsDir, logFile: env.run.logFile, scope: env.scope, task: env.task || '', timeoutMs: env.timeoutMs,
   });
   const out = { exit: r.exit, seconds: r.seconds, reasons: [], failed: [] };
   if (r.exit === 124 || r.exit === 127) return Object.assign(out, { status: 'error', reasons: [cut(r.error || `exit ${r.exit}`, TEXT_CHARS)] });
@@ -308,7 +367,7 @@ function plan(ctx, scope, options) {
   const windowIds = (small ? WINDOW_SMALL : WINDOW_FULL).filter((id) => id !== 'ui' || control.ui === true);
   const window = windowIds.map((id) => adapter(id, true));
   if (!small) {
-    const attack = lineSteps(Array.isArray(verify.attack) ? verify.attack : [], scope).map((step, index) => Object.assign(step, { id: index === 0 ? 'attack' : `attack-${index + 1}`, window: true }));
+    const attack = lineSteps(Array.isArray(verify.attack) ? verify.attack : [], scope).map((step, index) => Object.assign(step, { id: index === 0 ? 'attack' : `attack-${index + 1}`, window: true, attack: true }));
     const at = window.findIndex((step) => step.id === 'rules-export');
     window.splice(at < 0 ? window.length : at, 0, ...attack);
     const repeat = repeatStep(ctx, lines, opts);

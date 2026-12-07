@@ -7,6 +7,8 @@ const DEFAULT_ROOT = path.resolve(__dirname, '..', '..');
 const SORTS = ['lesson', 'fact', 'one-off', 'taste'];
 const LISTS = ['kinds', 'phases', 'roles', 'taste_axes', 'taste_scopes'];
 const ANY = '*';
+const HOLDS = '~';
+const STARTS = '^';
 const cache = new Map();
 
 function fail(message) {
@@ -145,11 +147,13 @@ function field(event, name) {
 function fits(want, got) {
   if (want === ANY) return got !== undefined && got !== null && got !== '';
   if (typeof want === 'string' && want.startsWith('>=')) return typeof got === 'number' && got >= Number(want.slice(2));
-  if (Array.isArray(want)) return want.includes(got);
+  if (typeof want === 'string' && want.startsWith(HOLDS)) return typeof got === 'string' && got.includes(want.slice(1));
+  if (typeof want === 'string' && want.startsWith(STARTS)) return typeof got === 'string' && got.startsWith(want.slice(1));
+  if (Array.isArray(want)) return want.some((one) => !Array.isArray(one) && fits(one, got));
   return got === want;
 }
 
-/** True when every field of rule.match fits the event. Forms: a value, a list of values, ">=n", "*" (any value that is not empty). */
+/** True when every field of rule.match fits the event. Forms: a value, ">=n", "*" (any value that is not empty), "~text" (the text is in the value), "^text" (the value starts with the text), a list of these forms. */
 function matchRule(rule, event) {
   if (!rule || !isObject(rule.match) || !event) return false;
   return Object.keys(rule.match).every((name) => fits(rule.match[name], field(event, name)));

@@ -13,6 +13,7 @@ const ID = /\b[A-Z]{1,5}-\d{1,4}\b/g;
 const MAX_COPY_FILES = 500;
 const MAX_DIFF_CELLS = 4000000;
 const MAX_ITEM_CHARS = 200;
+const MAX_LINT_LINES = 5;
 const CUT_MARK = ' (see the full lists)';
 const REJECTED_NOTE = 'This gate was rejected 3 times. Stop patching. Ask the user what is wrong at the root.';
 
@@ -456,7 +457,7 @@ function summaryOf(mod, ctx) {
 
 async function runLints(mod, ctx) {
   const list = typeof mod.lints === 'function' ? mod.lints(ctx) : [];
-  const out = { names: [], failed: [], warned: [], log: [] };
+  const out = { names: [], failed: [], warned: [], log: [], lines: [] };
   for (const lint of Array.isArray(list) ? list : []) {
     if (!lint || typeof lint.run !== 'function') continue;
     const name = String(lint.name || 'lint');
@@ -466,7 +467,10 @@ async function runLints(mod, ctx) {
     out.log.push(`${name}: ${result.ok ? 'ok' : result.warn ? 'warn' : 'FAILED'}`, ...lines.map((line) => '  ' + line));
     if (result.ok) continue;
     if (result.warn === true) out.warned.push(`${name}: ${oneLine(lines[0] || 'a newer rule does not pass')} (warning, newer than the approval)`);
-    else out.failed.push(name);
+    else {
+      out.failed.push(name);
+      out.lines.push(...lines.map(oneLine).filter(Boolean));
+    }
   }
   return out;
 }
@@ -612,7 +616,9 @@ async function runWith(ctx, argv, deps) {
   const lints = await runLints(mod, ctx);
   if (lints.failed.length > 0) {
     const log = writeLog(ctx, gate.name + '-lint', lints.log);
-    return refuse(ctx, 'P06', `lint failed: ${lints.failed.join(', ')}. Fix and propose again. Log: ${log || '(not written)'}`);
+    const code = refuse(ctx, 'P06', `lint failed: ${lints.failed.join(', ')}. Fix and propose again. Log: ${log || '(not written)'}`);
+    if (!ctx.feature || !log) lints.lines.slice(0, MAX_LINT_LINES).forEach((line) => ctx.out.line('  ' + line));
+    return code;
   }
 
   const summary = summaryOf(mod, ctx);

@@ -461,24 +461,26 @@ function saveRecord(ctx, record) {
 
 /**
  * Lint the stack for a feature, write the record and the event `stacklint.run`: run(ctx, { scope, changed }) -> { ok, problems, result, record, files, findings, allowed }.
- * @remarks `ok` is false when a rule of level fail has a finding. `problems` holds one line per such finding. Exceptions and the image list come only from the approved design.md. No file to check gives result "skipped" with ok true.
+ * @remarks `changed` is a base commit, or `true` for the base commit of the feature. `ok` is false when a rule of level fail has a finding. `problems` holds one line per such finding. Exceptions and the image list come only from the approved design.md. No file to check gives result "skipped" with ok true; with a base commit and no changed file the result is "green".
  */
 function run(ctx, options) {
   const opts = options || {};
   const design = approvedDesign(ctx);
   const tools = design ? readTools(design) : [];
   const images = tools.map(imageRef).filter(Boolean);
+  const base = ctx.feature.control.base;
+  const since = opts.changed === true ? (base && base.sha) || null : opts.changed || null;
   const found = lintStack(ctx.repo.top, {
-    changedSince: opts.changed || null,
+    changedSince: since,
     exceptions: design ? readExceptions(design) : [],
     approvedImages: images.length ? images : null,
   });
   const fails = found.findings.filter((f) => f.level === 'fail');
   const warns = found.findings.filter((f) => f.level === 'warn');
-  const result = found.files === 0 && found.findings.length === 0 ? 'skipped' : fails.length ? 'red' : 'green';
-  const scope = opts.scope || (opts.changed ? 'changed' : 'all');
+  const result = found.files === 0 && found.findings.length === 0 && !since ? 'skipped' : fails.length ? 'red' : 'green';
+  const scope = opts.scope || (since ? 'changed' : 'all');
   const record = {
-    kind: 'stacklint', schema: 1, result, tree: ctx.live.tree(), scope, files: found.files,
+    kind: 'stacklint', schema: 1, result, tree: ctx.live.tree(), scope, since, files: found.files,
     findings: found.findings, allowed: found.allowed, time: ctx.now().toISOString(),
   };
   const rel = saveRecord(ctx, record);

@@ -15,7 +15,7 @@ Limits (a script checks them):
 4. Run `forgectl quick check`. It prints `quick: ok` or `quick: STOP` with the reasons. It also runs the diff check on the work tree (secret, conflict marker, build output). `quick: RED` names what it found: fix it and run the check again.
 5. Commit with explicit paths: `git add <file>`, then `git commit -m "<message>"`. Never `git add -A`.
 6. Run `forgectl quick check` again. It prints the review range `<start>..HEAD` when all is committed.
-7. Start one fresh `forge:reviewer` agent for this range (`forgectl guide agents`). Its task is: the range, the text of the user, and "review `git diff <start>..HEAD` for bugs and missing tests". Fix what it finds, commit, and run step 6 again. One review round only.
+7. Run `forgectl brief reviewer --range <start>..HEAD` with the range of step 6. Start one fresh `forge:reviewer` agent with the printed prompt, copied exactly (`forgectl guide agents`). Fix what it finds, commit, and run step 6 again. One review round only.
 8. Report to the user: what changed, the test that proves it, the result of the last `forgectl quick check`, the findings of the review, and what was not verified. The user pushes by hand.
 
 Cases:

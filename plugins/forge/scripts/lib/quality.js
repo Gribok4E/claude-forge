@@ -266,4 +266,21 @@ function practices() {
   return data().practices.map((item) => ({ id: item.id, text: item.text }));
 }
 
-module.exports = { CHECK_KEYS, DEFAULT_MIN, data, parseProfile, lintProfile, modeOf, defaults, coverageRow, practices, recipe, recipeName };
+/**
+ * The practice ids that the diff of a scope touches: touchedPractices(ctx, { scope: 'final' | 'milestone' | 'task', task }) -> [id].
+ * @remarks Every practice is touched when the diff holds a code file that is no test and is outside the docs folder; else none. Throws the range errors of diffcheck.rangeOf.
+ */
+function touchedPractices(ctx, options) {
+  const opts = options || {};
+  const diff = require('./diff');
+  const range = require('./diffcheck').rangeOf(ctx, opts.scope || 'final', opts.task);
+  const rules = data();
+  const isCode = diff.anyGlob(rules.codeGlobs);
+  const isTest = diff.anyGlob(rules.testGlobs);
+  const docsRel = ctx.feature ? ctx.feature.docsRel : null;
+  const inDocs = (file) => Boolean(docsRel) && (file === docsRel || file.startsWith(docsRel + '/'));
+  const files = diff.nameStatus(ctx.repo.top, diff.rangeArgs(range.from, range.to, null)).map((file) => file.path);
+  return files.some((file) => isCode(file) && !isTest(file) && !inDocs(file)) ? practices().map((item) => item.id) : [];
+}
+
+module.exports = { CHECK_KEYS, DEFAULT_MIN, data, parseProfile, lintProfile, modeOf, defaults, coverageRow, practices, touchedPractices, recipe, recipeName };

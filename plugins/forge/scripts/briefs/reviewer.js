@@ -59,7 +59,13 @@ function roundOf(ctx, args) {
   };
 }
 
+/** The diff path arguments: the whole repo, without the documents folder when the record has one. */
+function diffPaths(ctx) {
+  return ctx.feature.docsRel ? `-- . ':(exclude)${ctx.feature.docsRel}'` : '-- .';
+}
+
 function docLines(ctx) {
+  if (!ctx.feature.docsAbs) return ['- (this record has no forge documents: judge the diff against the repo CLAUDE.md and the practice IDs)'];
   const lines = [];
   for (const name of DOCS) {
     if (fs.existsSync(path.join(ctx.feature.docsAbs, name))) lines.push(`- ${ctx.feature.docsRel}/${name}`);
@@ -70,7 +76,8 @@ function docLines(ctx) {
 function changes(ctx, range) {
   if (!range) return { files: [], tests: [] };
   const top = ctx.repo.top;
-  const spec = [`${range.from}..${range.to}`, '--', '.', `:(exclude)${ctx.feature.docsRel}`];
+  const spec = [`${range.from}..${range.to}`, '--', '.'];
+  if (ctx.feature.docsRel) spec.push(`:(exclude)${ctx.feature.docsRel}`);
   const stat = gitlib.git(top, ['diff', '--numstat'].concat(spec));
   const names = gitlib.git(top, ['diff', '--name-status'].concat(spec));
   const files = [];
@@ -114,7 +121,7 @@ function reviewBrief(ctx, args) {
   if (diff) {
     task.push(
       'Read the change with these commands (read-only):',
-      `  git diff ${diff} -- . ':(exclude)${ctx.feature.docsRel}'`,
+      `  git diff ${diff} ${diffPaths(ctx)}`,
       `  git log --oneline ${diff}`,
       '  git show <commit> -- <file>',
     );
@@ -179,7 +186,7 @@ function refuteBrief(ctx, args) {
     if (f.failing) inputs.push(`  failing case: ${cut(f.failing, 160)}`);
   }
   inputs.push('Documents:', ...docLines(ctx));
-  if (info.range) inputs.push(`Change: git diff ${info.range.from}..${info.range.to} -- . ':(exclude)${ctx.feature.docsRel}'`);
+  if (info.range) inputs.push(`Change: git diff ${info.range.from}..${info.range.to} ${diffPaths(ctx)}`);
   const output = [
     'One fenced JSON block and nothing after it:',
     '```json',

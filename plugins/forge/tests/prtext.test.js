@@ -80,8 +80,16 @@ test('prtext: build gives the push command, the title, the six sections and the 
   assert.ok(!built.body.join('\n').includes('fourth goal'));
   assert.strictEqual(built.body[at('## How to read this PR') + 1], '1. Read `docs/feat/spec.md` first.');
   assert.strictEqual(built.body[at('## Requirements and tests') + 1], 'The table of requirements and tests: `docs/feat/verify.md`, section "Coverage".');
-  assert.strictEqual(built.body[at('## Not verified') + 1], '- CI was not run before this push.');
+  const notVerified = built.body.slice(at('## Not verified') + 1, at('## Notes')).filter((line) => line !== '');
+  assert.ok(notVerified.length > 1, 'the real final report gives its own lines');
+  assert.ok(notVerified.every((line) => line.startsWith('- ')), notVerified.join('\n'));
+  assert.strictEqual(notVerified[notVerified.length - 1], '- CI was not run before this push.');
+  assert.strictEqual(notVerified.filter((line) => line === '- CI was not run before this push.').length, 1);
+  assert.strictEqual(new Set(notVerified).size, notVerified.length);
   assert.strictEqual(built.body[at('## Notes') + 1], 'none');
+  prtext.deps.finalreport = null;
+  const bare = prtext.build(ctx).body;
+  assert.strictEqual(bare[bare.indexOf('## Not verified') + 1], '- CI was not run before this push.');
   assert.strictEqual(prtext.fileText(built), ['PAY-12 Refunds for captured payments', ''].concat(built.body).join('\n') + '\n');
 });
 
@@ -116,7 +124,7 @@ test('prtext: a big change asks for a review commit by commit; a base that moved
   ctx.append('base.checked', { ref: 'origin/main', sha: 'abc1234', behind: 2, ahead: 2, fetchedAt: null, overlap: 0, conflicts: 0, published: false });
   const built = prtext.build(ctx);
   assert.ok(built.body.includes('2. Then review commit by commit, one commit per task, in the order of the milestones.'));
-  assert.ok(built.body.includes('- The branch is behind origin/main by 2 commits.'));
+  assert.strictEqual(built.body[built.body.indexOf('## Not verified') + 1], '- The branch is behind origin/main by 2 commits.');
   assert.strictEqual(built.stats.commits, 2);
 });
 

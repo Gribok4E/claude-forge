@@ -376,11 +376,15 @@ function parityState(ctx, options) {
   return record.verdict === 'green' ? 'green' : 'red';
 }
 
-/** The lint of the gates mN and finish: { ok, lines }. Finish needs a record of a run with all cells. */
-function milestoneLint(ctx) {
+/**
+ * The lint of the gates mN and finish, and the step "ui" of verify: { ok, lines }. Finish needs a record of a run with all cells.
+ * @remarks A caller with no gate (verify) gives options: { milestone: <n> | null, finish: true | false }. An option wins over `ctx.gate`.
+ */
+function milestoneLint(ctx, options) {
   const gate = ctx.gate || {};
-  const finish = gate.kind === 'finish' || gate.name === 'finish';
-  const milestone = finish ? null : (typeof gate.n === 'number' ? gate.n : null);
+  const given = options || {};
+  const finish = typeof given.finish === 'boolean' ? given.finish : gate.kind === 'finish' || gate.name === 'finish';
+  const milestone = finish ? null : (typeof given.milestone === 'number' ? given.milestone : typeof gate.n === 'number' ? gate.n : null);
   const state = parityState(ctx, { milestone });
   const record = lastRecord(ctx, milestone);
   const run = finish ? RUN_LINE.replace('--built', '--built --all --sabotage') : RUN_LINE;

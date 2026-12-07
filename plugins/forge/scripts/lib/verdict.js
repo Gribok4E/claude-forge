@@ -6,6 +6,8 @@ const baselineLib = require('./baseline');
 const RANK = { passed: 0, skipped: 1, failed: 2 };
 const MAX_NAMES = 50;
 const COVER_IDS = ['R', 'AC', 'BR', 'AB', 'S', 'FL'];
+const ROW_IDS = ['BR'];
+const ROW_ID = new RegExp(`^((?:${ROW_IDS.join('|')})-\\d{3})\\.\\d+$`);
 const DEFAULT_PREFIXES = [
   { id: 'R', pattern: 'R-\\d{3}' }, { id: 'AC', pattern: 'AC-\\d{3}\\.\\d+' }, { id: 'BR', pattern: 'BR-\\d{3}' },
   { id: 'AB', pattern: 'AB-\\d{3}' }, { id: 'S', pattern: 'S-\\d{3}' }, { id: 'FL', pattern: 'FL-\\d{3}' },
@@ -23,12 +25,15 @@ function prefixRows(pluginRoot) {
   }
 }
 
-/** One RegExp (flag g) for the IDs a test name may carry. It takes both spellings: AC-012.3 and AC_012_3. */
+/**
+ * One RegExp (flag g) for the IDs a test name may carry. It takes both spellings: AC-012.3 and AC_012_3.
+ * @remarks A prefix of ROW_IDS also takes a row number: BR-001.1 is its own ID, not BR-001.
+ */
 function idPattern(pluginRoot) {
   const parts = prefixRows(pluginRoot)
     .slice()
     .sort((a, b) => b.pattern.length - a.pattern.length)
-    .map((row) => row.pattern.replace(/\\\./g, '[._]').replace(/-/g, '[-_]'));
+    .map((row) => row.pattern.replace(/\\\./g, '[._]').replace(/-/g, '[-_]') + (ROW_IDS.includes(row.id) ? '(?:[._]\\d+)?' : ''));
   return new RegExp(`(?<![A-Za-z0-9-])(?:${parts.join('|')})(?![A-Za-z0-9])`, 'g');
 }
 
@@ -47,7 +52,13 @@ function displayName(test) {
 function idsOf(tests, pattern) {
   const out = {};
   for (const test of tests) {
-    const found = new Set(Array.from(String(test.name).matchAll(pattern), (m) => normalizeId(m[0])));
+    const found = new Set();
+    for (const m of String(test.name).matchAll(pattern)) {
+      const id = normalizeId(m[0]);
+      found.add(id);
+      const row = ROW_ID.exec(id);
+      if (row) found.add(row[1]);
+    }
     for (const id of found) {
       if (!out[id]) out[id] = [];
       out[id].push({ test: displayName(test), status: test.outcome });

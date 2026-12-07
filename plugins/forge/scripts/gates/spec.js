@@ -14,6 +14,7 @@ const BUDGET_CODES = ['B01', 'B02'];
 const CITE_CODES = ['C01', 'C02', 'C03', 'C04', 'C05'];
 const PLAN_PART_CODES = ['P2', 'P3', 'P4'];
 const SIGNALS = 'signals';
+const RULES = 'rules';
 const BR = /^BR-\d{3}$/;
 const MAX_EXTRA = 20;
 const MAX_LINE = 200;
@@ -185,6 +186,32 @@ function signalProblems(ctx, found) {
     .map((item) => ({ code: SIGNALS, id: item.id || 'signals', msg: oneLine(item.msg || item.text || ''), level: item.level === 'warn' ? 'warn' : 'error' }));
 }
 
+function rulesLib(ctx) {
+  const lib = optional(ctx, 'lib', 'rules');
+  return lib && typeof lib.lint === 'function' ? lib : null;
+}
+
+/**
+ * The rules lint of area 09b on spec.md, as problems of the lint "rules". It is the same check that the gate design runs.
+ * @remarks An ID that an L rule already reports as an error is left out, so one bad row gives one message.
+ */
+function ruleProblems(ctx, found) {
+  const lib = rulesLib(ctx);
+  if (!lib) return [];
+  let result;
+  try {
+    result = lib.lint(ctx, 'spec');
+  } catch (err) {
+    return [problem(RULES, 'rules', `the rules lint could not run: ${cut((err && err.message) || err, 120)}`)];
+  }
+  const taken = new Set(found.filter((item) => /^L\d/.test(item.code) && item.level !== 'warn').map((item) => item.id));
+  const errors = result && Array.isArray(result.errors) ? result.errors : [];
+  const out = errors.filter((item) => item && !taken.has(item.id))
+    .map((item) => problem(RULES, String(item.id || 'rules'), oneLine(`${item.id || 'rules'}${item.line > 0 ? ` line ${item.line}` : ''}: ${item.msg || ''}`)));
+  const loose = result && Array.isArray(result.problems) && errors.length === 0 ? result.problems : [];
+  return out.concat(loose.map((text) => problem(RULES, 'rules', oneLine(text))));
+}
+
 function collect(ctx) {
   const lint = require('../commands/lint');
   const trace = require('../commands/trace');
@@ -199,6 +226,7 @@ function collect(ctx) {
   problems.push(...trace.check(ctx, { docs }).problems);
   problems.push(...budget.measure(ctx).problems);
   problems.push(...signalProblems(ctx, problems));
+  problems.push(...ruleProblems(ctx, problems));
   problems.push(...planPartProblems(ctx));
   problems.push(...committedProblems(ctx));
   return { fatal: null, docs, cite, stats: spec.stats, problems };
@@ -225,6 +253,7 @@ function lintNames(ctx) {
   const rows = tracelib.loadRules(ctx.pluginRoot).map((rule) => String(rule.code));
   const names = ['docs'].concat(speclint.CODES, TRACE_CODES, rows, BUDGET_CODES, CITE_CODES);
   if (signalsLib(ctx)) names.push(SIGNALS);
+  if (rulesLib(ctx)) names.push(RULES);
   if (ctx.feature.control.tier === 'S') names.push(...PLAN_PART_CODES);
   else names.push('committed');
   return [...new Set(names)];
@@ -242,7 +271,7 @@ function runOne(ctx, name, names) {
 }
 
 /**
- * The lints of the gate: lintSpec, the joins, the budget, the cite check, "signals" (when area 09a is built), the plan part of tier S and "committed" (tier M and L).
+ * The lints of the gate: lintSpec, the joins, the budget, the cite check, "signals" and "rules" (when areas 09a and 09b are built), the plan part of tier S and "committed" (tier M and L).
  * @remarks A lint whose name is not in the lint set of the last approval gives a warning, not a failure. The lint "change" runs first and is never a warning.
  */
 function lints(ctx) {

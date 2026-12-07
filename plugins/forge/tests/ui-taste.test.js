@@ -67,3 +67,16 @@ test('ui-taste: queue sends kind taste to the lessons writer', (t) => {
   w.ctx.uiDeps = { 'lesson-write': null };
   assert.strictEqual(taste.queue(w.ctx), 0);
 });
+
+test('ui-taste: the real lessons writer of area 08 takes a taste candidate once', (t) => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const w = world(t);
+  w.imported([COMPACT, COMPACT]);
+  assert.strictEqual(w.ctx.uiDeps, undefined, 'no stub');
+  assert.strictEqual(taste.queue(w.ctx), 1);
+  const pending = fs.readFileSync(path.join(w.ctx.personal, 'lessons.pending.md'), 'utf8');
+  assert.match(pending, /\[density\] when a table is shown, prefer the compact row height/);
+  assert.match(pending, /taste/);
+  assert.strictEqual(taste.queue(w.ctx), 0, 'the same text is refused the second time and nothing throws');
+});

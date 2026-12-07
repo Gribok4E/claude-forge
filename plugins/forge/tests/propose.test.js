@@ -205,8 +205,28 @@ test('P06: a red lint means no proposal; the log holds the lines', async () => {
   assert.ok(found, r.lines[0]);
   const log = fs.readFileSync(found[1], 'utf8');
   assert.match(log, /trace: FAILED\n {2}R-002 has no acceptance test\nbudget: FAILED\n {2}spec\.md has 900 lines\ncite: ok\n/);
+  assert.strictEqual(r.lines.length, 1, 'with a feature folder the lines stay in the log');
   assert.deepStrictEqual(w.events('gate.proposed'), []);
   assert.strictEqual(fs.existsSync(path.join(w.top, '.git', 'forge', 'feat', 'presented')), false);
+});
+
+test('P06 for adopt: no feature folder holds the log, so the first 5 lint lines are printed', async () => {
+  const repo = makeRepo({ files: world.FILES });
+  made.push(repo);
+  const box = world.collector();
+  const ctx = helper.ctxFor(repo, { origin: 'cli', command: 'propose', stream: box.stream });
+  const adopt = world.gateModule([{ path: 'docs/feat/spec.md' }], {
+    lints: () => [
+      { name: 'adopt', run: () => ({ ok: false, lines: ['adopt: verify.md has no tier.', 'Give  --tier S|M|L.', 'c', 'd', 'e', 'f'] }) },
+      { name: 'late', run: () => ({ ok: false, warn: true, lines: ['a warning is not printed'] }) },
+    ],
+  });
+  const code = await propose.runWith(ctx, ['adopt', 'feat'], { load: (kind) => (kind === 'adopt' ? adopt : null) });
+  ctx.out.finish();
+  assert.strictEqual(code, 1);
+  assert.match(box.lines[0], /^REFUSED P06: lint failed: adopt\. Fix and propose again\. Log: /);
+  assert.deepStrictEqual(box.lines.slice(1), ['  adopt: verify.md has no tier.', '  Give --tier S|M|L.', '  c', '  d', '  e']);
+  assert.deepStrictEqual(propose.lib.adoptProposals(ctx), []);
 });
 
 test('open weakened items of diffcheck are printed under "Weakened", stored with the proposal and taken over by the approval', async () => {

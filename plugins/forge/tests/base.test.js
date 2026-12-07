@@ -83,7 +83,8 @@ test('base: prints behind, overlap and the conflict, writes base.checked and tou
     'next: ask the user: merge origin/main now, or later (the final report will say "behind 2")',
   ]);
   const event = store.lastEvent(ctx, 'base.checked');
-  assert.deepStrictEqual(Object.keys(event.data).sort(), ['ahead', 'behind', 'conflicts', 'fetchedAt', 'overlap', 'published', 'ref', 'sha']);
+  assert.deepStrictEqual(Object.keys(event.data).sort(), ['ahead', 'behind', 'conflicts', 'fetchedAt', 'overlap', 'published', 'ref', 'sha', 'tree']);
+  assert.strictEqual(event.data.tree, ctx.live.tree());
   assert.deepStrictEqual([event.data.ref, event.data.sha, event.data.behind, event.data.ahead, event.data.overlap, event.data.conflicts, event.data.published], ['origin/main', sha, 2, 1, 1, 1, false]);
   assert.strictEqual(repo.git(['rev-parse', 'HEAD']), head);
   assert.strictEqual(repo.git(['status', '--porcelain']), status);

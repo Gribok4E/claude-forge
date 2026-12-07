@@ -83,6 +83,20 @@ test('ui-feedback: the FD id comes from the findings module when it exists', (t)
   assert.strictEqual(feedback.load(w.ctx).comments[1].fd, 'FD-032', 'a refusal of the findings module falls back to the next free number');
 });
 
+test('ui-feedback: the real findings module of area 07 gives the FD id and stores the comment', (t) => {
+  const findings = require('../scripts/lib/findings');
+  const w = world(t);
+  delete w.ctx.uiDeps.findings;
+  w.sent([MUST]);
+  feedback.importFrom(w.ctx);
+  const fd = feedback.load(w.ctx).comments[0].fd;
+  assert.match(fd, /^FD-\d{3}$/);
+  const stored = findings.list(w.ctx, {}).filter((item) => item.id === fd);
+  assert.strictEqual(stored.length, 1, 'the id is the id of a stored finding, not the local fallback');
+  assert.deepStrictEqual([stored[0].source, stored[0].lens, stored[0].severity, stored[0].scope], ['human', 'ui', 'minor', 'ui']);
+  assert.strictEqual(stored[0].title, 'Total must show the currency');
+});
+
 test('ui-feedback: verify unchanged cell', (t) => {
   const w = world(t);
   w.sent([MUST]);

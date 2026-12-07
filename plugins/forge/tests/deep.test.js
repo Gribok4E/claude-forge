@@ -219,6 +219,54 @@ test('deep: buildArgs attack and final-verify', (t) => {
   assert.throws(() => deep.buildArgs(w.ctx, 'final-verify', {}), { code: 'EDEEP_PRECONDITION' });
 });
 
+test('deep: buildArgs final-verify groups by the requirement of spec.md and names the tests of the real evidence record and the task paths', (t) => {
+  const evidence = require('../scripts/lib/evidence');
+  const { planText } = require('./fixtures/06-parallel/wave-world');
+  const w = world(t);
+  const spec = ['# Spec', '', '## Requirements', '', '### R-001 Refund rules', '- AC-001.1: a refund is made once.', '- AC-002.1: the export holds every refund.', '',
+    '### R-002 Limits', '- AC-001.2: a second refund is refused.', ''].join('\n');
+  w.repo.write('docs/feat/spec.md', spec);
+  w.repo.write('docs/feat/plan.md', planText());
+  w.repo.commit('docs');
+  w.ctx.reload();
+  const bare = deep.buildArgs(w.ctx, 'final-verify', {});
+  assert.deepStrictEqual(bare.groups.map((group) => [group.acs, group.tests]), [[['AC-001.1', 'AC-002.1'], []], [['AC-001.2'], []]]);
+  assert.deepStrictEqual(bare.groups.map((group) => group.paths), [['src/contracts/**', 'src/a/**', 'src/c/**'], ['src/b/**']]);
+
+  const copy = path.join(w.ctx.feature.paths.approved, 'plan', 'docs', 'feat', 'plan.md');
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  fs.writeFileSync(copy, planText());
+  approveFixture(w.main, 'spec', ['docs/feat/spec.md'], { ui: false });
+  approveFixture(w.main, 'design', ['docs/feat/design.md']);
+  approveFixture(w.main, 'plan', ['docs/feat/plan.md#contract'], { milestones: 1 });
+  w.ctx.reload();
+  const run = evidence.newRun(w.ctx, { kind: 'final', scope: 'final', contract: 'sha256:c1', baseline: 'sha256:b1' });
+  run.record.status = 'green';
+  run.record.ids = {
+    'AC-001.1': [{ test: 'AC-001.1 refund once', status: 'passed' }],
+    'AC-002.1': [{ test: 'AC-002.1 export all', status: 'passed' }, { test: 'x'.repeat(300), status: 'passed' }],
+  };
+  run.finish();
+  w.ctx.reload();
+  const args = deep.buildArgs(w.ctx, 'final-verify', {});
+  assert.deepStrictEqual(args.groups[0].tests, ['AC-001.1 refund once', 'AC-002.1 export all', 'x'.repeat(120)]);
+  assert.deepStrictEqual(args.groups[1].tests, []);
+
+  const second = evidence.newRun(w.ctx, { kind: 'final', scope: 'final', contract: 'sha256:c1', baseline: 'sha256:b1' });
+  second.record.status = 'green';
+  second.record.ids = Object.fromEntries(['AC-001.1', 'AC-001.2', 'AC-002.1'].map((id) => [id, Array.from({ length: 40 }, (_, i) => ({ test: `${id} ${i} ` + 'y'.repeat(110), status: 'passed' }))]));
+  const big = planText({ tasks: Array.from({ length: 30 }, (_, i) => ['### T-' + String(i + 1).padStart(3, '0') + ' Part', '- milestone: M1', `- covers: AC-00${(i % 2) + 1}.1`, `- files: src/${'p'.repeat(200)}${i}/**`, '- tests: a test', '- size: M', '- risk: low', '- parallel-safe: yes', ''].join('\n')) });
+  second.finish();
+  w.ctx.reload();
+  const full = deep.buildArgs(w.ctx, 'final-verify', {});
+  assert.ok(full.groups.every((group) => group.tests.length <= 12));
+  w.repo.write('docs/feat/plan.md', big);
+  w.ctx.reload();
+  const cut = deep.buildArgs(w.ctx, 'final-verify', {});
+  assert.ok(Buffer.byteLength(JSON.stringify(cut)) <= 8192);
+  assert.deepStrictEqual(cut.groups.map((group) => group.acs), [['AC-001.1', 'AC-002.1'], ['AC-001.2']]);
+});
+
 test('deep: checkResult rejects a missing field and an over-long list', () => {
   assert.deepStrictEqual(deep.checkResult('review', REVIEW), { ok: true, errors: [] });
   const noCounts = Object.assign({}, REVIEW, { counts: undefined });
@@ -470,6 +518,29 @@ test('deep: buildArgs ui-review needs the packets of the round and gives two bri
   assert.deepStrictEqual(args.walks.map((item) => [item.id, item.role, item.device]), [['walk-clerk', 'clerk', 'desktop'], ['walk-admin', 'admin', 'desktop']]);
   assert.ok(briefText(args.walks[0].brief).includes('Mode: walk.') && briefText(args.refute.brief).includes('Mode: refute.'));
   assert.deepStrictEqual([args.round, args.rtl, args.trace], [1, null, null]);
+  assert.strictEqual(new Set(args.walks.map((item) => item.brief)).size, 2);
+  assert.ok(briefText(args.walks[0].brief).includes('findings-walk-1-clerk.txt') && briefText(args.walks[1].brief).includes('findings-walk-1-admin.txt'));
+  assert.ok(briefText(args.refute.brief).includes('findings-refute-all.txt'));
+});
+
+test('deep: buildArgs ui-review gives a right-to-left brief only when the UI brief or the map names such a language', (t) => {
+  const w = world(t, { ui: true });
+  w.repo.write('docs/feat/ui/map.json', JSON.stringify(MAP));
+  w.repo.write('docs/feat/ui/review/round-1/packet-1/packet.json', '{}');
+  const brief = (others) => ['# UI brief', '', '## Themes', '', '- light, he said', '', '## Languages', '', '- Base language: en-GB', `- Others: ${others}`, '', '## Formats', '', '- ar'].join('\n');
+  w.repo.write('docs/feat/ui/brief.md', brief('<none> (not reviewed by the user; he checks by script only)'));
+  assert.strictEqual(deep.buildArgs(w.ctx, 'ui-review', {}).rtl, null);
+  w.repo.write('docs/feat/ui/brief.md', brief('de-DE, fr'));
+  assert.strictEqual(deep.buildArgs(w.ctx, 'ui-review', {}).rtl, null);
+  for (const others of ['de-DE, ar-SA', 'he', 'Arabic (not reviewed by the user)']) {
+    w.repo.write('docs/feat/ui/brief.md', brief(others));
+    const args = deep.buildArgs(w.ctx, 'ui-review', {});
+    assert.ok(args.rtl && fs.existsSync(args.rtl.brief), others);
+    assert.ok(briefText(args.rtl.brief).includes('Mode: rtl.') && briefText(args.rtl.brief).includes('findings-rtl-1.txt'), others);
+  }
+  w.repo.write('docs/feat/ui/brief.md', brief('<none>'));
+  w.repo.write('docs/feat/ui/map.json', JSON.stringify(Object.assign({}, MAP, { locales: ['en-GB', 'fa-IR'] })));
+  assert.ok(deep.buildArgs(w.ctx, 'ui-review', {}).rtl);
 });
 
 test('deep: the UI workflows start and end through the command; the result shapes take { id, error } rows', async (t) => {

@@ -47,4 +47,4 @@ Cases:
 <!-- forge:if repo=existing -->
 - Existing repo: tests that failed at the baseline do not count. With a baseline of level `none` (the user chose "no tests") every task is an enabling task, and every summary starts with `No automated tests in this repo.`
 <!-- forge:end -->
-- Parallel builders (`forgectl guide parallel`): each builder runs step 4 in its own worktree with `forgectl brief builder --task <T>`. Nothing else changes.
+- Parallel builders (`forgectl guide parallel`): the main session runs `forgectl brief builder --task <T>` for each builder. The builder reads the `brief:` file and runs step 4 in its own worktree. Nothing else changes.

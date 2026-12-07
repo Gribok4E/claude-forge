@@ -106,11 +106,13 @@ test('briefs-ui: every mode of the reviewer', (t) => {
 test('briefs-ui: walk per role, right-to-left run and refute of the whole round', (t) => {
   const w = makeWorld(t);
   assert.deepStrictEqual(reviewer.DEEP_MODES, ['rtl']);
-  assert.deepStrictEqual(reviewer.partOf('2 role:clerk'), { k: 2, all: false, role: 'clerk' });
-  assert.deepStrictEqual(reviewer.partOf('role:Back.Office packet-3'), { k: 3, all: false, role: 'Back.Office' });
-  assert.deepStrictEqual(reviewer.partOf('all'), { k: 1, all: true, role: null });
-  assert.deepStrictEqual(reviewer.partOf('2 role:../x'), { k: 2, all: false, role: null }, 'a role id with a path part is dropped');
-  assert.deepStrictEqual(reviewer.partOf(null), { k: 1, all: false, role: null });
+  assert.deepStrictEqual(reviewer.partOf('2 role:clerk'), { k: 2, all: false, role: 'clerk', second: false });
+  assert.deepStrictEqual(reviewer.partOf('role:Back.Office packet-3'), { k: 3, all: false, role: 'Back.Office', second: false });
+  assert.deepStrictEqual(reviewer.partOf('all'), { k: 1, all: true, role: null, second: false });
+  assert.deepStrictEqual(reviewer.partOf('2 role:../x'), { k: 2, all: false, role: null, second: false }, 'a role id with a path part is dropped');
+  assert.deepStrictEqual(reviewer.partOf(null), { k: 1, all: false, role: null, second: false });
+  assert.deepStrictEqual(reviewer.partOf('3 second'), { k: 3, all: false, role: null, second: true });
+  assert.deepStrictEqual(reviewer.partOf('second packet-3'), { k: 3, all: false, role: null, second: true });
   const text = (mode, part) => {
     const brief = reviewer.build(w.ctx, { mode, part });
     checkShape(brief, mode);
@@ -122,6 +124,11 @@ test('briefs-ui: walk per role, right-to-left run and refute of the whole round'
   assert.ok(text('walk', '2 role:Back.Office').includes('findings-walk-2-back-office.txt'), 'the file name fits the write limit of the reviewer');
   assert.ok(!text('walk', '2').includes('Walk only as the role') && text('walk', '2').includes('findings-walk-2.txt'));
   assert.ok(!text('review', '2 role:clerk').includes('clerk'), 'only mode walk takes a role');
+  const second = text('review', '2 second');
+  assert.ok(second.includes('Write only the output file: docs/inv/ui/review/round-1/findings-review-2-second.txt') && second.includes('packet-2/'), 'the second reviewer of a packet has its own file');
+  assert.ok(!second.includes('findings-review-2.txt'));
+  assert.ok(require('../scripts/lib/ui-role').writeCheck({ role: 'ui-reviewer', relPath: 'ui/review/round-1/findings-review-2-second.txt', ui: {} }).ok, 'the write limit of the reviewer lets the file pass');
+  assert.ok(text('walk', '2 second').includes('findings-walk-2.txt'), 'only mode review takes the word second');
   const rtl = text('rtl', '2');
   assert.ok(rtl.includes('dir="rtl"') && rtl.includes('right-to-left look not judged'));
   assert.ok(rtl.includes('docs/inv/ui/review/round-1/packet-2/') && rtl.includes('findings-rtl-2.txt') && !rtl.includes('findings.json'));

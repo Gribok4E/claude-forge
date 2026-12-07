@@ -285,6 +285,32 @@ test('the guide names the limits, the two commands and follows the guide rules',
   for (const span of text.match(/`forgectl quick [^`]+`/g) || []) assert.ok(command.usage.includes(span.slice(1, -1)), span);
 });
 
+test('step 7 of the guide: the real reviewer brief is made for the review range of a quick record', async (t) => {
+  const repo = setup(t);
+  run(repo, ['start']);
+  const start = repo.git(['rev-parse', 'HEAD']);
+  repo.write('src/a.txt', 'one\ntwo\n3\n');
+  repo.commit('fix: a');
+  const checked = run(repo, ['check']);
+  assert.strictEqual(checked.code, 0);
+  const range = /Review range: (\S+)\.\.HEAD/.exec(checked.text);
+  assert.ok(range && start.startsWith(range[1]), checked.text);
+  const guide = fs.readFileSync(path.join(__dirname, '..', 'guides', 'quick.md'), 'utf8');
+  assert.ok(guide.includes('`forgectl brief reviewer --range <start>..HEAD`'));
+  const cap = capture();
+  const ctx = helper.ctxFor(repo, { stream: cap.stream, command: 'brief' });
+  assert.strictEqual(ctx.feature.control.kind, 'quick');
+  assert.strictEqual(await require('../scripts/commands/brief').run(ctx, ['reviewer', '--range', `${range[1]}..HEAD`]), 0);
+  ctx.out.finish();
+  const out = cap.lines.join('');
+  assert.match(out, /^agent: forge:reviewer$/m);
+  const file = /^brief: (.+)$/m.exec(out)[1];
+  const text = fs.readFileSync(file, 'utf8');
+  assert.match(text, /git diff [0-9a-f]+\.\.[0-9a-f]+ -- \./);
+  assert.ok(text.includes('- src/a.txt (+1 -1)'), text);
+  assert.ok(text.includes('this record has no forge documents'));
+});
+
 test('check runs the diff check of the work tree: a conflict marker is red and nothing is recorded by the diff check', (t) => {
   const repo = setup(t);
   run(repo, ['start']);

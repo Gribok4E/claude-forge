@@ -39,6 +39,15 @@ async function waitFor(check, ms, child) {
   return false;
 }
 
+function portOf(file) {
+  try {
+    const text = fs.readFileSync(file, 'utf8').trim();
+    return /^\d+$/.test(text) ? text : null;
+  } catch {
+    return null;
+  }
+}
+
 function notUp() {
   console.error('The stack is not up. Run: ./dev up');
   return EXIT.notUp;
@@ -59,14 +68,14 @@ async function up() {
     cwd: root, detached: true, stdio: ['ignore', log, log], env: { ...process.env, APP_PORT_FILE: portFile, PORT: port },
   });
   child.unref();
-  if (!await waitFor(() => fs.existsSync(portFile), 10000, child)) {
+  if (!await waitFor(() => portOf(portFile) !== null, 30000, child)) {
     console.error('FAIL: the app did not start');
     return EXIT.fail;
   }
-  const url = `http://127.0.0.1:${fs.readFileSync(portFile, 'utf8').trim()}`;
+  const url = `http://127.0.0.1:${portOf(portFile)}`;
   const service = { url, role: 'app', live: '/health/live', ready: '/health/ready' };
   const run = { schema: 1, instance, runner: 'process', isolated, startedAt: new Date().toISOString(), baseUrl: url, services: { app: service }, pids: [child.pid], results: '.dev/results', logs: '.dev/logs' };
-  if (!await waitFor(() => ready(run), 10000, child)) {
+  if (!await waitFor(() => ready(run), 30000, child)) {
     console.error('FAIL: the app is not ready');
     return EXIT.fail;
   }

@@ -164,6 +164,12 @@ test('verdict: IDs are read from test names in both spellings', () => {
   assert.strictEqual(verdict.normalizeId('BR_014'), 'BR-014');
   assert.strictEqual(verdict.normalizeId('AC-012.3'), 'AC-012.3');
 
+  const rows = tempSet([{ name: 'BR-001.1 a row of the rule table' }, { name: 'Rule_BR_001_90_property' }, { name: 'BR-002. the sentence ends' }, { name: 'AB-003.2 has no rows' }]);
+  assert.deepStrictEqual(Object.keys(rows.ids).sort(), ['AB-003', 'BR-001', 'BR-001.1', 'BR-001.90', 'BR-002']);
+  assert.strictEqual(rows.ids['BR-001.1'].length, 1, 'a rule row is its own ID');
+  assert.strictEqual(rows.ids['BR-001'].length, 2, 'the rule of the row is proven too');
+  assert.strictEqual(verdict.normalizeId('BR_001_1'), 'BR-001.1');
+
   const own = verdict.readRun(resultFiles('trx-v2'), { pattern: /second/ });
   assert.deepStrictEqual(Object.keys(own.ids), ['second']);
 });

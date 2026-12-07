@@ -93,12 +93,13 @@ test('lint: the good spec is green, prints the sample lines and records rules.li
 
 test('lint: errors are RED with exit 1; --draft prints them as questions with exit 0', (t) => {
   const { ctx, run } = armed(t);
-  put(ctx.feature.docsAbs, 'spec.md', SPEC.replace('| BR-001.3 | false | 100 | 0% | edge |\n', '').replace('n/a: time (no deadline in this feature)\n', ''));
+  put(ctx.feature.docsAbs, 'spec.md', SPEC.replace('| BR-001.3 | false | 100 | 0% | edge |\n', '').replace('| BR-002 | R-001 |', '| BR-002 | R-009 |').replace('property BR-001.90:', 'note:'));
   const red = run(['lint']);
   assert.strictEqual(red.code, 1);
   assert.match(red.lines[0], /: RED 2$/);
   assert.ok(red.lines.some((line) => /^ {2}BR-001 line \d+: no row for: member=false, total=100\.\.$/.test(line)));
-  assert.ok(red.lines.some((line) => /^ {2}AB line \d+: category "time" has no AB row/.test(line)));
+  assert.ok(red.lines.some((line) => /^ {2}AB-003 line \d+: ends as "R-009": no such requirement/.test(line)));
+  assert.ok(red.lines.some((line) => /^ {2}warning BR-001 line \d+: money rule needs a line "property BR-001\.90: <invariant>"$/.test(line)), 'a warning is printed and is not counted as red');
   assert.strictEqual(store.lastEvent(ctx, 'rules.linted').data.ok, false);
   const draft = run(['lint', '--draft']);
   assert.strictEqual(draft.code, 0);

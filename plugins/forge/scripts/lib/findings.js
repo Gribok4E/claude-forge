@@ -129,12 +129,15 @@ function lineCount(ctx, file) {
   return r.stdout.replace(/\r?\n$/, '').split('\n').length;
 }
 
-/** Faults of one finding as message lines; an empty list means valid. options: { source, n }. */
+/**
+ * Faults of one finding as message lines; an empty list means valid. options: { source, n, loose }.
+ * <remarks>loose: true is for the result of the deep attack run: it has steps in place of file:line, and its ID may be a category.</remarks>
+ */
 function validate(finding, ctx, options) {
   const f = finding || {};
   const source = (options && options.source) || 'review';
   const tag = `finding ${(options && options.n) || 1}: `;
-  const strict = STRICT_SOURCES.has(source);
+  const strict = STRICT_SOURCES.has(source) && !(options && options.loose === true);
   const out = [];
   if (!SEVERITIES.includes(f.severity)) out.push(tag + 'severity must be blocker, major or minor.');
   if (typeof f.title !== 'string' || f.title.trim() === '') out.push(tag + '"title" is empty.');
@@ -278,13 +281,13 @@ function nextId(all) {
   return 'FD-' + String(top + 1).padStart(3, '0');
 }
 
-/** Record one finding: { id, duplicateOf }. options: { source, round, scope, milestone, fix, n }. Throws EINVALID with .messages for a bad finding. */
+/** Record one finding: { id, duplicateOf }. options: { source, round, scope, milestone, fix, n, loose }. Throws EINVALID with .messages for a bad finding. */
 function add(ctx, finding, options) {
   needFeature(ctx);
   const opts = options || {};
   const source = opts.source || 'review';
   if (!SOURCES.includes(source)) throw fail('EINVALID', `unknown source "${source}"`, { messages: [`unknown source "${source}"`] });
-  const messages = validate(finding, ctx, { source, n: opts.n });
+  const messages = validate(finding, ctx, { source, n: opts.n, loose: opts.loose });
   if (messages.length > 0) throw fail('EINVALID', messages[0], { messages });
   const now = currentRound(ctx);
   const print = fingerprint(finding);

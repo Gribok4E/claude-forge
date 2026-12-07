@@ -18,7 +18,7 @@ const FALLBACK = [
   '- Attack: {{attack}}', '- Weakened: {{weakened}}', '- Not verified: {{notVerified}}', '- Cleanup: {{cleanup}}', '- Base: {{base}}', '- Size: {{size}}',
 ];
 
-/** Test seam: a module set here is used in place of scripts/lib/<name>.js (done, cleaner, evidence, notverified, diffcheck, targets). */
+/** Test seam: a module set here is used in place of scripts/lib/<name>.js (done, coldstart, cleaner, evidence, notverified, diffcheck, targets). */
 const deps = {};
 
 // #region Helpers
@@ -76,6 +76,19 @@ function openFix(ctx) {
   return last && last.type === 'fix.opened' ? { n: last.data.n, kind: last.data.kind || null, ref: last.data.ref || null, seq: last.seq } : null;
 }
 
+/**
+ * The cold start as a gate reads it, when the done list holds the item as proven: { id, n, text } for a record that is not good, else null.
+ * <remarks>The event alone is not proof: the record must be for this code, not dirty, of mode full and without a lower level.</remarks>
+ */
+function coldStartOpen(ctx, done) {
+  const coldstart = lib(ctx, 'coldstart');
+  if (!coldstart || typeof coldstart.coldstartVerdict !== 'function' || typeof done.items !== 'function') return null;
+  const row = done.items(ctx, 'finish').find((item) => item.key === 'cold-start');
+  if (!row || row.mode === 'report' || row.state !== 'proven') return null;
+  const verdict = coldstart.coldstartVerdict(ctx, ctx.live.tree()) || {};
+  return verdict.ok === true ? null : { id: 'cold-start', n: String(row.id), text: oneLine(verdict.reason || 'the cold start record is not green') };
+}
+
 /** Open items of the definition of done, without the approval of finish itself: [{ id, text }], or null when the module is not installed. */
 function doneOpen(ctx) {
   const done = lib(ctx, 'done');
@@ -84,8 +97,10 @@ function doneOpen(ctx) {
   const open = Array.isArray(verdict.open) ? verdict.open : [];
   const gates = quiet(() => ctx.state().gates, []);
   const othersApproved = gates.filter((row) => row.gate !== 'finish').every((row) => row.own === 'approved');
+  const cold = coldStartOpen(ctx, done);
   return open
     .map((item) => (item !== null && typeof item === 'object' ? { id: String(item.key || item.id), n: String(item.id), text: oneLine(item.text || item.title || '') } : { id: String(item), n: String(item), text: '' }))
+    .concat(cold ? [cold] : [])
     .filter((item) => !(othersApproved && (item.id === 'gates-approved' || item.n === '27')))
     .filter((item) => item.id !== 'workspace-clean' && item.n !== '30')
     .map((item) => ({ id: item.id, text: item.text }));

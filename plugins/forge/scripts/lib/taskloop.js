@@ -723,7 +723,7 @@ function failedRun(ctx, id, t, result, tree, reasons) {
   closeRun(result, 'red', reasons);
   ctx.append('task.green', {
     task: id, verdict: 'fail', ok: false, tree, run: result.run.run, redRun: t.redRun, attempt, flaky: [], protectedChanged: [],
-    reason: cut(reasons.join('; '), 200),
+    reason: reasons.includes('zero tests ran') ? 'zero-tests' : cut(reasons.join('; '), 200), text: cut(reasons.join('; '), 200),
   });
   const count = result.set.failed > 0 ? `${result.set.failed} failed. ${names.slice(0, 5).map((name) => cut(name, NAME_CHARS)).join('; ')}` : reasons.join('; ');
   let text = `${id} red: ${count}`;
@@ -820,7 +820,7 @@ function recordHeldDir(ctx) {
 function brokenTests(result, coverage, n, pluginRoot) {
   const pattern = verdict.idPattern(pluginRoot);
   const earlier = (id) => {
-    const row = coverage[id];
+    const row = coverage[id] || coverage[id.replace(/\.\d+$/, '')];
     const own = row ? evidence.milestoneNumber(row.milestone) : null;
     return typeof own === 'number' && own < n;
   };

@@ -184,6 +184,16 @@ test('ui-packet: findings files of a walk per role, of the right-to-left run and
   assert.deepStrictEqual(result.noFile, []);
 });
 
+test('ui-packet: the rows of both reviewers of one packet are read', async (t) => {
+  const w = world(t);
+  await packet.build(w.ctx, { round: 1 });
+  const row = (anchor, problem) => `major | SC-011?state=default&role=clerk#${anchor} | none | ${problem} | fix\n`;
+  fs.writeFileSync(path.join(w.roundDir, 'findings-review-1.txt'), row('title', 'First reviewer'));
+  fs.writeFileSync(path.join(w.roundDir, 'findings-review-1-second.txt'), row('save', 'Second reviewer'));
+  const result = packet.checkFindings(w.ctx, 1);
+  assert.deepStrictEqual(result.findings.map((item) => [item.mode, item.packet, item.problem]).sort(), [['review', 1, 'First reviewer'], ['review', 1, 'Second reviewer']]);
+});
+
 test('ui-packet: canary missed', async (t) => {
   const w = world(t);
   await packet.build(w.ctx, { round: 1 });

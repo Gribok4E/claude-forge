@@ -183,6 +183,13 @@ test('gate finish: lint base is never red: no check and "behind" are warnings', 
   behind.ctx.append('base.checked', { ref: 'origin/develop', sha: 'abc1234', behind: 2, ahead: 3, fetchedAt: null, overlap: 0, conflicts: 0, published: false });
   const second = (await runLints(behind.ctx)).base;
   assert.deepStrictEqual(second, { ok: false, warn: true, lines: ['base: the branch is behind origin/develop by 2'] });
+
+  const old = world({ base: false });
+  old.ctx.append('base.checked', { ref: 'main', sha: 'abc1234', behind: 0, ahead: 2, fetchedAt: null, overlap: 0, conflicts: 0, published: false, tree: 'another-tree' });
+  assert.deepStrictEqual((await runLints(old.ctx)).base, { ok: false, warn: true, lines: ['base: the base was not checked for this code (forgectl base)'] });
+  assert.ok(report.summary(old.ctx).extra.includes('Base: main, behind 0 (checked for an older tree)'));
+  old.ctx.append('base.checked', { ref: 'main', sha: 'abc1234', behind: 0, ahead: 2, fetchedAt: null, overlap: 0, conflicts: 0, published: false, tree: old.tree });
+  assert.deepStrictEqual((await runLints(old.ctx)).base, OK);
 });
 
 test('gate finish: canApprove is false without a green final verify and after a code change', () => {

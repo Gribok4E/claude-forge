@@ -9,6 +9,7 @@ const handoff = require('../lib/ui-handoff');
 
 const MAX_SUMMARY = 34;
 const MAX_PROBLEMS = 6;
+const SHOWN_WHAT = 3;
 const NO_LOOK_MODES = new Set(['M-existing', 'flows-only', 'S', 'S-text']);
 const CRAFT = { offScale: 0, typeSteps: 6, radiusValues: 3 };
 const SET_OF = { 'ui-kit': 'kit', 'ui-flows': 'flows' };
@@ -323,7 +324,10 @@ function notVerifiedCommon(ctx, scope) {
   return lines;
 }
 
-/** Cut the parts of a summary so that all lines together stay at the limit. `what` is kept whole. */
+/**
+ * Cut the parts of a summary so that all lines together stay at the limit. `what` is kept whole.
+ * @remarks `propose` prints the first 3 lines of `what` and then `extra`. `extra` repeats the later `what` lines, so the look and the "You opened" line reach the user.
+ */
 function fit(summary) {
   const out = { what: summary.what.slice(0, 10), sourcesNotChecked: summary.sourcesNotChecked.slice(0, 2), weakened: summary.weakened.slice(), notVerified: summary.notVerified.slice(), veto: [] };
   const left = () => MAX_SUMMARY - out.what.length - out.sourcesNotChecked.length;
@@ -331,6 +335,7 @@ function fit(summary) {
   const half = Math.floor(left() / 2);
   out.weakened = trim(out.weakened, Math.max(half, left() - out.notVerified.length));
   out.notVerified = trim(out.notVerified, left() - out.weakened.length);
+  out.extra = out.what.slice(SHOWN_WHAT);
   return out;
 }
 

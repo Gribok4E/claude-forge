@@ -16,6 +16,11 @@ const MAX_GROUPS = 8;
 const MAX_ROUNDS = 5;
 const MAX_UI_JOBS = 29;
 const MAX_WALKS = 4;
+const MAX_GROUP_TESTS = 12;
+const MAX_GROUP_PATHS = 12;
+const MAX_TEST_NAME = 120;
+const RTL_LANGUAGES = ['ar', 'he', 'iw', 'fa', 'ur', 'ps', 'sd', 'ug', 'yi', 'dv', 'ckb'];
+const RTL_WORDS = /\b(right-to-left|rtl|arabic|hebrew|persian|farsi|urdu|pashto)\b/i;
 const MAX_BRIEF_PATH = 290;
 const NONSCREEN_KINDS = ['email', 'print', 'export', 'system'];
 const RESERVED_CLUSTERS = ['nonscreen', 'kit-add'];
@@ -349,10 +354,48 @@ function attackFolder(ctx) {
   return attack && typeof attack.attackFolder === 'function' ? attack.attackFolder(ctx) : null;
 }
 
-function groupsOf(acs) {
+function rulesOfSpec(text) {
+  const out = new Map();
+  const specdoc = optional('./specdoc');
+  if (!specdoc || typeof specdoc.parseSpec !== 'function') return out;
+  for (const req of specdoc.parseSpec(text).reqs || []) {
+    for (const ac of req.acs || []) out.set(ac.id, req.id);
+  }
+  return out;
+}
+
+/** AC -> names of its tests in the newest milestone or final record of this code tree. Empty with no approved plan. */
+function testsOfAcs(ctx) {
+  const out = new Map();
+  const evidence = optional('./evidence');
+  if (!evidence || typeof evidence.acStatus !== 'function') return out;
+  let rows = [];
+  try {
+    rows = evidence.acStatus(ctx, { upTo: 'all' });
+  } catch (err) {
+    if (!err || err.code !== 'ENOPLAN') throw err;
+  }
+  for (const row of rows) out.set(row.ac, (row.tests || []).map((item) => String(item.test).slice(0, MAX_TEST_NAME)));
+  return out;
+}
+
+function pathsOfAcs(ctx) {
+  const out = new Map();
+  const plandoc = optional('./plandoc');
+  if (!plandoc || typeof plandoc.parseTasks !== 'function') return out;
+  for (const task of plandoc.parseTasks(docText(ctx, 'plan.md'))) {
+    for (const ac of task.covers || []) out.set(ac, (out.get(ac) || []).concat(task.files || []));
+  }
+  return out;
+}
+
+function groupsOf(acs, facts) {
+  const known = facts || {};
+  const ruleOf = known.rules || new Map();
+  const listOf = (map, ids, max) => (map ? uniq(ids.flatMap((ac) => map.get(ac) || [])).slice(0, max) : []);
   const byRule = new Map();
   for (const ac of acs) {
-    const key = 'R-' + ac.slice(3, 6);
+    const key = ruleOf.get(ac) || 'R-' + ac.slice(3, 6);
     if (!byRule.has(key)) byRule.set(key, []);
     byRule.get(key).push(ac);
   }
@@ -360,17 +403,26 @@ function groupsOf(acs) {
   const size = Math.max(1, Math.ceil(keys.length / MAX_GROUPS));
   const out = [];
   for (let i = 0; i < keys.length; i += size) {
-    const part = keys.slice(i, i + size);
-    out.push({ id: 'g' + (out.length + 1), acs: part.flatMap((key) => byRule.get(key)), tests: [], paths: [] });
+    const ids = keys.slice(i, i + size).flatMap((key) => byRule.get(key));
+    out.push({ id: 'g' + (out.length + 1), acs: ids, tests: listOf(known.tests, ids, MAX_GROUP_TESTS), paths: listOf(known.paths, ids, MAX_GROUP_PATHS) });
   }
   return out;
 }
 
 function finalArgs(ctx) {
-  const acs = idsIn(docText(ctx, 'spec.md'), /\bAC-\d{3}\.\d+\b/g);
+  const spec = docText(ctx, 'spec.md');
+  const acs = idsIn(spec, /\bAC-\d{3}\.\d+\b/g);
   if (acs.length === 0) throw precondition('spec.md names no acceptance criterion (AC-nnn.n)');
   const feature = needFeature(ctx);
-  return Object.assign(baseArgs(ctx), { head: headOf(ctx), groups: groupsOf(acs), guide: feature.docsRel + '/test-guide.md' });
+  const facts = { rules: rulesOfSpec(spec), tests: testsOfAcs(ctx), paths: pathsOfAcs(ctx) };
+  const build = () => Object.assign(baseArgs(ctx), { head: headOf(ctx), groups: groupsOf(acs, facts), guide: feature.docsRel + '/test-guide.md' });
+  let args = build();
+  for (const key of ['tests', 'paths']) {
+    if (Buffer.byteLength(JSON.stringify(args), 'utf8') <= MAX_ARGS_BYTES) break;
+    facts[key] = null;
+    args = build();
+  }
+  return args;
 }
 
 // #endregion
@@ -451,6 +503,24 @@ function uiScreensArgs(ctx, opts) {
   }));
 }
 
+function rtlTag(word) {
+  const m = /^([A-Za-z]{2,3})(?:[-_][A-Za-z0-9]{2,8})*$/.exec(word);
+  return Boolean(m) && RTL_LANGUAGES.includes(m[1].toLowerCase());
+}
+
+/** True when the UI brief (section "Languages") or the locales of map.json name a right-to-left language. */
+function rtlNamed(ctx, map) {
+  if ((Array.isArray(map.locales) ? map.locales : []).some((tag) => typeof tag === 'string' && rtlTag(tag.trim()))) return true;
+  const text = docText(ctx, 'ui/brief.md');
+  const start = text.search(/^## Languages[ \t]*$/m);
+  if (start === -1) return false;
+  const lines = text.slice(start).split(/\r?\n## /)[0].split(/\r?\n/).filter((line) => /^- [^:]+:/.test(line));
+  return lines.some((line) => {
+    const value = line.slice(line.indexOf(':') + 1).replace(/\([^)]*\)/g, ' ');
+    return RTL_WORDS.test(value) || value.split(/[\s,;]+/).some(rtlTag);
+  });
+}
+
 function packetNumbers(ctx, round) {
   const dir = path.join(needFeature(ctx).docsAbs, 'ui', 'review', 'round-' + round);
   let names = [];
@@ -470,8 +540,10 @@ function uiReviewArgs(ctx, opts) {
   if (numbers.length === 0) throw precondition(`no reviewer packet of round ${round} (${feature.docsRel}/ui/review/round-${round}/): run forgectl ui shots first`);
   const roles = (Array.isArray(map.roles) ? map.roles : []).map((role) => (isObject(role) ? role.id : null))
     .filter((id) => typeof id === 'string' && CLUSTER_NAME.test(id)).slice(0, MAX_WALKS);
-  if (numbers.length + roles.length > MAX_UI_JOBS) throw precondition(`round ${round} has ${numbers.length} packets: one run takes at most ${MAX_UI_JOBS - roles.length}`);
-  let seconds = MAX_UI_JOBS - numbers.length - roles.length;
+  const rtl = rtlNamed(ctx, map);
+  const fixed = roles.length + (rtl ? 1 : 0);
+  if (numbers.length + fixed > MAX_UI_JOBS) throw precondition(`round ${round} has ${numbers.length} packets: one run takes at most ${MAX_UI_JOBS - fixed}`);
+  let seconds = MAX_UI_JOBS - numbers.length - fixed;
   const packets = numbers.map((n) => {
     const item = { id: 'packet-' + n, brief: writeBrief(ctx, 'ui-reviewer', 'review', String(n)) };
     if (seconds > 0) {
@@ -480,12 +552,13 @@ function uiReviewArgs(ctx, opts) {
     }
     return item;
   });
-  const walks = roles.map((role) => ({ id: 'walk-' + role, role, device: 'desktop', brief: writeBrief(ctx, 'ui-reviewer', 'walk', String(numbers[0])) }));
+  const walks = roles.map((role) => ({ id: 'walk-' + role, role, device: 'desktop', brief: writeBrief(ctx, 'ui-reviewer', 'walk', numbers[0] + ' role:' + role) }));
   const traced = fs.existsSync(path.join(feature.docsAbs, 'ui', 'handoff', 'trace.md'));
   return withParallel(ctx, Object.assign(baseArgs(ctx), {
-    round, packets, walks, rtl: null,
+    round, packets, walks,
+    rtl: rtl ? { brief: writeBrief(ctx, 'ui-reviewer', 'rtl', String(numbers[0])) } : null,
     trace: traced ? { specChecker: writeBrief(ctx, 'spec-checker', null, 'ui-trace'), attacker: writeBrief(ctx, 'attacker', null, 'ui-trace') } : null,
-    refute: { brief: writeBrief(ctx, 'ui-reviewer', 'refute', String(numbers[0])) },
+    refute: { brief: writeBrief(ctx, 'ui-reviewer', 'refute', 'all') },
   }));
 }
 

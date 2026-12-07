@@ -4,6 +4,7 @@ const path = require('node:path');
 const MODES = ['review', 'rank', 'walk', 'refute', 'compare', 'final'];
 const DEEP_MODES = ['rtl'];
 const MAX_ROWS = 12;
+const SECOND = 'second';
 const ROLE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$/;
 
 function fail(mode) {
@@ -21,15 +22,15 @@ function packetNumber(part) {
 }
 
 /**
- * Read `--part`: { k, all, role }. Forms: `<n>`, `packet-<n>`, `all`, each with an optional `role:<id>` word.
- * @remarks A role id with other characters than letters, digits, dot, dash and underscore is dropped.
+ * Read `--part`: { k, all, role, second }. Forms: `<n>`, `packet-<n>`, `all`, each with an optional `role:<id>` word and an optional word `second`.
+ * @remarks A role id with other characters than letters, digits, dot, dash and underscore is dropped. `second` marks the second reviewer of a packet (deep depth).
  */
 function partOf(part) {
   const words = String(part || '').trim().split(/\s+/).filter(Boolean);
   const roleWord = words.find((word) => word.startsWith('role:'));
   const id = roleWord ? roleWord.slice('role:'.length) : '';
-  const first = words.find((word) => !word.startsWith('role:')) || '';
-  return { k: packetNumber(first), all: first === 'all', role: ROLE_ID.test(id) ? id : null };
+  const first = words.find((word) => !word.startsWith('role:') && word !== SECOND) || '';
+  return { k: packetNumber(first), all: first === 'all', role: ROLE_ID.test(id) ? id : null, second: words.includes(SECOND) };
 }
 
 function fileTag(role) {
@@ -127,7 +128,7 @@ const TASKS = {
 
 /**
  * The brief of forge:ui-reviewer per mode: { mode, sections }. args.part is the packet number, see `partOf`. Throws EUIMODE.
- * @remarks No mode given: `final` while a review round asks for the lens `ui`, else `review`. Mode `walk` with `role:<id>` walks as that role and has its own output file. Mode `refute` with part `all` checks the whole round.
+ * @remarks No mode given: `final` while a review round asks for the lens `ui`, else `review`. Mode `walk` with `role:<id>` walks as that role and has its own output file. Mode `review` with the word `second` has its own output file too. Mode `refute` with part `all` checks the whole round.
  */
 function build(ctx, args) {
   const review = reviewRound(ctx);
@@ -143,7 +144,8 @@ function build(ctx, args) {
   const refute = mode === 'refute';
   const whole = refute && part.all;
   const role = mode === 'walk' ? part.role : null;
-  const output = whole ? `${roundDir}/findings-refute-all.txt` : `${roundDir}/findings-${mode}-${k}${role ? '-' + fileTag(role) : ''}.txt`;
+  const tag = role ? '-' + fileTag(role) : mode === 'review' && part.second ? '-' + SECOND : '';
+  const output = whole ? `${roundDir}/findings-refute-all.txt` : `${roundDir}/findings-${mode}-${k}${tag}.txt`;
   const rows = whole
     ? `The rows to check: ${roundDir}/findings.json. Take all blocker and major rows. The value "packet" of a row names its packet folder.`
     : `The rows to check: ${roundDir}/findings.json. Take the blocker and major rows of this packet ("packet": ${k}); with no such row take all blocker and major rows.`;
