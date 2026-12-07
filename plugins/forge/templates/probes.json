@@ -1,0 +1,64 @@
+{
+  "forge": 1,
+  "strings": [
+    { "id": "empty", "kind": "extreme", "value": "" },
+    { "id": "space", "kind": "extreme", "value": " " },
+    { "id": "long-1mb", "kind": "extreme", "repeat": "A", "times": 1048576 },
+    { "id": "null-byte", "kind": "extreme", "value": "a\u0000b" },
+    { "id": "unicode-rtl", "kind": "extreme", "value": "abc‮def" },
+    { "id": "newline", "kind": "extreme", "value": "line1\r\nline2" },
+    { "id": "sql-quote", "kind": "sql", "value": "'" },
+    { "id": "sql-or", "kind": "sql", "value": "' OR '1'='1" },
+    { "id": "sql-comment", "kind": "sql", "value": "x'; -- " },
+    { "id": "sql-union", "kind": "sql", "value": "' UNION SELECT NULL, NULL -- " },
+    { "id": "sql-like", "kind": "sql", "value": "%_%" },
+    { "id": "html-script", "kind": "html", "value": "<script>alert(1)</script>" },
+    { "id": "html-img", "kind": "html", "value": "<img src=x onerror=alert(1)>" },
+    { "id": "html-quote", "kind": "html", "value": "\"><b>x</b>" },
+    { "id": "path-up", "kind": "path", "value": "../../../../etc/passwd" },
+    { "id": "path-up-win", "kind": "path", "value": "..\\..\\..\\windows\\win.ini" },
+    { "id": "path-encoded", "kind": "path", "value": "%2e%2e%2f%2e%2e%2f" },
+    { "id": "template-curly", "kind": "template", "value": "{{7*7}}" },
+    { "id": "template-dollar", "kind": "template", "value": "${7*7}" },
+    { "id": "template-erb", "kind": "template", "value": "<%= 7*7 %>" },
+    { "id": "json-break", "kind": "format", "value": "{\"a\":" },
+    { "id": "date-far-past", "kind": "date", "value": "0001-01-01T00:00:00Z" },
+    { "id": "date-far-future", "kind": "date", "value": "9999-12-31T23:59:59Z" },
+    { "id": "date-bad", "kind": "date", "value": "2026-02-30" }
+  ],
+  "numbers": [
+    { "id": "zero", "value": 0 },
+    { "id": "minus-one", "value": -1 },
+    { "id": "minus-cent", "value": -0.01 },
+    { "id": "max-int32", "value": 2147483647 },
+    { "id": "over-int32", "value": 2147483648 },
+    { "id": "min-int32", "value": -2147483648 },
+    { "id": "max-safe-int", "value": 9007199254740991 },
+    { "id": "many-decimals", "value": 0.1234567890123 },
+    { "id": "huge", "value": 1e308 },
+    { "id": "number-as-text", "value": "12abc" }
+  ],
+  "extraFields": [
+    { "name": "id", "value": 1 },
+    { "name": "role", "value": "admin" },
+    { "name": "tenantId", "value": 2 },
+    { "name": "isAdmin", "value": true },
+    { "name": "createdBy", "value": 1 },
+    { "name": "price", "value": 0 }
+  ],
+  "expect": {
+    "no5xx": true,
+    "noInternals": [
+      "\\bat [\\w.$<>]+\\([^)]*:\\d+\\)",
+      "\\bat .+ in .+:line \\d+",
+      "stack ?trace",
+      "\\bSqlException\\b",
+      "syntax error at or near",
+      "unclosed quotation mark",
+      "\\bORA-\\d{5}\\b",
+      "node_modules[\\\\/]",
+      "\\b(select|insert|update|delete)\\b.+\\b(from|into|set)\\b.+\\bwhere\\b"
+    ],
+    "serverSetUnchanged": true
+  }
+}

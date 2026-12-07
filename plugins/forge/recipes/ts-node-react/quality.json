@@ -1,0 +1,201 @@
+{
+  "v": 1,
+  "steps": [
+    {
+      "check": "format",
+      "tool": "prettier",
+      "command": [
+        "npx",
+        "--no-install",
+        "prettier",
+        "--check",
+        "."
+      ],
+      "verb": "check",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "lint",
+      "tool": "eslint",
+      "command": [
+        "npx",
+        "--no-install",
+        "eslint",
+        ".",
+        "--max-warnings",
+        "0"
+      ],
+      "verb": "check",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "build-warnings",
+      "tool": "tsc",
+      "command": [
+        "npx",
+        "--no-install",
+        "tsc",
+        "--noEmit"
+      ],
+      "verb": "check",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "complexity",
+      "tool": "eslint rule complexity",
+      "command": [
+        "npx",
+        "--no-install",
+        "eslint",
+        ".",
+        "--rule",
+        "complexity: [error, 10]"
+      ],
+      "verb": "verify",
+      "report": null,
+      "mode": "report"
+    },
+    {
+      "check": "architecture",
+      "tool": "dependency-cruiser",
+      "command": [
+        "npx",
+        "--no-install",
+        "depcruise",
+        "src"
+      ],
+      "verb": "check",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "unit-tests",
+      "tool": "vitest",
+      "command": [
+        "npx",
+        "--no-install",
+        "vitest",
+        "run",
+        "--reporter",
+        "junit",
+        "--outputFile",
+        ".dev/results/junit.xml",
+        "--coverage"
+      ],
+      "verb": "check",
+      "report": ".dev/results/junit.xml",
+      "mode": "gate"
+    },
+    {
+      "check": "coverage",
+      "tool": "vitest coverage (lcov)",
+      "command": [
+        "forgectl",
+        "coverage"
+      ],
+      "verb": "check",
+      "report": "coverage/lcov.info",
+      "mode": "gate"
+    },
+    {
+      "check": "mutation",
+      "tool": "StrykerJS",
+      "command": [
+        "npx",
+        "--no-install",
+        "stryker",
+        "run"
+      ],
+      "verb": "verify",
+      "report": "reports/mutation/mutation.json",
+      "mode": "report"
+    },
+    {
+      "check": "dependencies",
+      "tool": "npm ci",
+      "command": [
+        "npm",
+        "ci",
+        "--ignore-scripts"
+      ],
+      "verb": "check",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "audit",
+      "tool": "npm audit",
+      "command": [
+        "npm",
+        "audit",
+        "--audit-level",
+        "high"
+      ],
+      "verb": "verify",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "secrets",
+      "tool": "forgectl diffcheck",
+      "command": [
+        "forgectl",
+        "diffcheck"
+      ],
+      "verb": "check",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "schema",
+      "tool": "migration tool of the repo",
+      "command": [
+        "npm",
+        "run",
+        "migrate:check"
+      ],
+      "verb": "verify",
+      "report": null,
+      "mode": "gate"
+    }
+  ],
+  "canaries": [
+    {
+      "step": "format",
+      "file": "src/forge-canary.ts",
+      "content": "export   const forgeCanary   =   1\n"
+    },
+    {
+      "step": "lint",
+      "file": "src/forge-canary-lint.ts",
+      "content": "export function forgeCanaryLint(): number {\n  var unused = 1;\n  return 2;\n}\n"
+    },
+    {
+      "step": "unit-tests",
+      "file": "src/forge-canary.test.ts",
+      "content": "import { expect, test } from 'vitest';\n\ntest('canary must fail', () => {\n  expect(true).toBe(false);\n});\n"
+    }
+  ],
+  "coverage": {
+    "report": [
+      "coverage/lcov.info",
+      "**/coverage/lcov.info"
+    ],
+    "include": [
+      "**/*.{ts,tsx,js,jsx}"
+    ],
+    "exclude": [
+      "**/*.d.ts",
+      "**/*.config.*"
+    ]
+  },
+  "worktreeLinks": [],
+  "worktreePrepare": [
+    "npm",
+    "ci",
+    "--ignore-scripts"
+  ]
+}

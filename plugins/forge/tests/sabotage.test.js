@@ -1,0 +1,292 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { isolateGit } = require('./helpers/store');
+const sabotage = require('../scripts/lib/sabotage');
+const command = require('../scripts/commands/sabotage');
+const brief = require('../scripts/briefs/saboteur');
+const created = require('../scripts/lib/created');
+const store = require('../scripts/lib/store');
+const { makeWorld, suiteSource } = require('./fixtures/09b-g3/world');
+
+isolateGit();
+
+const worlds = [];
+test.after(() => worlds.forEach((w) => w.cleanup()));
+
+function world(options) {
+  const made = makeWorld(options);
+  worlds.push(made);
+  return made;
+}
+
+const BOUND = { id: 'F1', kind: 'logic', file: 'src/calc.js', find: 'total >= 100', replace: 'total > 100', why: 'bound of BR-007' };
+const ZERO = { id: 'F2', kind: 'logic', file: 'src/audit.js', find: 'x > 0', replace: 'x >= 0', why: 'sign of zero' };
+const SYNTAX = { id: 'F3', kind: 'logic', file: 'src/audit.js', find: "'plus' : 'minus'", replace: "'plus' :: 'minus'" };
+const HANG = { id: 'F4', kind: 'logic', file: 'src/calc.js', find: 'return a + b;', replace: 'for (;;) {}' };
+const TIER = { id: 'F5', kind: 'logic', file: 'src/calc.js', find: "tier === 'gold'", replace: "tier !== 'gold'" };
+const SIGN = { id: 'F6', kind: 'logic', file: 'src/audit.js', find: "? 'plus'", replace: "? 'minus'" };
+
+function mainState(w) {
+  return [w.repo.git(['status', '--porcelain=v1', '-uall']), w.repo.git(['rev-parse', 'HEAD']), w.repo.read('src/calc.js'), w.repo.read('src/audit.js')];
+}
+
+function liveWorktrees(w) {
+  return w.repo.git(['worktree', 'list', '--porcelain']).split(/\r?\n/).filter((line) => line.startsWith('worktree ')).length;
+}
+
+async function rejects(promise, code, pattern) {
+  let caught = null;
+  try {
+    await promise;
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught, `expected ${code}`);
+  assert.strictEqual(caught.code, code, caught.message);
+  if (pattern) assert.match(caught.message, pattern);
+  return caught;
+}
+
+test('sabotage: validation gives every refusal reason', () => {
+  const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'forge-sab-')));
+  try {
+    fs.mkdirSync(path.join(top, 'src'));
+    fs.writeFileSync(path.join(top, 'src', 'a.js'), 'if (a >= 1) { b(); }\nif (c) { b(); }\n');
+    const rules = { changed: ['src/a.js', 'src/gone.js'], isTest: (f) => f.endsWith('.test.js'), isProtected: (f) => f === 'dev' };
+    const check = (fault) => sabotage.validate(top, fault, rules);
+    assert.strictEqual(check({ file: 'src/a.js', find: 'a >= 1', replace: 'a > 1', kind: 'logic' }), null);
+    assert.strictEqual(check({ file: 'src/a.js', find: 'a >= 1' }), 'fields file, find and replace are required');
+    assert.strictEqual(check({ find: 'a', replace: 'b' }), 'fields file, find and replace are required');
+    assert.strictEqual(check({ file: 'src/a.js', find: 'a', replace: 'a' }), 'find and replace are equal');
+    assert.strictEqual(check({ file: 'src/a.test.js', find: 'a', replace: 'b' }), 'the file is a test file');
+    assert.strictEqual(check({ file: 'dev', find: 'a', replace: 'b' }), 'the file is a protected file');
+    assert.strictEqual(check({ file: 'src/other.js', find: 'a', replace: 'b', kind: 'logic' }), 'the file is not changed in this range');
+    assert.strictEqual(check({ file: 'src/other.js', find: 'a', replace: 'b', kind: 'authz' }), 'the file does not exist');
+    assert.strictEqual(check({ file: 'src/gone.js', find: 'a', replace: 'b' }), 'the file does not exist');
+    assert.strictEqual(check({ file: 'src/a.js', find: 'b();', replace: 'c();' }), 'find text occurs 2 times (must be 1)');
+    assert.strictEqual(check({ file: 'src/a.js', find: 'zzz', replace: 'c' }), 'find text occurs 0 times (must be 1)');
+    assert.strictEqual(check({ file: 'src/a.js', find: 'if (c)', replace: 'if (c' }), 'brackets are not balanced after the replace');
+    for (const file of ['../x.js', path.join(top, 'src', 'a.js'), '.git/config', 'src/../../x.js']) {
+      assert.strictEqual(check({ file, find: 'a', replace: 'b' }), 'the path leaves the repository', file);
+    }
+  } finally {
+    fs.rmSync(top, { recursive: true, force: true });
+  }
+});
+
+test('sabotage: the plan counts faults by depth and by changed code file', () => {
+  const w = world();
+  const plan = sabotage.plan(w.ctx);
+  assert.strictEqual(plan.milestone, 'M1');
+  assert.deepStrictEqual(plan.files.map((f) => f.file), ['src/audit.js', 'src/calc.js'], 'no test file, no document, no unchanged file');
+  assert.strictEqual(plan.logic, 4, '5 wanted, but at most 2 per changed code file');
+  assert.deepStrictEqual(plan.guards, []);
+  assert.deepStrictEqual(plan.suites, { fast: ['node', 'run-tests.js'], attack: null });
+  const lines = sabotage.planLines(plan);
+  assert.strictEqual(lines[0], 'sabotage plan M1: 4 logic faults, 0 guard faults');
+  assert.ok(lines.includes('  src/calc.js 2-9'));
+  assert.strictEqual(lines[lines.length - 1], 'write: docs/feat/.forge-in/faults.json   then: forgectl sabotage run --from docs/feat/.forge-in/faults.json');
+  assert.ok(lines.length <= 40);
+
+  for (const name of ['a', 'b', 'c', 'd']) w.repo.write(`src/more-${name}.js`, `'use strict';\nmodule.exports = (x) => x > 1;\n`);
+  w.repo.commit('more code');
+  assert.strictEqual(sabotage.plan(w.ctx).logic, 5);
+  const deep = world({ depth: 'deep' });
+  for (const name of ['a', 'b', 'c', 'd']) deep.repo.write(`src/more-${name}.js`, `'use strict';\nmodule.exports = (x) => x > 1;\n`);
+  deep.repo.commit('more code');
+  assert.strictEqual(sabotage.plan(deep.ctx).logic, 10);
+});
+
+test('sabotage: a guard fault is due when the milestone adds such a guard, and once only', () => {
+  const w = world();
+  w.repo.write('src/api.js', "'use strict';\nfunction cancel(user) {\n  if (!user.permissions.includes('cancel')) throw new Error('forbidden');\n  return true;\n}\nmodule.exports = { cancel };\n");
+  w.repo.commit('guard');
+  assert.deepStrictEqual(sabotage.plan(w.ctx).guards, ['authz']);
+  w.ctx.append('sabotage.run', { milestone: 'M1', ok: true, guards: ['authz'] });
+  assert.deepStrictEqual(sabotage.plan(w.ctx).guards, []);
+});
+
+test('sabotage: tier S has no sabotage run', () => {
+  const w = world({ tier: 'S' });
+  const plan = sabotage.plan(w.ctx);
+  assert.deepStrictEqual([plan.logic, plan.guards.length], [0, 0]);
+  assert.match(sabotage.planLines(plan)[0], /0 faults/);
+});
+
+test('sabotage: control, killed, survived, invalid, timeout, restore, main tree untouched; then the retry round', async () => {
+  const w = world();
+  const before = mainState(w);
+  const result = await sabotage.run(w.ctx, { faults: [BOUND, ZERO, SYNTAX, HANG], minTimeoutMs: 1500 });
+  assert.deepStrictEqual(result.faults.map((f) => [f.id, f.verdict]), [['F1', 'killed'], ['F2', 'survived'], ['F3', 'invalid'], ['F4', 'killed-timeout']]);
+  assert.deepStrictEqual(result.faults[0].by, ['BR-007.3 gold at 100']);
+  assert.strictEqual(result.faults[0].at, 'src/calc.js:3');
+  assert.ok(result.faults.every((f) => f.restored === true));
+  assert.deepStrictEqual([result.control.state, result.control.total], ['green', 4]);
+  assert.strictEqual(result.ok, false, 'a survived fault is red');
+  assert.strictEqual(result.mainUntouched, true);
+  assert.deepStrictEqual(mainState(w), before);
+  assert.strictEqual(liveWorktrees(w), 1, 'the throwaway worktree is gone');
+  const entries = created.list(w.ctx, { live: false }).filter((item) => item.kind === 'worktree');
+  assert.strictEqual(entries.length, 1, 'the worktree was written to created.jsonl');
+  assert.strictEqual(entries[0].removed, true);
+  assert.ok(!entries[0].ref.startsWith(w.repo.top), 'the worktree is outside the repository');
+  assert.strictEqual(created.list(w.ctx).filter((item) => item.kind === 'worktree').length, 0);
+
+  const file = sabotage.evidenceFile(w.ctx, 'M1');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.strictEqual(saved.faults[1].find, 'x > 0');
+  assert.strictEqual(saved.mainUntouched, true);
+  assert.strictEqual(saved.ok, undefined);
+  const event = store.lastEvent(w.ctx, 'sabotage.run').data;
+  assert.deepStrictEqual(
+    [event.milestone, event.ok, event.control, event.planned, event.killed, event.killedTimeout, event.survived, event.invalid, event.mainUntouched, event.file],
+    ['M1', false, 'green', 4, 1, 1, 1, 1, true, 'evidence/sabotage-M1.json'],
+  );
+  assert.ok(typeof event.tree === 'string' && event.tree.length > 0);
+
+  const lines = sabotage.resultLines(result);
+  assert.match(lines[0], /^sabotage M1: control green \(4 tests, \d+ s\)\. 4 faults: 1 killed, 1 killed by timeout, 1 survived, 1 invalid: RED$/);
+  assert.ok(lines.some((line) => /F2 .*SURVIVED {2}\(sign of zero\)/.test(line)));
+  assert.ok(lines.includes('main tree untouched: yes. worktree removed: yes.'));
+  assert.match(lines[lines.length - 1], /^next: add a test for F2 /);
+  assert.ok(sabotage.mdSection(w.ctx).some((row) => row.startsWith('| M1 | F2 | logic | src/audit.js:3 | survived |')));
+
+  w.repo.write('run-tests.js', suiteSource(true));
+  w.repo.commit('test for the sign of zero');
+  const again = await sabotage.run(w.ctx, { faults: [BOUND, ZERO, SYNTAX, SIGN], retry: true, minTimeoutMs: 1500 });
+  assert.deepStrictEqual(again.faults.map((f) => [f.id, f.verdict]), [['F1', 'killed'], ['F4', 'killed-timeout'], ['F2', 'killed'], ['F6', 'killed']]);
+  assert.strictEqual(again.ok, true);
+  assert.match(sabotage.resultLines(again)[0], /4 faults: 3 killed, 1 killed by timeout: PASS$/);
+  assert.strictEqual(store.lastEvent(w.ctx, 'sabotage.run').data.ok, true);
+});
+
+test('sabotage: a red control run stops before any fault', async () => {
+  const w = world();
+  w.repo.write('src/broken.txt', 'x\n');
+  w.repo.commit('a failing test');
+  const before = mainState(w);
+  const err = await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, SIGN] }), 'ECONTROL', /^sabotage: the control run is not green \(red\)\. Fix the suite first\. No fault was planted\.$/);
+  assert.strictEqual(err.state, 'red');
+  assert.deepStrictEqual(mainState(w), before);
+  assert.strictEqual(fs.existsSync(sabotage.evidenceFile(w.ctx, 'M1')), false);
+  const event = store.lastEvent(w.ctx, 'sabotage.run').data;
+  assert.deepStrictEqual([event.ok, event.control, event.killed], [false, 'red', 0]);
+  assert.strictEqual(liveWorktrees(w), 1);
+});
+
+test('sabotage: a suite with no result file is an invalid run', async () => {
+  const w = world({ task: 'node check.js' });
+  await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, SIGN] }), 'ECONTROL', /\(no-result\)/);
+});
+
+test('sabotage: refusals before the worktree is made', async () => {
+  const w = world();
+  await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO] }), 'ECOUNT', /^sabotage: 2 faults given, 4 needed \(see forgectl sabotage plan\)\.$/);
+  await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, { id: 'F9', file: 'tests/calc.test.js', find: 'one = 1', replace: 'one = 2' }] }), 'EFAULT', /^sabotage: fault F9: the file is a test file\.$/);
+  await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, { id: 'F9', file: 'dev', find: 'exit 0', replace: 'exit 1' }] }), 'EFAULT', /fault F9: the file is a protected file\.$/);
+  await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, { id: 'F9', file: 'src/old.js', find: 'x + 1', replace: 'x - 1' }] }), 'EFAULT', /fault F9: the file is not changed in this range\.$/);
+  await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, { ...SIGN, suite: 'attack' }] }), 'EFAULT', /suite attack needs the attack line/);
+  await rejects(sabotage.run(w.ctx, { faults: [BOUND, TIER, HANG, ZERO] }), 'EFAULT', /3 logic faults in src\/calc\.js: at most 2 per file/);
+  await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, SIGN], retry: true }), 'ERETRY');
+  w.repo.write('src/calc.js', w.repo.read('src/calc.js') + '\n');
+  await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, SIGN] }), 'EDIRTY', /^sabotage: uncommitted changes outside docs\/feat\/\. Commit first: the worktree is made from HEAD\.$/);
+  assert.strictEqual(created.list(w.ctx, { live: false }).filter((item) => item.kind === 'worktree').length, 0, 'no worktree was made');
+  assert.strictEqual(store.lastEvent(w.ctx, 'sabotage.run'), null);
+});
+
+test('sabotage: no run when a data target is not local', async () => {
+  const w = world();
+  w.repo.write('appsettings.json', JSON.stringify({ ConnectionStrings: { Main: 'Server=db.prod.example.com;Database=shop;Integrated Security=true' } }));
+  w.repo.commit('a remote database');
+  await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, SIGN] }), 'ETARGETS', /^sabotage: data targets are not all local \(forgectl targets\)\. No run\.$/);
+});
+
+test('sabotage: a leftover worktree of a dead session is removed by the next run', async () => {
+  const w = world({ audit: true });
+  const old = path.join(w.ctx.tempRoot, 'sabotage-old');
+  created.add(w.ctx, { kind: 'worktree', path: old, scope: 'run', meta: { purpose: 'sabotage', links: [] } });
+  fs.mkdirSync(w.ctx.tempRoot, { recursive: true });
+  w.repo.git(['worktree', 'add', '--detach', '-q', old, 'HEAD']);
+  fs.writeFileSync(path.join(old, 'src', 'calc.js'), 'broken');
+  assert.strictEqual(liveWorktrees(w), 2);
+  const result = await sabotage.run(w.ctx, { faults: [BOUND, TIER, SIGN, ZERO] });
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(fs.existsSync(old), false);
+  assert.strictEqual(liveWorktrees(w), 1);
+});
+
+test('sabotage: git-ignored folders of the recipe are linked into the worktree and the link target survives', async () => {
+  const w = world({ audit: true, recipe: { steps: [], canaries: [], worktreeLinks: ['deps'], worktreePrepare: null } });
+  w.repo.write('.gitignore', 'results/\ndeps/\n');
+  w.repo.write('src/calc.js', w.repo.read('src/calc.js').replace("'use strict';", "'use strict';\nrequire('../deps/lib.js');"));
+  w.repo.commit('needs deps');
+  w.repo.write('deps/lib.js', 'module.exports = 1;\n');
+  const result = await sabotage.run(w.ctx, { faults: [BOUND, TIER, SIGN, ZERO] });
+  assert.strictEqual(result.control.state, 'green', 'the suite needs the linked folder');
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(w.repo.read('deps/lib.js'), 'module.exports = 1;\n');
+});
+
+test('sabotage command: plan, run, usage, and the fault file', async () => {
+  const w = world({ audit: true });
+  assert.strictEqual(command.name, 'sabotage');
+  assert.strictEqual(await command.run(w.ctx, ['plan']), 0);
+  w.ctx.out.finish();
+  assert.match(w.text(), /^sabotage plan M1: 4 logic faults, 0 guard faults$/m);
+
+  for (const argv of [[], ['run'], ['run', '--from'], ['plan', 'x'], ['run', '--from', 'a', '--nope'], ['other']]) {
+    await assert.rejects(async () => command.run(w.ctx, argv), (err) => err.exit === 2 && /usage/.test(err.message), JSON.stringify(argv));
+  }
+  const rel = 'docs/feat/.forge-in/faults.json';
+  await assert.rejects(command.run(w.ctx, ['run', '--from', rel]), (err) => err.exit === 1 && /does not exist/.test(err.message));
+  w.repo.write(rel, '{not json');
+  await assert.rejects(command.run(w.ctx, ['run', '--from', rel]), (err) => err.exit === 1 && /is not JSON/.test(err.message));
+  w.repo.write(rel, JSON.stringify({ faults: [BOUND] }));
+  await assert.rejects(command.run(w.ctx, ['run', '--from', rel]), (err) => err.exit === 1 && /^sabotage: 1 faults given, 4 needed/.test(err.message));
+  await assert.rejects(command.run(w.ctx, ['run', '--from', path.join(os.tmpdir(), 'faults.json')]), (err) => err.exit === 1 && /inside the repository/.test(err.message));
+
+  w.repo.write(rel, JSON.stringify({ faults: [BOUND, ZERO, SIGN, { id: 'F8', file: 'src/calc.js', find: 'return 0;', replace: 'return 0 * 1;', why: 'same result' }] }));
+  w.out.length = 0;
+  assert.strictEqual(await command.run(w.ctx, ['run', '--from', rel]), 1);
+  assert.ok(fs.existsSync(path.join(w.repo.top, rel)), 'the fault file stays for --retry after a red run');
+
+  w.repo.write(rel, JSON.stringify({ faults: [BOUND, TIER, SIGN, ZERO] }));
+  assert.strictEqual(await command.run(w.ctx, ['run', '--from', rel]), 0);
+  assert.strictEqual(fs.existsSync(path.join(w.repo.top, rel)), false, 'the fault file is deleted after a pass');
+  w.ctx.out.finish();
+  assert.match(w.text(), /1 survived: RED/);
+  assert.match(w.text(), /4 faults: 4 killed: PASS/);
+});
+
+test('saboteur brief: the plan output, the limits and the fault file form', () => {
+  const w = world();
+  assert.strictEqual(brief.role, 'saboteur');
+  const result = brief.build(w.ctx, {});
+  assert.strictEqual(result.mode, 'faults');
+  for (const name of ['task', 'inputs', 'limits', 'output']) {
+    assert.ok(result.sections[name].length > 0 && result.sections[name].every((line) => typeof line === 'string' && !/[\r\n]/.test(line)), name);
+  }
+  assert.ok(result.sections.inputs.includes('  sabotage plan M1: 4 logic faults, 0 guard faults'));
+  assert.ok(result.sections.limits.some((line) => line.includes('Write only docs/feat/.forge-in/faults.json')));
+  assert.ok(result.sections.output.some((line) => line.startsWith('{"faults":[')));
+  const replace = brief.build(w.ctx, { mode: 'replace', part: 'F3' });
+  assert.ok(replace.sections.task.some((line) => line.includes('Replace only these faults, each with a new id: F3')));
+  assert.throws(() => brief.build(w.ctx, { mode: 'nope' }), (err) => err.exit === 2);
+  const small = world({ tier: 'S' });
+  assert.throws(() => brief.build(small.ctx, {}), (err) => err.exit === 1 && /0 faults are due/.test(err.message));
+});
+
+test('sabotage guide: head lines, size, the commands', () => {
+  const text = fs.readFileSync(path.join(__dirname, '..', 'guides', 'sabotage.md'), 'utf8');
+  const lines = text.split(/\r?\n/);
+  assert.match(lines[0], /^Used by: /);
+  assert.match(lines[1], /^Reads: /);
+  assert.match(lines[2], /^Exit: /);
+  assert.ok(lines.length <= 150);
+  for (const word of ['forgectl sabotage plan', 'forgectl sabotage run --from', '--retry', 'forge:saboteur', 'Never plant a fault by hand']) assert.ok(text.includes(word), word);
+  assert.ok(!/[^\x00-\x7F]/.test(text), 'plain ASCII');
+});

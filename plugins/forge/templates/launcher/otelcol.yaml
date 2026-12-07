@@ -1,0 +1,25 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+exporters:
+  file:
+    path: /tap/otlp.jsonl
+  otlp:
+    endpoint: dashboard:18889
+    tls:
+      insecure: true
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [file, otlp]
+    metrics:
+      receivers: [otlp]
+      exporters: [file, otlp]
+    logs:
+      receivers: [otlp]
+      exporters: [file, otlp]

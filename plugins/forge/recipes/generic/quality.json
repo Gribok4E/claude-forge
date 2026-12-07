@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "steps": [
+    {
+      "check": "secrets",
+      "tool": "forgectl diffcheck",
+      "command": [
+        "forgectl",
+        "diffcheck"
+      ],
+      "verb": "check",
+      "report": null,
+      "mode": "gate"
+    }
+  ],
+  "canaries": [],
+  "coverage": {
+    "report": [],
+    "include": [],
+    "exclude": []
+  },
+  "worktreeLinks": [],
+  "worktreePrepare": []
+}

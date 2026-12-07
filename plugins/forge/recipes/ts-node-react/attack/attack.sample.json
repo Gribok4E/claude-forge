@@ -1,0 +1,29 @@
+{
+  "roles": {
+    "anonymous": { "headers": {} },
+    "user": { "headers": { "Authorization": "Bearer <token of the seeded user of tenant 1>" } },
+    "admin": { "headers": { "Authorization": "Bearer <token of the seeded admin of tenant 1>" } }
+  },
+  "operations": [
+    {
+      "name": "GET /orders/{id}",
+      "method": "GET",
+      "ownPath": "/orders/<id of an order of the caller>",
+      "otherPath": "/orders/<id of an order of a second user of the same tenant>",
+      "otherTenantPath": "/orders/<id of an order of tenant 2>",
+      "body": null,
+      "cells": { "anonymous": "deny", "user": "own", "admin": "allow" },
+      "probeFields": [],
+      "serverSet": []
+    },
+    {
+      "name": "POST /orders",
+      "method": "POST",
+      "ownPath": "/orders",
+      "body": { "total": 10 },
+      "cells": { "anonymous": "deny", "user": "allow", "admin": "allow" },
+      "probeFields": ["total"],
+      "serverSet": ["id", "tenantId", "createdBy"]
+    }
+  ]
+}

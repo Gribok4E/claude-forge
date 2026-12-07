@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "now": "2026-01-15T10:30:00Z",
+  "locales": ["en-GB", "pseudo"],
+  "themes": ["light", "dark"],
+  "widths": [320, 375, 768, 1280],
+  "roles": [],
+  "entries": [],
+  "acSurfaces": {},
+  "objects": [],
+  "rules": [],
+  "screens": [],
+  "flows": [],
+  "elements": {},
+  "brTable": [],
+  "noUi": [],
+  "kitNeeds": [],
+  "widgets": [],
+  "calls": [],
+  "asserts": []
+}

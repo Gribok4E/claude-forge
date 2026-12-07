@@ -1,0 +1,197 @@
+{
+  "v": 1,
+  "steps": [
+    {
+      "check": "format",
+      "tool": "dotnet format",
+      "command": [
+        "dotnet",
+        "format",
+        "whitespace",
+        "--verify-no-changes"
+      ],
+      "verb": "check",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "lint",
+      "tool": "dotnet format analyzers",
+      "command": [
+        "dotnet",
+        "format",
+        "analyzers",
+        "--verify-no-changes",
+        "--severity",
+        "warn"
+      ],
+      "verb": "check",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "build-warnings",
+      "tool": "dotnet build",
+      "command": [
+        "dotnet",
+        "build",
+        "--no-restore",
+        "-warnaserror"
+      ],
+      "verb": "check",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "complexity",
+      "tool": "analyzer rule CA1502",
+      "command": [
+        "dotnet",
+        "build",
+        "--no-restore",
+        "-warnaserror:CA1502"
+      ],
+      "verb": "verify",
+      "report": null,
+      "mode": "report"
+    },
+    {
+      "check": "architecture",
+      "tool": "architecture tests",
+      "command": [
+        "dotnet",
+        "test",
+        "--no-build",
+        "--filter",
+        "Category=Architecture"
+      ],
+      "verb": "check",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "unit-tests",
+      "tool": "dotnet test",
+      "command": [
+        "dotnet",
+        "test",
+        "--no-build",
+        "--logger",
+        "trx",
+        "--collect",
+        "XPlat Code Coverage"
+      ],
+      "verb": "check",
+      "report": "**/TestResults/*.trx",
+      "mode": "gate"
+    },
+    {
+      "check": "coverage",
+      "tool": "coverlet",
+      "command": [
+        "forgectl",
+        "coverage"
+      ],
+      "verb": "check",
+      "report": "**/coverage.cobertura.xml",
+      "mode": "gate"
+    },
+    {
+      "check": "mutation",
+      "tool": "Stryker.NET",
+      "command": [
+        "dotnet",
+        "stryker"
+      ],
+      "verb": "verify",
+      "report": "**/StrykerOutput/**/mutation-report.json",
+      "mode": "report"
+    },
+    {
+      "check": "dependencies",
+      "tool": "dotnet restore",
+      "command": [
+        "dotnet",
+        "restore",
+        "--locked-mode"
+      ],
+      "verb": "check",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "audit",
+      "tool": "dotnet list package",
+      "command": [
+        "dotnet",
+        "list",
+        "package",
+        "--vulnerable",
+        "--include-transitive"
+      ],
+      "verb": "verify",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "secrets",
+      "tool": "forgectl diffcheck",
+      "command": [
+        "forgectl",
+        "diffcheck"
+      ],
+      "verb": "check",
+      "report": null,
+      "mode": "gate"
+    },
+    {
+      "check": "schema",
+      "tool": "EF Core migrations",
+      "command": [
+        "dotnet",
+        "ef",
+        "migrations",
+        "has-pending-model-changes"
+      ],
+      "verb": "verify",
+      "report": null,
+      "mode": "gate"
+    }
+  ],
+  "canaries": [
+    {
+      "step": "format",
+      "file": "src/ForgeCanary.cs",
+      "content": "namespace ForgeCanary{public class A{public int B(){return 1;}}}\n"
+    },
+    {
+      "step": "lint",
+      "file": "src/ForgeCanaryLint.cs",
+      "content": "namespace ForgeCanary\n{\n    public class LintCanary\n    {\n        public void Run()\n        {\n            int unused = 1;\n        }\n    }\n}\n"
+    },
+    {
+      "step": "unit-tests",
+      "file": "tests/ForgeCanaryTests.cs",
+      "content": "using Xunit;\n\nnamespace ForgeCanary\n{\n    public class ForgeCanaryTests\n    {\n        [Fact]\n        public void Canary_must_fail() => Assert.True(false);\n    }\n}\n"
+    }
+  ],
+  "coverage": {
+    "report": [
+      "**/coverage.cobertura.xml"
+    ],
+    "include": [
+      "**/*.cs"
+    ],
+    "exclude": [
+      "**/Migrations/**",
+      "**/*.Designer.cs",
+      "**/*.g.cs"
+    ]
+  },
+  "worktreeLinks": [],
+  "worktreePrepare": [
+    "dotnet",
+    "restore",
+    "--locked-mode"
+  ]
+}

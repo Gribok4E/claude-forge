@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-copy="screen.title">Screen title</title>
+<link rel="stylesheet" href="../kit/tokens.css">
+<link rel="stylesheet" href="../kit/kit.css">
+<link rel="stylesheet" href="../kit/runtime/shell.css">
+<script src="../mock/object.js"></script>
+<script src="../kit/runtime/shell.js"></script>
+</head>
+<body data-screen="SC-000" data-template="list">
+<header class="kit-shell-header">
+<h1 data-ui="title" data-copy="screen.title">Screen title</h1>
+</header>
+<main class="kit-shell-main">
+<section data-when="default">
+<p data-ui="intro" data-copy="screen.intro">One sentence that says what the user does here.</p>
+</section>
+<section data-when="empty">
+<p data-ui="empty-text" data-copy="screen.empty">Nothing here yet. Say what to do next.</p>
+</section>
+<section data-when="loading">
+<p data-ui="loading-text" data-copy="screen.loading">Loading.</p>
+</section>
+<section data-when="load-error">
+<p data-ui="error-text" data-copy="screen.error">Say what happened and what to do.</p>
+</section>
+</main>
+<footer class="kit-shell-footer">
+<p data-ui="footer-text" data-copy="shell.footer">Footer text</p>
+</footer>
+</body>
+</html>

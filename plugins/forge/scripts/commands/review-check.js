@@ -1,0 +1,430 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const findings = require('../lib/findings');
+const reviewpack = require('../lib/reviewpack');
+
+const USAGE = 'forgectl review-check pack|add|verdict|close|round|list [arguments]';
+const SUBS = ['pack', 'add', 'verdict', 'close', 'round', 'list'];
+const NO_FEATURE = 'review-check: this branch has no forge feature. Findings are not recorded.';
+const NO_ROUND = 'review-check: no open round. Run forgectl review-check pack first.';
+const LENS_LIMIT = 10;
+const ROUND_SOURCES = new Set(['review', 'ui']);
+const RANK = { blocker: 0, major: 1, minor: 2 };
+const ENDS = { fixed: 'fixed', rejected: 'refuted', accepted: 'accepted', deferred: 'deferred', duplicate: 'duplicate' };
+const LIST_MAX = 34;
+const MAX_FILE_BYTES = 1024 * 1024;
+
+function refusal(exit, text) {
+  return Object.assign(new Error(text), { exit });
+}
+
+function usage(text) {
+  return refusal(2, `forgectl review-check: ${text}`);
+}
+
+// #region Arguments
+
+/** Split argv into positional words and options. spec: { name: 'value' | 'flag' | 'text' }. */
+function parse(argv, spec) {
+  const out = { words: [], opts: {} };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (!arg.startsWith('--')) {
+      out.words.push(arg);
+      continue;
+    }
+    const name = arg.slice(2);
+    const kind = spec[name];
+    if (!kind) throw usage(`unknown option "${arg}". usage: ${USAGE}`);
+    if (kind === 'flag') {
+      out.opts[name] = true;
+      continue;
+    }
+    const words = [];
+    while (i + 1 < argv.length && !argv[i + 1].startsWith('--') && (kind === 'text' || words.length === 0)) {
+      i += 1;
+      words.push(argv[i]);
+    }
+    if (words.length === 0) throw usage(`--${name} needs a value.`);
+    out.opts[name] = words.join(' ').trim();
+  }
+  return out;
+}
+
+function readJson(ctx, file) {
+  if (typeof file !== 'string' || file === '') throw usage('give the JSON file. usage: forgectl review-check add <file.json>');
+  const abs = path.resolve(ctx.cwd, file);
+  let text;
+  try {
+    if (fs.statSync(abs).size > MAX_FILE_BYTES) throw refusal(1, `review-check: ${file} is larger than 1 MB.`);
+    text = fs.readFileSync(abs, 'utf8').replace(/^﻿/, '');
+  } catch (err) {
+    if (Number.isInteger(err.exit)) throw err;
+    throw refusal(1, `review-check: cannot read ${file}.`);
+  }
+  try {
+    const data = JSON.parse(text);
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error('not an object');
+    return data;
+  } catch (err) {
+    throw refusal(1, `review-check: ${file} is not a JSON object. Write only the JSON of the agent into the file.`);
+  }
+}
+
+// #endregion
+
+// #region pack
+
+function scopeText(pack) {
+  return pack.scope + (pack.milestone ? ` M${pack.milestone}` : '') + (pack.fix ? ` F${pack.fix}` : '');
+}
+
+function packLines(ctx, pack) {
+  const range = pack.range ? `range ${pack.range.from}..${pack.range.to}` : 'the working diff';
+  const lines = [`review round ${pack.round} (max ${pack.max}), scope ${scopeText(pack)}, ${range} (${pack.codeLines} code lines, ${pack.files} files)`];
+  if (!pack.recorded) {
+    lines.push('no forge feature on this branch: nothing is recorded');
+    lines.push('agent to start: forge:reviewer with the diff, the repo CLAUDE.md and the text of the user');
+    lines.push(`  -> write the answer to ${pack.agents[0].outPath}`);
+    lines.push('next: forgectl review-check add <path>   (it checks the findings and prints them)');
+    return lines;
+  }
+  const workflow = pack.agents.find((item) => item.agent === reviewpack.WORKFLOW);
+  if (workflow) {
+    lines.push('depth deep: the workflow "review" runs the reviewers and the verifiers');
+    lines.push(`  ${workflow.command}   -> write its result file to ${workflow.outPath}`);
+  } else {
+    lines.push('agents to start in one message (each runs its brief command first):');
+    for (const item of pack.agents) lines.push(`  ${item.agent}  ${item.command}   -> write the answer to ${item.outPath}`);
+  }
+  if (pack.reopen.length > 0) lines.push('open findings to re-check: ' + pack.reopen.slice(0, 12).join(' ') + (pack.reopen.length > 12 ? ' ...' : ''));
+  lines.push('next: write each JSON answer to its path; forgectl review-check add <path>');
+  return lines;
+}
+
+function pack(ctx, argv) {
+  const { words, opts } = parse(argv, { scope: 'value', milestone: 'value', range: 'value' });
+  if (words.length > 0) throw usage('usage: forgectl review-check pack --scope branch|milestone|fix|plain [--milestone M2] [--range a..b]');
+  if (opts.scope !== undefined && !reviewpack.SCOPES.includes(opts.scope)) throw usage(`--scope must be one of ${reviewpack.SCOPES.join(', ')}.`);
+  let result;
+  try {
+    result = reviewpack.open(ctx, { scope: opts.scope, milestone: opts.milestone, range: opts.range });
+  } catch (err) {
+    if (['EOPEN', 'ELIMIT', 'ENOFIX'].includes(err.code)) throw refusal(1, 'review-check: ' + err.message);
+    if (['ESCOPE', 'ERANGE'].includes(err.code)) throw usage(err.message);
+    throw err;
+  }
+  ctx.out.lines(packLines(ctx, result));
+  return 0;
+}
+
+// #endregion
+
+// #region add
+
+function isDeep(data) {
+  const list = Array.isArray(data.findings) ? data.findings : [];
+  return data.counts !== undefined || list.some((item) => item && (item.claim !== undefined || item.ids !== undefined));
+}
+
+function fromDeep(item) {
+  const f = item || {};
+  return {
+    severity: f.severity, lens: f.lens, title: f.title !== undefined ? f.title : f.claim, file: f.file, line: f.line,
+    refs: f.refs !== undefined ? f.refs : f.ids, evidence: f.evidence, failing: f.failing, verdict: f.verdict, note: f.note, proof: f.proof, test: f.test,
+  };
+}
+
+function numbered(data) {
+  const deep = isDeep(data);
+  const list = Array.isArray(data.findings) ? data.findings : [];
+  return list.map((item, index) => ({ n: index + 1, finding: deep ? fromDeep(item) : item || {} }));
+}
+
+function limit(items) {
+  if (items.length <= LENS_LIMIT) return { kept: items, dropped: 0 };
+  const sorted = items.slice().sort((a, b) => {
+    const ra = RANK[a.finding.severity] === undefined ? 3 : RANK[a.finding.severity];
+    const rb = RANK[b.finding.severity] === undefined ? 3 : RANK[b.finding.severity];
+    return ra - rb || a.n - b.n;
+  });
+  return { kept: sorted.slice(0, LENS_LIMIT).sort((a, b) => a.n - b.n), dropped: items.length - LENS_LIMIT };
+}
+
+function row(id, finding) {
+  const where = finding.file ? `${finding.file}:${finding.line}` : '-';
+  return `  ${id} ${finding.severity} ${where} ${(finding.refs || []).join(',') || '-'} ${String(finding.title || '').replace(/\s+/g, ' ').trim().slice(0, 70)}`;
+}
+
+function addPlain(ctx, data, source) {
+  const { kept, dropped } = isDeep(data) ? { kept: numbered(data), dropped: 0 } : limit(numbered(data));
+  const lines = [];
+  let bad = 0;
+  const ok = [];
+  for (const item of kept) {
+    const faults = findings.validate(item.finding, ctx, { source, n: item.n })
+      .filter((text) => !/no ID in "refs"|is not in the documents/.test(text));
+    if (faults.length > 0) {
+      bad += 1;
+      lines.push(...faults);
+    } else {
+      ok.push(row('#' + item.n, item.finding));
+    }
+  }
+  if (dropped > 0) lines.push(`dropped ${dropped} findings above the limit of ${LENS_LIMIT} per lens.`);
+  lines.push(`checked ${ok.length} findings, rejected ${bad}. Nothing is recorded: this branch has no forge feature.`);
+  lines.push(...ok);
+  lines.push('next: show the findings to the user. Fix only what the user asks for.');
+  ctx.out.lines(lines);
+  return bad > 0 ? 1 : 0;
+}
+
+function inlineVerdict(ctx, id, finding, lines) {
+  if (!findings.VERDICTS.includes(finding.verdict)) return;
+  try {
+    findings.verdict(ctx, { id, verdict: finding.verdict, proof: finding.proof || (finding.test ? 'test' : 'trace'), test: finding.test, note: finding.note });
+  } catch (err) {
+    if (err.code !== 'EBADVERDICT' && err.code !== 'ENOFINDING') throw err;
+    lines.push(err.message);
+  }
+}
+
+function recordOne(ctx, item, source, lines, done) {
+  let result;
+  try {
+    result = findings.add(ctx, item.finding, { source, n: item.n });
+  } catch (err) {
+    if (err.code !== 'EINVALID') throw err;
+    lines.push(...err.messages);
+    done.rejected += 1;
+    return;
+  }
+  if (result.known) {
+    lines.push(`finding ${item.n}: same as ${result.duplicateOf} (still open). Not recorded again.`);
+    done.count += 1;
+    return;
+  }
+  if (result.duplicateOf) {
+    lines.push(`finding ${item.n}: same as ${result.duplicateOf} (closed: ${result.end}). Not reopened.`);
+    done.count += 1;
+    return;
+  }
+  done.count += 1;
+  done.added.push({ id: result.id, finding: item.finding });
+  inlineVerdict(ctx, result.id, item.finding, lines);
+}
+
+function practiceFaults(ctx, data, started, lens, kept) {
+  const d = started.data;
+  if (!reviewpack.carriesPractices(String(lens).split('/')[0], d.scope, d.round)) return [];
+  return findings.validatePractices(data.practices, { findings: kept.map((item) => item.finding), ids: findings.practiceIds(ctx), required: true });
+}
+
+function addNext(ctx, started, added) {
+  const heavy = added.filter((item) => item.finding.severity !== 'minor' && !findings.VERDICTS.includes(item.finding.verdict)).map((item) => item.id);
+  const control = ctx.feature.control;
+  const scope = started ? started.data.scope : 'branch';
+  if (heavy.length === 0) return started ? 'next: forgectl review-check round   (after every lens of the round was added)' : 'next: judge each item, then fix it with a task card (forgectl guide fix)';
+  if (!started) return 'next: judge each item (valid or not), then fix the valid ones with task cards (forgectl guide fix)';
+  if (reviewpack.verifier({ scope, tier: control.tier, depth: control.depth }) === 'agent') {
+    return `next: a fresh forge:reviewer rules on them: forgectl brief reviewer --mode refute --part ${heavy.join(',')}`;
+  }
+  return `next: write the failing test for ${heavy.join(', ')} (forgectl task start <T>), fix, then forgectl review-check close <FD> --fixed <sha> --test <name>`;
+}
+
+function add(ctx, argv) {
+  const { words, opts } = parse(argv, { source: 'value', from: 'value', file: 'value' });
+  const file = words[0] || opts.from || opts.file;
+  const source = opts.source || 'review';
+  if (!findings.SOURCES.includes(source)) throw usage(`--source must be one of ${findings.SOURCES.join(', ')}.`);
+  const data = readJson(ctx, file);
+  if (!Array.isArray(data.findings)) throw refusal(1, 'review-check: the file has no "findings" list. An empty list is valid: "findings": [].');
+  if (!ctx.feature) return addPlain(ctx, data, source);
+  const started = reviewpack.current(ctx);
+  if (!started && ROUND_SOURCES.has(source)) throw refusal(1, NO_ROUND);
+  const deep = isDeep(data);
+  const { kept, dropped } = deep ? { kept: numbered(data), dropped: 0 } : limit(numbered(data));
+  const lines = [];
+  const done = { count: 0, rejected: 0, added: [] };
+  for (const item of kept) recordOne(ctx, item, source, lines, done);
+  if (dropped > 0) lines.push(`dropped ${dropped} findings above the limit of ${LENS_LIMIT} per lens.`);
+  let faults = [];
+  if (started && ROUND_SOURCES.has(source)) {
+    const lens = typeof data.lens === 'string' && data.lens !== '' ? data.lens : deep ? 'deep' : source === 'ui' ? 'ui' : 'all';
+    faults = source === 'review' && !deep ? practiceFaults(ctx, data, started, lens, kept) : [];
+    const rows = (Array.isArray(data.practices) ? data.practices : []).filter((item) => item && typeof item.id === 'string' && ['ok', 'finding', 'na'].includes(item.status));
+    findings.report(ctx, { lens, count: done.count, rejected: done.rejected + faults.length, practices: rows });
+    lines.push(...faults);
+  }
+  lines.push(`recorded ${done.added.length} new findings, rejected ${done.rejected}${faults.length > 0 ? `, ${faults.length} practice rows to repair` : ''} (source ${source})`);
+  lines.push(...done.added.slice(0, 12).map((item) => row(item.id, item.finding)));
+  if (done.rejected + faults.length > 0) lines.push('rejected items: send them back to the same reviewer once. Do not repair them yourself.');
+  lines.push(addNext(ctx, started, done.added));
+  ctx.out.lines(lines);
+  return done.rejected + faults.length > 0 ? 1 : 0;
+}
+
+// #endregion
+
+// #region verdict, close
+
+function needFeature(ctx) {
+  if (!ctx.feature) throw refusal(1, NO_FEATURE);
+}
+
+function verdict(ctx, argv) {
+  needFeature(ctx);
+  const { words, opts } = parse(argv, { from: 'value', file: 'value' });
+  const data = readJson(ctx, words[0] || opts.from || opts.file);
+  if (!Array.isArray(data.verdicts)) throw refusal(1, 'review-check: the file has no "verdicts" list.');
+  const lines = [];
+  let bad = 0;
+  const counts = { confirmed: 0, refuted: 0, unclear: 0 };
+  const unclear = [];
+  for (const item of data.verdicts) {
+    const v = item || {};
+    try {
+      findings.verdict(ctx, { id: v.id, verdict: v.verdict, proof: v.proof, test: v.test, note: v.note });
+      counts[v.verdict] += 1;
+      if (v.verdict === 'unclear') unclear.push(v.id);
+    } catch (err) {
+      if (err.code !== 'EBADVERDICT' && err.code !== 'ENOFINDING') throw err;
+      bad += 1;
+      lines.push(err.message);
+    }
+  }
+  lines.push(`verdicts: ${counts.confirmed} confirmed, ${counts.refuted} refuted, ${counts.unclear} unclear, ${bad} rejected`);
+  if (unclear.length > 0) lines.push(`unclear: ${unclear.join(' ')} -> ask the user`);
+  lines.push('next: close refuted findings (forgectl review-check close <FD> --rejected "<reason>"); fix confirmed ones with task cards');
+  ctx.out.lines(lines);
+  return bad > 0 ? 1 : 0;
+}
+
+function closeOptions(opts) {
+  const given = Object.keys(ENDS).filter((name) => opts[name] !== undefined);
+  if (given.length !== 1) {
+    throw usage('give one of --fixed <sha>, --rejected "<reason>", --accepted <D-nnn>, --deferred <D-nnn>, --duplicate <FD-nnn>.');
+  }
+  const name = given[0];
+  const c = { end: ENDS[name], missedBy: opts['missed-by'], cause: opts.cause };
+  if (name === 'fixed') Object.assign(c, { commit: opts.fixed, test: opts.test, noTest: opts['no-test'] });
+  else if (name === 'rejected') c.reason = opts.rejected;
+  else if (name === 'duplicate') c.duplicateOf = opts.duplicate;
+  else c.decision = opts[name];
+  return c;
+}
+
+function close(ctx, argv) {
+  needFeature(ctx);
+  const { words, opts } = parse(argv, {
+    fixed: 'value', test: 'text', 'no-test': 'text', rejected: 'text', accepted: 'value', deferred: 'value', duplicate: 'value', 'missed-by': 'value', cause: 'value',
+  });
+  const id = words[0];
+  if (!/^FD-\d{3,}$/.test(String(id)) || words.length !== 1) throw usage('usage: forgectl review-check close <FD-nnn> --fixed <sha> [--test <name> | --no-test <reason>] | --rejected <reason> | --accepted <D-nnn> | --deferred <D-nnn> | --duplicate <FD-nnn>');
+  const c = closeOptions(opts);
+  try {
+    findings.close(ctx, id, c);
+  } catch (err) {
+    if (err.code === 'ECLOSE' || err.code === 'ENOFINDING') throw refusal(1, err.message);
+    throw err;
+  }
+  const finding = findings.list(ctx).find((item) => item.id === id);
+  const waits = finding && finding.open ? ' It counts as open until its test is passed in a green verify of this tree.' : '';
+  ctx.out.line(`${id} closed: ${c.end}.${waits}`);
+  const left = findings.open(ctx).length;
+  ctx.out.line(left > 0 ? `open blocker and major: ${left}` : 'no open blocker or major');
+  ctx.out.line(left > 0 ? 'next: the next open finding (forgectl review-check list --open)' : 'next: forgectl verify --final, then forgectl review-check round');
+  return 0;
+}
+
+// #endregion
+
+// #region round, list
+
+function tallyText(t, withMinor) {
+  return `${t.blocker} blocker, ${t.major} major` + (withMinor ? `, ${t.minor} minor` : '');
+}
+
+function evidenceText(state) {
+  return state === 'none' ? 'missing' : state;
+}
+
+function roundNext(ctx, state) {
+  const verify = state.scope === 'milestone' ? `forgectl verify --milestone M${state.milestone}` : 'forgectl verify --final';
+  const again = `forgectl review-check pack --scope ${state.scope}` + (state.scope === 'milestone' ? ` --milestone M${state.milestone}` : '');
+  if (state.decision === 'READY') return 'next: the review is done: back to the guide that called it (forgectl next)';
+  const heavy = findings.open(ctx, state.scope === 'milestone' ? { scope: 'milestone', milestone: state.milestone } : {}).map((item) => item.id);
+  if (state.decision === 'ASK') {
+    return `next: stop and ask the user about ${heavy.slice(0, 6).join(' ')}: close each with --accepted <D-nnn> or --deferred <D-nnn>, or one more round: forgectl review-check round --more <D-nnn>`;
+  }
+  if (heavy.length === 0) return `next: ${verify}, then forgectl review-check round`;
+  return `next: fix ${heavy.slice(0, 6).join(' ')} with a task card (forgectl task start <T>), then ${verify}, then ${again}`;
+}
+
+function round(ctx, argv) {
+  needFeature(ctx);
+  const { words, opts } = parse(argv, { more: 'value' });
+  if (words.length > 0) throw usage('usage: forgectl review-check round [--more <D-nnn>]');
+  const started = reviewpack.current(ctx);
+  if (!started) throw refusal(1, NO_ROUND);
+  if (opts.more !== undefined) {
+    try {
+      findings.extend(ctx, opts.more);
+    } catch (err) {
+      if (err.code === 'EDECISION') throw refusal(1, err.message);
+      throw err;
+    }
+    ctx.out.line(`one more round granted by ${opts.more}`);
+  }
+  const state = findings.roundState(ctx, { scope: started.data.scope, milestone: started.data.milestone });
+  if (state.decision === 'NONE') {
+    throw refusal(1, state.round === 0 ? NO_ROUND : `review-check: round ${state.round} is open, lens ${state.lensesMissing[0]} has not reported.`);
+  }
+  findings.recordRound(ctx, state);
+  const what = state.scope === 'milestone' ? `verify of M${state.milestone}` : 'final verify';
+  ctx.out.lines([
+    `round ${state.round} of ${state.max}: new ${tallyText(state.fresh, true)}; open ${tallyText(state.open, false)}`,
+    `${what} for this tree: ${evidenceText(state.evidence)}`,
+    `decision: ${state.decision}`,
+    roundNext(ctx, state),
+  ]);
+  return state.decision === 'READY' ? 0 : 1;
+}
+
+function list(ctx, argv) {
+  const { words, opts } = parse(argv, { open: 'flag', round: 'value' });
+  if (words.length > 0 || (opts.round !== undefined && !/^\d+$/.test(opts.round))) throw usage('usage: forgectl review-check list [--open] [--round N]');
+  if (!ctx.feature) {
+    ctx.out.line('no forge feature on this branch: no findings are recorded');
+    return 0;
+  }
+  const filter = {};
+  if (opts.open) filter.open = true;
+  if (opts.round !== undefined) filter.round = Number(opts.round);
+  const all = findings.list(ctx, filter);
+  ctx.out.line(`findings: ${all.length}${opts.open ? ' open' : ''}${opts.round !== undefined ? ` of round ${opts.round}` : ''}`);
+  for (const f of all.slice(0, LIST_MAX)) {
+    const state = f.end ? (f.open ? `${f.end}, test not green yet` : f.end) : f.verdict ? `open, ${f.verdict}` : 'open';
+    ctx.out.line(`${row(f.id, f)} [${f.source}, round ${f.round}, ${state}]`);
+  }
+  if (all.length > LIST_MAX) ctx.out.line(`  ... ${all.length - LIST_MAX} more: narrow with --open or --round N`);
+  return 0;
+}
+
+// #endregion
+
+const RUN = { pack, add, verdict, close, round, list };
+
+module.exports = {
+  name: 'review-check',
+  summary: 'Run the review loop: open a round, record findings and verdicts, close findings, apply the stop rule',
+  usage: USAGE,
+  needs: { repo: true, feature: false, alive: 'armed' },
+  run(ctx, argv) {
+    const sub = argv[0];
+    if (!SUBS.includes(sub)) throw usage('usage: ' + USAGE);
+    return RUN[sub](ctx, argv.slice(1));
+  },
+  parse,
+};

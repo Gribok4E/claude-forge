@@ -1,0 +1,45 @@
+Used by: finish (whole branch), the end of a milestone, a fix round, and `/forge:review`
+Reads: the ledger (rounds, findings), the plan, `git log`, the lens files you write
+Exit: forgectl review-check round
+
+The loop. One round is steps 1 to 8. `<scope>` is `branch`, `milestone` (with `--milestone M<n>`), `fix` or `plain`.
+
+1. Run `forgectl review-check pack --scope <scope>`. It prints the agents, their brief commands and the output paths.
+2. Start the printed agents in one message. Each one runs its brief command first. They read; they do not edit.
+3. Write the JSON answer of each agent with the Write tool to its printed path (it is outside the repo). Run `forgectl review-check add <path>` for each file. Rejected items: send them back to the same reviewer once. Never repair them yourself.
+4. Verify each blocker and major. `add` prints the command, for example `forgectl brief reviewer --mode refute --part FD-007,FD-009`. Start a fresh `forge:reviewer` with that brief. It gets the findings and the code, not the reasoning of the first reviewer. Its job is to prove each finding wrong. When it cannot, it names a failing test or a second place in the code. Write its answer to the printed path and run `forgectl review-check verdict <path>`.
+5. Close refuted findings: `forgectl review-check close FD-nnn --rejected "<reason>"`. You may close a minor finding yourself, with a reason. A blocker or major with the verdict `unclear` goes to the user.
+6. Fix confirmed findings test-first. One task card for each blocker or major (`covers: FD-nnn`, milestone `finish`), one card for all minor findings of the round. Run `forgectl task start <T>`, `forgectl task red <T>`, `forgectl task green <T>`; one commit per task. Then run `forgectl review-check close FD-nnn --fixed <sha> --test <name>`. A wish for other behaviour is not a fix: the user types `/forge:change`.
+7. Run `forgectl verify --final` (scope milestone: `forgectl verify --milestone M<n>`).
+8. Run `forgectl review-check round`. It prints one decision:
+   - `CONTINUE`: do what its `next:` line says, then step 1 again. The next brief holds only the new diff and the open findings.
+   - `READY`: the review is done. Go back to the guide that sent you here.
+   - `ASK`: stop. Show the open findings to the user. The user accepts or defers each one (a decision `D-nnn` in `decisions.md`, then `forgectl review-check close FD-nnn --accepted D-nnn` or `--deferred D-nnn`), or grants one more round (`forgectl review-check round --more D-nnn`).
+
+Agents per round (`pack` prints exactly these; do not start more):
+
+| Scope, tier (size), depth | Round 1 | Later rounds | Who verifies |
+|---|---|---|---|
+| branch, S | 1 reviewer, all lenses | 1 reviewer | you: write the failing test. At most 2 rounds |
+| branch, M or L, standard | 3 reviewers at once: correctness+tests, security+design, maintainability (with the practice table); plus `forge:ui-reviewer` when the feature has UI | 1 reviewer, all lenses, new diff only | 1 fresh reviewer for all blocker and major of the round. At most 3 rounds |
+| branch, deep | the workflow that `forgectl deep start review` prints; its result file goes to `forgectl review-check add <path>` | the same on the new diff | inside the workflow. At most 5 rounds |
+| milestone | 1 reviewer, with the practice table | 1 reviewer | you. At most 2 rounds. An open blocker or major is shown at the milestone gate |
+| fix | 1 reviewer on the fix diff | 1 reviewer | you. At most 2 rounds |
+| plain | 1 reviewer on the diff since the base branch, with the repo `CLAUDE.md` and the text of the user | none | none |
+
+Rules:
+
+- A finding is valid only with `file` and `line` of a file at HEAD, one ID in `refs` (a document ID or a practice ID `P-...`) and evidence of 20 characters or more. `add` refuses the rest.
+- Severity: `blocker` = behaviour against an AC or BR, data loss, a security hole, a broken build. `major` = a likely bug on an edge case, a missing test for an AC, a broken design rule. `minor` = the rest. No layout or style findings.
+- At most 10 findings per lens file. `add` keeps the 10 most severe.
+- The practice table is part of the lens file in round 1 (scope branch) and in every milestone round. Each practice has one row: `ok` with file and line, `finding` with a finding that cites it, or `na` with a reason.
+- A finding that was closed is not reopened: `add` records the repeat as `duplicate`.
+- A fixed blocker or major counts as open until its test is passed in a green verify of the current tree.
+- A blocker or major is closed as rejected only after a verifier refuted it. Without that, only the user closes it (`--accepted D-nnn`).
+- You do not rule on your own code. You do not count rounds: `forgectl review-check round` reads them from the ledger.
+- More than 2,500 changed code lines (branch, standard): `pack` splits the lens correctness+tests into at most 3 reviewers.
+- The format of both JSON files is in `templates/findings.example.json` of the plugin. `forgectl review-check list --open` shows what is open.
+
+`/forge:review` on a branch with a feature: one round of the scope the user named (`branch`, `M2`, or nothing: the diff since the last round), with records.
+
+`/forge:review` on a branch without a feature (scope `plain`): `pack` and `add` record nothing. `add` checks the findings and prints them. Show them to the user. Fix only what the user asks for.

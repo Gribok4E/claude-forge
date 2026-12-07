@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "hot": [
+    "*.sln", "*.slnx", "*.csproj", "Directory.*.props", "Directory.*.targets", "global.json", "nuget.config",
+    "**/Program.cs", "**/Startup.cs", "**/*DbContext.cs", "**/Migrations/**", "**/*ModelSnapshot.cs", "**/appsettings*.json",
+    "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "tsconfig*.json", "vite.config.*",
+    "**/routes.*", "**/index.ts", "dev", "dev.cmd", "compose*.y*ml", "Dockerfile*", ".github/**", "README.md", "CLAUDE.md"
+  ],
+  "protected": [
+    ".husky/**", ".vscode/**", ".devcontainer/**", ".mcp.json", ".envrc", ".claude/**", ".idea/**", ".npmrc",
+    ".pre-commit-config.yaml", ".gitattributes", ".gitignore"
+  ],
+  "width": { "perCores": 4, "min": 2, "max": 4 },
+  "maxFailedWaves": 2,
+  "minGain": 1.2,
+  "gateJobs": {
+    "spec": [
+      { "job": "facts", "argv": ["facts"], "when": "always" },
+      { "job": "targets", "argv": ["targets"], "when": "always" }
+    ],
+    "ui-kit": [],
+    "ui-flows": [],
+    "design": [
+      { "job": "baseline", "argv": ["baseline", "run"], "when": "targetsConfirmed" },
+      { "job": "stacklint", "argv": ["stacklint"], "when": "hasStack" }
+    ],
+    "plan": [],
+    "mN": [
+      { "job": "coldstart", "argv": ["coldstart"], "when": "hasStack" },
+      { "job": "retro", "argv": ["retro", "--scope", "{gate}"], "when": "always" },
+      { "job": "clean", "argv": ["clean", "--check"], "when": "always" }
+    ],
+    "finish": [
+      { "job": "clean", "argv": ["clean", "--check"], "when": "always" }
+    ],
+    "product": [
+      { "job": "facts", "argv": ["facts"], "when": "always" }
+    ]
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "lensFile": {
+    "lens": "maintainability",
+    "findings": [
+      {
+        "severity": "major",
+        "lens": "maintainability",
+        "title": "The payment client has no timeout",
+        "file": "src/Http/PaymentClient.cs",
+        "line": 31,
+        "refs": ["P-timeout"],
+        "evidence": "Line 31 creates the client and never sets a timeout, so a slow provider blocks the request.",
+        "failing": "the provider answers after 5 minutes: the request thread waits 5 minutes"
+      }
+    ],
+    "practices": [
+      { "id": "P-input", "status": "ok", "file": "src/Api/RefundRequest.cs", "line": 12 },
+      { "id": "P-timeout", "status": "finding" },
+      { "id": "P-migrations", "status": "na", "reason": "no schema change" }
+    ]
+  },
+  "verdictFile": {
+    "verdicts": [
+      {
+        "id": "FD-007",
+        "verdict": "confirmed",
+        "proof": "test",
+        "test": "RefundTests.AC_004_2_refund_above_paid_is_rejected",
+        "note": "expected 400, got 200"
+      },
+      {
+        "id": "FD-008",
+        "verdict": "refuted",
+        "note": "src/Api/Startup.cs:41 already sets the limit"
+      },
+      {
+        "id": "FD-009",
+        "verdict": "unclear",
+        "note": "the spec does not say if a partial refund may be repeated"
+      }
+    ]
+  }
+}

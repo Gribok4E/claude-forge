@@ -1,0 +1,253 @@
+{
+  "v": 1,
+  "testGlobs": [
+    "**/test/**",
+    "**/tests/**",
+    "**/__tests__/**",
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/*Tests.cs",
+    "**/*Test.cs",
+    "**/*.Tests/**",
+    "**/*.Test/**",
+    "**/e2e/**",
+    "**/test_*.py",
+    "**/*_test.py",
+    "**/*_test.go"
+  ],
+  "codeGlobs": [
+    "**/*.{cs,fs,vb,ts,tsx,js,jsx,mjs,cjs,py,go,java,kt,rb,rs,php,swift,sql}"
+  ],
+  "attackGlobs": [
+    "**/attack/**"
+  ],
+  "suppressions": [
+    {
+      "id": "cs-pragma",
+      "re": "#pragma\\s+warning\\s+disable"
+    },
+    {
+      "id": "cs-suppress-message",
+      "re": "\\[\\s*(?:assembly:\\s*)?SuppressMessage\\b"
+    },
+    {
+      "id": "msbuild-nowarn",
+      "re": "<NoWarn>|<TreatWarningsAsErrors>\\s*false|<WarningLevel>\\s*0"
+    },
+    {
+      "id": "editorconfig-severity-off",
+      "re": "^\\s*dotnet_diagnostic\\.[A-Za-z0-9]+\\.severity\\s*=\\s*(?:none|silent|suggestion)\\b"
+    },
+    {
+      "id": "eslint-disable",
+      "re": "eslint-disable(?:-next-line|-line)?\\b"
+    },
+    {
+      "id": "ts-ignore",
+      "re": "@ts-(?:ignore|nocheck|expect-error)\\b"
+    },
+    {
+      "id": "coverage-exclude",
+      "re": "\\[ExcludeFromCodeCoverage\\b|istanbul ignore|c8 ignore|v8 ignore"
+    },
+    {
+      "id": "allow-secret",
+      "re": "forge:allow-secret\\b"
+    },
+    {
+      "id": "no-verify",
+      "re": "--no-verify\\b"
+    }
+  ],
+  "skips": [
+    {
+      "id": "xunit-skip",
+      "re": "\\bSkip\\s*=\\s*\""
+    },
+    {
+      "id": "nunit-ignore",
+      "re": "\\[\\s*(?:Ignore|Explicit)\\b"
+    },
+    {
+      "id": "js-skip",
+      "re": "\\b(?:it|test|describe)\\.(?:skip|todo)\\s*\\(|\\bx(?:it|describe|test)\\s*\\("
+    },
+    {
+      "id": "js-only",
+      "re": "\\b(?:it|test|describe)\\.only\\s*\\(|\\bf(?:it|describe)\\s*\\("
+    },
+    {
+      "id": "pytest-skip",
+      "re": "@pytest\\.mark\\.(?:skip|xfail)\\b|@unittest\\.skip"
+    },
+    {
+      "id": "pass-with-no-tests",
+      "re": "--passWithNoTests\\b"
+    }
+  ],
+  "testDecl": "\\[\\s*(?:Fact|Theory|Test|TestMethod|TestCase)\\b|^\\s*(?:it|test)(?:\\.\\w+)?\\s*\\(|\\bdef\\s+test_\\w+|^\\s*func\\s+Test\\w+",
+  "conflict": "^(?:<{7} |>{7} |\\|{7} |={7}$)",
+  "buildOutput": [
+    "**/bin/Debug/**",
+    "**/bin/Release/**",
+    "**/obj/**",
+    "**/node_modules/**",
+    "**/TestResults/**",
+    "**/*.trx",
+    "**/coverage/**",
+    "**/.dev/**",
+    "**/StrykerOutput/**"
+  ],
+  "manifests": [
+    {
+      "glob": "**/*.csproj",
+      "re": "<PackageReference\\s+Include=\"([^\"]+)\""
+    },
+    {
+      "glob": "**/Directory.Packages.props",
+      "re": "<PackageVersion\\s+Include=\"([^\"]+)\""
+    },
+    {
+      "glob": "**/package.json",
+      "re": "^\\s*\"(@?[A-Za-z0-9._\\/-]+)\"\\s*:\\s*\"(?:[\\^~<>=*]|\\d|npm:|workspace:|file:|git)"
+    }
+  ],
+  "migrations": [
+    "**/Migrations/**",
+    "**/migrations/**"
+  ],
+  "protectedDefaults": [
+    "**/.editorconfig",
+    "**/.globalconfig",
+    "**/Directory.Build.props",
+    "**/Directory.Packages.props",
+    "global.json",
+    "**/eslint.config.*",
+    "**/.eslintrc*",
+    "**/.prettierrc*",
+    "**/tsconfig*.json",
+    "**/stryker-config.json",
+    ".gitleaks.toml",
+    ".github/workflows/**",
+    "azure-pipelines.yml",
+    "dev",
+    "dev.cmd",
+    "compose*.y*ml",
+    "**/attack/**/guard.*"
+  ],
+  "ciFiles": [
+    ".github/workflows/*.yml",
+    ".github/workflows/*.yaml",
+    "azure-pipelines.yml",
+    ".gitlab-ci.yml"
+  ],
+  "warningPatterns": [
+    {
+      "id": "msbuild",
+      "re": "^(.+?)\\((\\d+)(?:,\\d+)?\\):\\s+warning\\s+[A-Z]+\\d+"
+    },
+    {
+      "id": "tsc",
+      "re": "^(.+?)\\((\\d+),\\d+\\):\\s+warning\\s+TS\\d+"
+    },
+    {
+      "id": "eslint",
+      "re": "^(.+?):(\\d+):\\d+:\\s+warning\\b"
+    }
+  ],
+  "personal": [
+    {
+      "id": "cs-no-line-comments",
+      "glob": "**/*.cs",
+      "re": "^\\s*\\/\\/(?!\\/)|[;{})]\\s*\\/\\/(?!\\/)",
+      "class": "red",
+      "message": "No // comments in C# files."
+    },
+    {
+      "id": "cs-short-summary",
+      "glob": "**/*.cs",
+      "re": "^\\s*\\/\\/\\/\\s*<summary>",
+      "class": "warn",
+      "message": "A <summary> has at most 3 lines."
+    },
+    {
+      "id": "no-comments-in-build-files",
+      "glob": "**/*.{csproj,props,targets}",
+      "re": "<!--",
+      "class": "red",
+      "message": "No comments in .csproj, .props and .targets files."
+    },
+    {
+      "id": "no-comments-in-yml",
+      "glob": "**/*.{yml,yaml}",
+      "re": "^\\s*#(?!!)|\\s#\\s",
+      "class": "red",
+      "message": "No comments in .yml files."
+    },
+    {
+      "id": "no-comments-in-editorconfig",
+      "glob": "**/.editorconfig",
+      "re": "^\\s*[#;]",
+      "class": "red",
+      "message": "No comments in .editorconfig."
+    }
+  ],
+  "practices": [
+    {
+      "id": "P-input",
+      "text": "Input from outside is checked at the edge, before it is used."
+    },
+    {
+      "id": "P-errors",
+      "text": "An error is handled or passed on. It is never swallowed."
+    },
+    {
+      "id": "P-timeout",
+      "text": "Every call that leaves the process has a timeout."
+    },
+    {
+      "id": "P-idempotent",
+      "text": "A call that may be sent twice gives the same result, or has a key that makes it so."
+    },
+    {
+      "id": "P-lists",
+      "text": "A list that can grow has a page size or a limit."
+    },
+    {
+      "id": "P-settings",
+      "text": "A setting comes from configuration, not from a constant in the code. No secret in the code."
+    },
+    {
+      "id": "P-migrations",
+      "text": "A data change is a new migration. An existing migration is never edited."
+    },
+    {
+      "id": "P-contract",
+      "text": "A public contract changes only as the design says."
+    },
+    {
+      "id": "P-glossary",
+      "text": "Names in the code are the words of the glossary."
+    }
+  ],
+  "optionalTools": [
+    {
+      "id": "gitleaks",
+      "command": "gitleaks",
+      "args": [
+        "version"
+      ],
+      "doneKey": "tool-missing",
+      "use": "a second secret scan"
+    },
+    {
+      "id": "stryker",
+      "command": "dotnet-stryker",
+      "args": [
+        "--version"
+      ],
+      "doneKey": "tool-missing",
+      "use": "mutation tests"
+    }
+  ]
+}

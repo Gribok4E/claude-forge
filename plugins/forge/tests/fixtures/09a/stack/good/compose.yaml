@@ -1,0 +1,33 @@
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04
+    platform: linux/amd64
+    environment:
+      MSSQL_SA_PASSWORD_FILE: /run/secrets/sa_password
+      ACCEPT_EULA: "Y"
+    ports:
+      - "127.0.0.1:${DB_PORT:-14330}:1433"
+    volumes:
+      - db-data:/var/opt/mssql
+    secrets:
+      - sa_password
+  api:
+    build: .
+    image: shop-api
+    environment:
+      - ConnectionStrings__Db=Server=db,1433;Database=shop;User Id=sa;Password=${SA_PASSWORD}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otelcol:4317
+      - ASPNETCORE_URLS=http://+:8080
+    ports:
+      - target: 8080
+        published: "${API_PORT:-18080}"
+        host_ip: 127.0.0.1
+  otelcol:
+    image: otel/opentelemetry-collector:0.166.0
+    volumes:
+      - ./ops/otelcol.yaml:/etc/otelcol/config.yaml:ro
+volumes:
+  db-data:
+secrets:
+  sa_password:
+    file: .dev/secrets/sa_password

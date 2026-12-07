@@ -1,0 +1,22 @@
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:latest
+    privileged: true
+    environment:
+      SA_PASSWORD: Sup3rSecret
+    ports:
+      - "1433:1433"
+    volumes:
+      - ~/data:/var/opt/mssql
+  api:
+    build: .
+    environment:
+      - PAYMENTS_URL=https://api.payments.example.net/v1
+      - ConnectionStrings__Db=Server=db.corp.example.net,1433;Database=shop;User Id=sa;Password=hunter2
+    ports:
+      - target: 8080
+        published: 8080
+  cache:
+    image: redis
+    network_mode: host
+    ports: ["6379"]

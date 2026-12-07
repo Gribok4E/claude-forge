@@ -1,0 +1,164 @@
+[
+  {
+    "name": "hollow-e2e",
+    "step": [
+      "control-dead-target"
+    ],
+    "write": {
+      "e2e/smoke.check.mjs": "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\ntest('AC-001.1 readiness is green', () => assert.ok(true));\n"
+    }
+  },
+  {
+    "name": "partly-hollow-e2e",
+    "step": [
+      "control-dead-target"
+    ],
+    "append": {
+      "e2e/smoke.check.mjs": "\ntest('AC-003.1 the list is shown', () => assert.ok(true));\n"
+    }
+  },
+  {
+    "name": "untracked-file",
+    "step": [
+      "up"
+    ],
+    "allowDirty": true,
+    "edits": [
+      {
+        "file": "tools/dev.mjs",
+        "find": "async function up() {\n",
+        "replace": "async function up() {\n  JSON.parse(fs.readFileSync(path.join(root, 'config.local.json'), 'utf8'));\n"
+      }
+    ],
+    "untracked": {
+      "config.local.json": "{\"mode\":\"local\"}\n"
+    }
+  },
+  {
+    "name": "ignored-file",
+    "step": [
+      "up"
+    ],
+    "edits": [
+      {
+        "file": "tools/dev.mjs",
+        "find": "async function up() {\n",
+        "replace": "async function up() {\n  JSON.parse(fs.readFileSync(path.join(root, 'config.local.json'), 'utf8'));\n"
+      }
+    ],
+    "append": {
+      ".gitignore": "config.local.json\n"
+    },
+    "untracked": {
+      "config.local.json": "{\"mode\":\"local\"}\n"
+    }
+  },
+  {
+    "name": "fixed-port",
+    "step": [
+      "up"
+    ],
+    "holdPort": true,
+    "edits": [
+      {
+        "file": "tools/dev.mjs",
+        "find": "const port = isolated ? '0' : (process.env.APP_PORT || '47900');",
+        "replace": "const port = '{{PORT}}';"
+      }
+    ]
+  },
+  {
+    "name": "shell-variable",
+    "step": [
+      "up"
+    ],
+    "env": {
+      "TOY_SHELL_VAR": "set-in-the-shell"
+    },
+    "edits": [
+      {
+        "file": "tools/dev.mjs",
+        "find": "async function up() {\n",
+        "replace": "async function up() {\n  if (!process.env.TOY_SHELL_VAR) {\n    console.error('FAIL: TOY_SHELL_VAR is not set');\n    return EXIT.fail;\n  }\n"
+      }
+    ]
+  },
+  {
+    "name": "leaked-process",
+    "step": [
+      "leak-check"
+    ],
+    "edits": [
+      {
+        "file": "tools/dev.mjs",
+        "find": "  if (run) stopPids(run);\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "shared-instance-name",
+    "step": [
+      "run-json-local"
+    ],
+    "edits": [
+      {
+        "file": "tools/dev.mjs",
+        "find": "const instance = 'toy-' + crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 8);",
+        "replace": "const instance = 'toy-0a0b0c0d';"
+      }
+    ]
+  },
+  {
+    "name": "e2e-ok-when-down",
+    "step": [
+      "control-stack-down"
+    ],
+    "edits": [
+      {
+        "file": "tools/dev.mjs",
+        "find": "    if (!run || !await ready(run)) return notUp();\n  }\n  return nodeTest(path.join(root, 'e2e')",
+        "replace": "    if (!run || !await ready(run)) return EXIT.ok;\n  }\n  return nodeTest(path.join(root, 'e2e')"
+      }
+    ]
+  },
+  {
+    "name": "up-restarts",
+    "step": [
+      "up-is-idempotent"
+    ],
+    "edits": [
+      {
+        "file": "tools/dev.mjs",
+        "find": "  if (existing && await ready(existing)) return EXIT.ok;\n",
+        "replace": "  if (existing) stopPids(existing);\n"
+      }
+    ]
+  },
+  {
+    "name": "non-local-url",
+    "step": [
+      "run-json-local"
+    ],
+    "edits": [
+      {
+        "file": "tools/dev.mjs",
+        "find": "  fs.writeFileSync(runFile, JSON.stringify(run, null, 2));\n",
+        "replace": "  run.services.app.url = url.replace('127.0.0.1', '10.0.0.5');\n  fs.writeFileSync(runFile, JSON.stringify(run, null, 2));\n"
+      }
+    ]
+  },
+  {
+    "name": "tracked-file-changed",
+    "step": [
+      "leak-check"
+    ],
+    "edits": [
+      {
+        "file": "tools/dev.mjs",
+        "find": "function unit() {\n",
+        "replace": "function unit() {\n  fs.appendFileSync(path.join(root, 'tests', 'unit.check.mjs'), '\\n');\n"
+      }
+    ]
+  }
+]
