@@ -227,11 +227,12 @@ test('entry status: prints the status block', () => {
     'forge 1.0.0 | inv-export | branch main | tier M, standard',
     'phase: discover | code: locked (spec not approved) | hooks: alive',
     'gates: spec - | design - | plan - | finish -',
+    'Weakened: sandbox off, approvals are not protected against a model',
     'tasks: none | notes 0 | denied 0',
     'limits: none',
     'check: none',
     'next (claude): finish discover, write the documents of gate spec, then forgectl propose spec',
-  ]);
+  ], 'the test config folder has no sandbox block');
 });
 
 test('entry: a skill without an entry module gets the card of next', () => {

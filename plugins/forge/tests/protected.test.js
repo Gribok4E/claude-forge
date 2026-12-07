@@ -159,3 +159,59 @@ test('lessons: decisions of the user are kept in the protected personal folder',
   fs.appendFileSync(path.join(root, 'approved', 'lessons.jsonl'), '{"v":1,"sub":"accept"}\n');
   assert.deepStrictEqual(protectedStore.lessonDecisions(root).map((row) => [row.sub, row.ids]), [['accept', ['14']]]);
 });
+
+test('registry.json is not trusted: a row set to "done", a removed row or a removed file keeps the code locked', () => {
+  const item = armed();
+  const registry = require('../scripts/lib/registry');
+  const file = path.join(item.ctx.controlRoot, 'registry.json');
+  const branch = item.ctx.branch;
+  registry.write(item.ctx.controlRoot, (reg) => { reg.branches[branch].state = 'done'; });
+  assert.strictEqual(store.gateView(item.repo.top).lock.code, 'locked');
+  assert.strictEqual(cliCtx(item).feature.name, 'feat');
+  registry.write(item.ctx.controlRoot, (reg) => { reg.branches.other = reg.branches[branch]; delete reg.branches[branch]; });
+  assert.strictEqual(store.gateView(item.repo.top).lock.code, 'locked');
+  fs.rmSync(file);
+  const view = store.gateView(item.repo.top);
+  assert.strictEqual(view.armed, true);
+  assert.strictEqual(view.lock.code, 'locked');
+  assert.strictEqual(cliCtx(item).lookup.feature, 'feat');
+});
+
+test('registry.json: "done" counts only with a sealed finish approval', () => {
+  const item = armed();
+  forgeLine(item, 'gate.approved', { gate: 'finish', hashes: {}, tree: null, lintSet: '1' });
+  const registry = require('../scripts/lib/registry');
+  registry.write(item.ctx.controlRoot, (reg) => { reg.branches[item.ctx.branch].state = 'done'; });
+  const found = registry.lookup(require('../scripts/lib/gitdir').findRepo(item.repo.top));
+  assert.strictEqual(found.state, 'armed');
+  assert.strictEqual(found.armed, true);
+});
+
+test('control.json is not trusted: a forged spec approval with the right sizes opens nothing and does not survive an append', () => {
+  const item = armed();
+  const real = control.load(item.featureDir);
+  const forged = JSON.parse(JSON.stringify(real));
+  forged.gates.spec = { approved: { seq: 1, t: 'x', hashes: specHashes(item), tree: null, forge: null, lintSet: '1' }, proposed: null, proposals: 0 };
+  fs.writeFileSync(path.join(item.featureDir, 'control.json'), JSON.stringify(forged));
+  assert.strictEqual(cliCtx(item).feature.control.gates.spec, undefined);
+  assert.strictEqual(store.lockState(cliCtx(item)).code, 'locked');
+  const ctx = cliCtx(item);
+  store.append(ctx, 'note.added', { text: 'x' });
+  const cache = JSON.parse(fs.readFileSync(path.join(item.featureDir, 'control.json'), 'utf8'));
+  assert.strictEqual(cache.gates.spec, undefined);
+  assert.strictEqual(cliCtx(item).feature.control.gates.spec, undefined);
+});
+
+test('registry.json is not trusted in an agent worktree: a row set to "done" or a removed file keeps the feature armed there', () => {
+  const item = armed();
+  const registry = require('../scripts/lib/registry');
+  const gitdir = require('../scripts/lib/gitdir');
+  const wt = path.join(item.repo.root, 'wt agent');
+  item.repo.git(['worktree', 'add', '-q', '-b', 'worktree-agent-zz99', wt]);
+  const look = () => registry.lookup(gitdir.findRepo(wt));
+  assert.deepStrictEqual([look().armed, look().feature], [true, 'feat']);
+  registry.write(item.ctx.controlRoot, (reg) => { reg.branches[item.ctx.branch].state = 'done'; });
+  assert.deepStrictEqual([look().armed, look().feature], [true, 'feat']);
+  fs.rmSync(path.join(item.ctx.controlRoot, 'registry.json'));
+  assert.deepStrictEqual([look().armed, look().feature], [true, 'feat']);
+});

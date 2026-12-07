@@ -17,7 +17,7 @@ const EXPECTED = {
     ['Bash|PowerShell|Monitor', 'pre-shell', 10, true],
     ['Skill', 'pre-skill', 10, true],
   ],
-  PreSkillShellCommand: [['Bash|PowerShell', 'pre-skill-shell', 10, true]],
+  PreSkillShellCommand: [['Bash|PowerShell', 'pre-skill-shell', 60, true]],
   SessionStart: [['startup|resume|clear|compact|fork', 'session-start', 10, false]],
   PreCompact: [[undefined, 'pre-compact', 10, false]],
   SubagentStart: [['^forge:', 'subagent-start', 10, false]],
@@ -49,7 +49,7 @@ test('strict schema: only known keys, exec form, no "if", onFailure is "block" o
     assert.strictEqual(hook.command, 'node');
     assert.ok(Array.isArray(hook.args) && hook.args.length === 2, event);
     assert.strictEqual(hook.args[0], ENTRY_ARG);
-    assert.ok(Number.isInteger(hook.timeout) && hook.timeout > 0 && hook.timeout <= 20, event);
+    assert.ok(Number.isInteger(hook.timeout) && hook.timeout > 0 && hook.timeout <= (hook.args[1] === 'pre-skill-shell' ? 60 : 20), event);
     if ('onFailure' in hook) assert.strictEqual(hook.onFailure, 'block');
     if ('matcher' in group) {
       assert.strictEqual(typeof group.matcher, 'string');
@@ -99,7 +99,7 @@ test('every hook that hook-entry.js treats as blocking fails closed in hooks.jso
     assert.ok(found, `hook-entry.js does not know the event "${name}"`);
     const blocking = found[1] === 'true';
     assert.strictEqual(hook.onFailure === 'block', blocking, `${event} ${name}`);
-    if (blocking) assert.strictEqual(hook.timeout, 10, name);
+    if (blocking) assert.strictEqual(hook.timeout, name === 'pre-skill-shell' ? 60 : 10, name);
   }
 });
 

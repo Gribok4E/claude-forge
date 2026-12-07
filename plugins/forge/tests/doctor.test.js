@@ -40,7 +40,7 @@ function setup(names, options) {
 
 test('module shape', () => {
   assert.strictEqual(doctor.name, 'doctor');
-  assert.strictEqual(doctor.usage, 'forgectl doctor [--quick] [--report] [--json] [--repair]');
+  assert.strictEqual(doctor.usage, 'forgectl doctor [--quick] [--report] [--json] [--repair] | forgectl doctor --sandbox-block');
   assert.deepStrictEqual(doctor.needs, { repo: false, feature: false, alive: 'never' });
   assert.strictEqual(doctor.TIMEOUT_MS, 5000);
   assert.strictEqual(entry.name, 'doctor');
@@ -179,7 +179,7 @@ test('an unknown flag is a usage error', async () => {
   try {
     const r = await call(['--fast']);
     assert.strictEqual(r.code, 2);
-    assert.strictEqual(r.err, 'forgectl doctor: usage: forgectl doctor [--quick] [--report] [--json] [--repair]\n');
+    assert.strictEqual(r.err, 'forgectl doctor: usage: forgectl doctor [--quick] [--report] [--json] [--repair] | forgectl doctor --sandbox-block\n');
     assert.strictEqual(r.out, '');
   } finally {
     repo.cleanup();
@@ -261,6 +261,41 @@ test('--repair rebuilds a damaged registry.json from the ledgers and says so; a 
     assert.strictEqual(ctx.lookup.error, undefined);
     assert.strictEqual(ctx.feature.name, 'inv-export');
     assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).branches[ctx.branch].feature, 'inv-export');
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test('sandbox FAIL: the settings block is printed in full and parses as JSON; --sandbox-block prints only it; --json points to it', async () => {
+  const repo = makeRepo({ files: { 'src/app.js': 'x\n' } });
+  try {
+    const dir = path.join(repo.root, 'checks');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'sandbox.js'), `module.exports = require(${JSON.stringify(path.join(__dirname, '..', 'scripts', 'doctor', 'sandbox.js'))});`);
+    const config = path.join(repo.root, 'claude-config');
+    fs.mkdirSync(config);
+    const io = { out: '' };
+    const ctx = ctxFor(repo, { env: { FORGE_HOME: path.join(repo.root, 'forge-home'), CLAUDE_CONFIG_DIR: config }, stream: { write(t) { io.out += t; return true; } } });
+    const call = async (argv) => {
+      io.out = '';
+      ctx.out = require('../scripts/lib/ctx').createCtx({ cwd: repo.top, env: ctx.env, stream: { write(t) { io.out += t; return true; } }, maxLines: 120 }).out;
+      const code = await doctor.run(ctx, argv, { dir, timeoutMs: 2000 });
+      ctx.out.finish();
+      return { code, out: io.out };
+    };
+    const folders = [path.join(ctx.controlRoot, 'approvals'), path.join(ctx.personal, 'approved')];
+    const blockOf = (text) => JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    const text = await call([]);
+    assert.strictEqual(text.code, 1);
+    assert.match(text.out, /FAIL sandbox: .*the sandbox is off/);
+    assert.match(text.out, /settings\.local\.json \(this project\) or .*settings\.json \(every project\)/);
+    assert.deepStrictEqual(blockOf(text.out).sandbox.filesystem.denyWrite, folders);
+    const only = await call(['--sandbox-block']);
+    assert.strictEqual(only.code, 0);
+    const parsed = JSON.parse(only.out);
+    assert.deepStrictEqual(parsed.sandbox, { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, filesystem: { denyWrite: folders } });
+    const json = JSON.parse((await call(['--json'])).out);
+    assert.match(json[0].fix, /forgectl doctor --sandbox-block/);
   } finally {
     repo.cleanup();
   }

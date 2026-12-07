@@ -284,6 +284,22 @@ test('taskloop: held tests are copied and frozen at start', async () => {
   assert.match(await message(() => taskloop.green(ctx, 'T-002')), /^frozen test changed: tests\/held\/accept\.cases\. Restore it, or run: forgectl task reopen-test /);
 });
 
+test('taskloop: hold gives a held file to the card whose covers IDs it names, when two cards share the test globs', async () => {
+  const toy = make();
+  const { ctx } = toy;
+  taskloop.start(ctx, 'T-001');
+  toy.write('src/contracts/store.txt', 'contract\n');
+  await taskloop.green(ctx, 'T-001');
+  toy.commit('T-001 contracts');
+  const author = loop.addWorktree(toy);
+  fs.mkdirSync(path.join(author, 'tests', 'held'), { recursive: true });
+  fs.writeFileSync(path.join(author, 'tests', 'held', 'accept.cases'), CASES_2);
+  fs.writeFileSync(path.join(author, 'tests', 'held', 'read.cases'), 'AC-001.3 reads the value | src/read/out.txt | new\n');
+  const held = await taskloop.hold(ctx, 'M1', author);
+  assert.ok(held.lines.includes('  tests/held/accept.cases -> T-002'), held.lines.join('\n'));
+  assert.ok(held.lines.includes('  tests/held/read.cases -> T-003'), held.lines.join('\n'));
+});
+
 test('taskloop: a held test never overwrites a file with other content', async () => {
   const toy = make();
   const { ctx } = toy;
@@ -732,6 +748,12 @@ test('taskloop: tier S fix cards live in fixes.md, and task start refuses while 
   toy.write('other/file.txt', 'x\n');
   const red = await loop.refusalOf(() => taskloop.red(toy.fresh(), 'T-002'));
   assert.ok(!red || !/changed after the approval/.test(red.message), 'fixes.md does not reopen gate spec');
+  fs.rmSync(path.join(ctx.repo.top, 'other'), { recursive: true, force: true });
+  if (red) await taskloop.red(toy.fresh(), 'T-002');
+  toy.write('src/refuse.txt', 'yes\n');
+  await taskloop.green(toy.fresh(), 'T-002');
+  assert.strictEqual(taskloop.state(toy.fresh()).tasks['T-002'].state, 'green', 'diffcheck finds the card in fixes.md');
+  assert.deepStrictEqual(taskloop.commitCheck(toy.fresh(), ['src/refuse.txt', 'tests/value.cases']), { ok: true, message: null });
 });
 
 test('hook helpers: commitCheck, builderStop, testAuthorMayWrite, nextStep at the end of a milestone', async () => {

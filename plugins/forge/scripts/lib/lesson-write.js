@@ -7,6 +7,7 @@ const lint = require('./lesson-lint');
 const metrics = require('./metrics');
 const incidents = require('./incidents');
 const { withLockSync } = require('./lock');
+const protectedStore = require('./protected');
 
 const LOCK = { timeoutMs: 5000, staleMs: 30000 };
 const BACKUPS = 10;
@@ -36,6 +37,13 @@ function personalOf(ctx) {
 function today(ctx) {
   const now = typeof ctx.now === 'function' ? ctx.now() : new Date();
   return now.toISOString().slice(0, 10);
+}
+
+/** Name saved or retired ids in the protected personal folder before the file is written. Throws under the sandbox (a Bash call): then nothing is saved. */
+function protect(ctx, sub, ids) {
+  const list = ids.filter(Boolean);
+  if (list.length === 0) return;
+  protectedStore.recordLesson(personalOf(ctx), { sub, ids: list, t: (typeof ctx.now === 'function' ? ctx.now() : new Date()).toISOString() });
 }
 
 function locked(ctx, fn) {
@@ -444,6 +452,7 @@ function accept(ctx, numbers) {
       setRecord(docs.pending, n, null);
       out.saved.push({ n, id: result.id, line: result.line });
     }
+    protect(ctx, 'saved', out.saved.map((item) => item.id));
     saveAll(ctx, docs);
     for (const item of out.saved) note(ctx, 'lesson.saved', { action: 'accept', id: item.id, n: Number(item.n) });
     return out;
@@ -510,6 +519,7 @@ function retire(ctx, ids) {
         out.errors.push(`lessons: no lesson ${id}`);
       }
     }
+    protect(ctx, 'retired', done);
     saveAll(ctx, docs);
     for (const id of done) note(ctx, 'lesson.saved', { action: 'retire', id });
     out.ok = out.errors.length === 0;

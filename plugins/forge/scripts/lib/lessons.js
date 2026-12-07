@@ -198,6 +198,15 @@ function countNote(name, file) {
   return n > 0 ? `forge: ${n} line${n === 1 ? '' : 's'} of ${name} ${n === 1 ? 'is' : 'are'} not loaded (changed by hand or damaged)` : null;
 }
 
+/** Ids a typed command saved or retired, from the protected personal folder: { saved: Set, retired: Set }. */
+function typedIds(personal) {
+  const out = { saved: new Set(), retired: new Set() };
+  for (const row of require('./protected').lessonDecisions(personal)) {
+    if (row.sub === 'saved' || row.sub === 'retired') row.ids.forEach((id) => out[row.sub].add(String(id)));
+  }
+  return out;
+}
+
 function emptyAll() {
   return {
     personal: [], seed: [], taste: [], facts: [], pending: [], muted: [], unsealed: 0, bad: 0,
@@ -216,8 +225,12 @@ function fillAll(ctx, all) {
   all.broken = own.state === 'broken';
   if (all.broken) all.warnings.push(BROKEN_WARNING);
   else if (all.missing && hadLessons(ctx.personal || ctx.personalDir)) all.warnings.push(MISSING_WARNING);
-  all.muted = own.lessons.filter((l) => l.state === 'muted').map((l) => l.id);
-  all.personal = own.lessons.filter((l) => l.state !== 'muted' && l.id.startsWith('L-'));
+  const typed = typedIds(ctx.personal || ctx.personalDir);
+  all.muted = own.lessons.filter((l) => l.state === 'muted' && typed.retired.has(l.id)).map((l) => l.id);
+  const mine = own.lessons.filter((l) => l.state !== 'muted' && l.id.startsWith('L-'));
+  all.personal = mine.filter((l) => typed.saved.has(l.id));
+  const untyped = mine.length - all.personal.length + own.lessons.filter((l) => l.state === 'muted' && !typed.retired.has(l.id)).length;
+  if (untyped > 0) all.warnings.push(`forge: ${untyped} line${untyped === 1 ? '' : 's'} of ${FILES.lessons} ${untyped === 1 ? 'has' : 'have'} no typed /forge:lessons decision and ${untyped === 1 ? 'is' : 'are'} not loaded`);
 
   const taste = loadFile(files.taste, 'taste');
   const facts = loadFile(files.facts, 'facts');

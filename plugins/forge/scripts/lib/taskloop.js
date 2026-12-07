@@ -581,11 +581,35 @@ function copyHeld(ctx, id) {
 }
 
 /** The first card in plan order that owns a test file: a test file of the card that is inside its "files" globs, or names it in "tests". */
-function ownerCard(list, file) {
-  return list.find((card) => {
-    if (testFiles(card, [file]).length === 0) return false;
-    return globMatch(file, card.files || []) || testGlobsOf(card) !== TEST_GLOBS;
-  }) || null;
+function textOrNull(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    return null;
+  }
+}
+
+function coverHits(card, text) {
+  return (card.covers || []).filter((id) => new RegExp(`(^|[^A-Za-z0-9-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![0-9])`).test(text)).length;
+}
+
+/**
+ * The card that owns a test file: among the cards whose globs fit, the one whose covers IDs the file text names most; the first card on a tie.
+ * <remarks>Without text the glob alone decides (the first card that fits).</remarks>
+ */
+function ownerCard(list, file, text) {
+  const fits = list.filter((card) => testFiles(card, [file]).length > 0 && (globMatch(file, card.files || []) || testGlobsOf(card) !== TEST_GLOBS));
+  if (fits.length < 2 || typeof text !== 'string') return fits[0] || null;
+  let best = fits[0];
+  let most = coverHits(best, text);
+  for (const card of fits.slice(1)) {
+    const hits = coverHits(card, text);
+    if (hits > most) {
+      best = card;
+      most = hits;
+    }
+  }
+  return best;
 }
 
 // #endregion
@@ -988,7 +1012,7 @@ async function hold(ctx, milestone, fromDir) {
   if (list.length === 0) throw refuse(`the plan has no task cards for ${name}`);
   ignoreResults(ctx);
   const all = changedSince(repo.top, head, docsOf(ctx));
-  const owners = all.filter((file) => fileHash(repo.top, file) !== null).map((file) => ({ file, card: ownerCard(list, file) }));
+  const owners = all.filter((file) => fileHash(repo.top, file) !== null).map((file) => ({ file, card: ownerCard(list, file, textOrNull(path.join(repo.top, file))) }));
   const foreign = owners.filter((item) => !item.card).map((item) => item.file).concat(all.filter((file) => fileHash(repo.top, file) === null));
   if (foreign.length > 0) throw refuse(`the test author changed files that are no test files of a card of ${name}: ${listed(foreign, 8)}`);
   if (owners.length === 0) throw refuse(`the test author changed files that are no test files of a card of ${name}: (no file was changed)`);

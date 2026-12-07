@@ -1,4 +1,5 @@
 'use strict';
+const { allowPlanted } = require('./helpers/typed-lessons');
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -30,6 +31,7 @@ function seedLessons(ctx, count) {
   }
   fs.mkdirSync(ctx.personal, { recursive: true });
   fs.writeFileSync(path.join(ctx.personal, 'lessons.md'), L.HEADERS.lessons + lines.join('\n') + '\n');
+  allowPlanted(ctx.personal);
 }
 
 function snapshot(dir) {

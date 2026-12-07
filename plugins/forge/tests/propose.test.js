@@ -454,3 +454,15 @@ test('through forgectl: exit 0 with the summary, exit 1 with REFUSED in the firs
   assert.strictEqual(call([]).status, 2);
   assert.strictEqual(w.events('gate.proposed').length, 1);
 });
+
+test('sandbox off: every gate proposal lists "sandbox off" first under Weakened; with the sandbox on it does not', async () => {
+  const w = build();
+  const off = fs.mkdtempSync(path.join(TEMP, 'claude-off-'));
+  const box = world.collector();
+  const ctx = helper.ctxFor(w.repo, { origin: 'cli', command: 'propose', stream: box.stream, env: helper.envFor(w.repo, { CLAUDE_CONFIG_DIR: off }) });
+  const code = await propose.runWith(ctx, ['spec'], { load: (kind) => world.modules()[kind] || null });
+  ctx.out.finish();
+  assert.strictEqual(code, 0, box.lines.join('\n'));
+  assert.ok(box.lines.includes('Weakened: sandbox off, approvals are not protected against a model'), box.lines.join('\n'));
+  assert.ok((await run(w, ['spec'])).lines.includes('Weakened: none'));
+});

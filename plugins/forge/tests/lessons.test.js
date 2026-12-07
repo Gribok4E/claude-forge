@@ -1,4 +1,5 @@
 'use strict';
+const { allowPlanted } = require('./helpers/typed-lessons');
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -34,6 +35,7 @@ function bare(files, extra) {
     fs.mkdirSync(path.dirname(path.join(personal, name)), { recursive: true });
     fs.writeFileSync(path.join(personal, name), files[name]);
   }
+  allowPlanted(personal);
   return Object.assign({ personal, pluginRoot: PLUGIN, controlRoot: null, repo: null, feature: null, config: {} }, extra);
 }
 
@@ -374,6 +376,7 @@ function armedWithLessons(options) {
   ];
   fs.mkdirSync(ctx.personal, { recursive: true });
   fs.writeFileSync(path.join(ctx.personal, 'lessons.md'), personalFile(own));
+  allowPlanted(ctx.personal);
   return { repo, ctx, own };
 }
 
@@ -423,7 +426,7 @@ test('match(ctx): works with no feature and no repo, writes nothing there, and n
   const lines = L.match(ctx, { phase: 'spec', max: 9 });
   assert.strictEqual(lines[0], 'L-b0ddda [spec] when a status field appears, do write every transition');
   assert.ok(lines.length > 1);
-  assert.deepStrictEqual(fs.readdirSync(ctx.personal), ['lessons.md']);
+  assert.deepStrictEqual(fs.readdirSync(ctx.personal).sort(), ['approved', 'lessons.md'], 'only the typed record of the test setup');
   assert.deepStrictEqual(L.match(null, null), []);
   assert.deepStrictEqual(L.match({}, { phase: 'build' }), []);
   const throwing = bare({}, { feature: { control: { extra: {} } }, state() { throw new Error('boom'); } });

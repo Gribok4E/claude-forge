@@ -31,10 +31,22 @@ function envFor(repo, extra) {
   return Object.assign({ FORGE_HOME: path.join(rootOf(repo), 'forge-home'), CLAUDE_CODE_SESSION_ID: SESSION }, extra);
 }
 
-/** A ctx with origin 'test' for a temp repo of makeRepo (or a path). options go to createCtx. */
+let sandboxConfig = null;
+
+/** A Claude config folder whose settings.json has the sandbox block that protects every folder; one per test process. */
+function sandboxOnConfig() {
+  if (sandboxConfig) return sandboxConfig;
+  sandboxConfig = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-sandbox-on-'));
+  const settings = { sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, filesystem: { denyWrite: [path.parse(sandboxConfig).root] } } };
+  fs.writeFileSync(path.join(sandboxConfig, 'settings.json'), JSON.stringify(settings));
+  process.on('exit', () => fs.rmSync(sandboxConfig, { recursive: true, force: true }));
+  return sandboxConfig;
+}
+
+/** A ctx with origin 'test' for a temp repo of makeRepo (or a path). options go to createCtx. Without options.env the sandbox counts as on. */
 function ctxFor(repo, options) {
   const opts = Object.assign({ cwd: topOf(repo), origin: 'test', command: 'test', stream: sink }, options);
-  opts.env = opts.env || envFor(repo);
+  opts.env = opts.env || envFor(repo, { CLAUDE_CONFIG_DIR: sandboxOnConfig() });
   return createCtx(opts);
 }
 
@@ -78,4 +90,4 @@ function approveFixture(ctx, gate, hashes, extra) {
   return { seq: store.append(ctx, 'gate.approved', Object.assign({ lintSet: '1' }, data)).seq };
 }
 
-module.exports = { armFixture, approveFixture, touchAlive, ctxFor, envFor, isolateGit, SESSION };
+module.exports = { armFixture, approveFixture, touchAlive, ctxFor, envFor, isolateGit, sandboxOnConfig, SESSION };

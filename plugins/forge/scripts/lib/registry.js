@@ -224,14 +224,94 @@ function resolve(registry, repo, branch) {
   return none(branch);
 }
 
-/** Is this checkout armed, and for which feature: { armed, ambiguous, feature, kind, state, via, branch, record, recordBranch }. */
+/** The fresh fold of a feature folder, or null when its ledger is missing or has no state. */
+function foldOf(controlRoot, feature) {
+  const { validFeatureName } = require('./paths');
+  if (!validFeatureName(feature)) return null;
+  const dir = path.join(controlRoot, feature);
+  if (!fs.existsSync(path.join(dir, 'ledger.jsonl'))) return null;
+  const c = require('./control').load(dir, { fresh: true });
+  return typeof c.state === 'string' ? c : null;
+}
+
+function withTruth(result, c) {
+  const kind = c.kind || 'feature';
+  const record = Object.assign({}, result.record, { state: c.state, kind });
+  return Object.assign(result, { armed: c.state === 'armed' && !NOT_ARMED_KINDS.has(kind), kind, state: c.state, record });
+}
+
+function featureDirs(controlRoot) {
+  const { validFeatureName } = require('./paths');
+  try {
+    return fs.readdirSync(controlRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && validFeatureName(entry.name) && fs.existsSync(path.join(controlRoot, entry.name, 'ledger.jsonl')))
+      .map((entry) => entry.name).sort();
+  } catch (err) {
+    return [];
+  }
+}
+
+/** A copy of the registry with the state of each row from the fresh fold, plus the rows of ledgers that have none: for the lookups that look at every armed feature. */
+function withLedgerStates(controlRoot, registry) {
+  const copy = { v: 1, branches: {} };
+  for (const name of Object.keys(registry.branches)) {
+    const record = registry.branches[name];
+    const c = record.kind === 'child' ? null : foldOf(controlRoot, record.feature);
+    setRow(copy, name, c ? Object.assign({}, record, { state: c.state, kind: c.kind || 'feature' }) : record);
+  }
+  const known = new Set(Object.values(copy.branches).map((record) => record.feature));
+  const found = rowsFromLedgers(controlRoot, null).branches;
+  for (const name of Object.keys(found)) {
+    if (!known.has(found[name].feature) && !Object.prototype.hasOwnProperty.call(copy.branches, name)) setRow(copy, name, found[name]);
+  }
+  return copy;
+}
+
+/** Armed features whose ledger names this branch, for a registry row that a model removed or changed. */
+function armedFromLedgers(controlRoot, branch, skip) {
+  const needles = [`"branch":${JSON.stringify(branch)}`, `"to":${JSON.stringify(branch)}`];
+  const rows = [];
+  for (const name of featureDirs(controlRoot)) {
+    if (name === skip) continue;
+    let text = '';
+    try {
+      text = fs.readFileSync(path.join(controlRoot, name, 'ledger.jsonl'), 'utf8');
+    } catch (err) {
+      continue;
+    }
+    if (!needles.some((needle) => text.includes(needle))) continue;
+    const c = foldOf(controlRoot, name);
+    if (c && c.branch === branch && c.state === 'armed' && (c.kind || 'feature') === 'feature') {
+      rows.push({ feature: name, kind: 'feature', state: 'armed', home: c.home || null });
+    }
+  }
+  return rows;
+}
+
+/**
+ * Is this checkout armed, and for which feature: { armed, ambiguous, feature, kind, state, via, branch, record, recordBranch }.
+ * <remarks>registry.json is not protected. The state and kind come from the fresh fold of the ledger and the seals. A branch with no armed row is checked against the ledgers too.</remarks>
+ */
 function lookup(repo) {
   if (!repo) return none(null);
-  const registry = read(gitdir.controlRoot(repo));
+  const controlRoot = gitdir.controlRoot(repo);
+  const registry = read(controlRoot);
   let branch = effectiveBranch(repo);
-  if (Object.keys(registry.branches).length === 0) return none(branch);
+  const empty = Object.keys(registry.branches).length === 0;
+  if (empty && featureDirs(controlRoot).length === 0) return none(branch);
   if (branch === '.invalid') branch = gitBranch(repo);
-  return resolve(registry, repo, branch);
+  const wide = (repo.linked && typeof branch === 'string' && branch.startsWith('worktree-agent-')) || (branch === null && repo.head.detached);
+  const result = wide ? resolve(withLedgerStates(controlRoot, registry), repo, branch) : empty ? none(branch) : resolve(registry, repo, branch);
+  if (result.record) {
+    const c = foldOf(controlRoot, result.feature);
+    if (c) withTruth(result, c);
+  }
+  if (result.armed || branch === null) return result;
+  const rows = armedFromLedgers(controlRoot, branch, result.feature);
+  if (rows.length === 0) return result;
+  const fake = { v: 1, branches: {} };
+  rows.forEach((item, i) => setRow(fake, i === 0 ? branch : `${branch}#${i}`, item));
+  return oneOf(fake, Object.keys(fake.branches), 'ledger', branch);
 }
 
 module.exports = { read, write, rebuild, lookup, effectiveBranch, mainBranchOf, row, setRow };

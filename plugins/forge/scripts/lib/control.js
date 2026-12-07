@@ -248,23 +248,23 @@ function refold(featureDir) {
 }
 
 /**
- * Control record plus how it was made: { control, refolded }. Reads control.json when it fits the ledger and the seals.
- * <remarks>options.fresh ignores control.json. A gate decision uses it: control.json is not protected, a model can write it.</remarks>
+ * Control record plus how it was made: { control, refolded }. Always a fresh fold of the ledger and the seals.
+ * <remarks>control.json is not protected: a model can write it with forged approvals. It is never read as the truth. refolded is true when it was out of date.</remarks>
  */
-function loadInfo(featureDir, options) {
+function loadInfo(featureDir) {
   const file = path.join(featureDir, ledger.FILE);
   const size = fileSize(file);
   if (size === null) {
     return { control: fold([], 0, { line: 0, why: 'the ledger is missing' }), refolded: false };
   }
-  const cache = options && options.fresh ? null : readCache(featureDir);
-  if (isCurrent(cache, size, featureDir)) return { control: cache, refolded: false };
-  return { control: refold(featureDir), refolded: cache !== null };
+  const cache = readCache(featureDir);
+  const control = refold(featureDir);
+  return { control, refolded: cache !== null && !isCurrent(cache, control.ledger.size, featureDir) };
 }
 
-/** The control record of a feature folder. options: see loadInfo. */
-function load(featureDir, options) {
-  return loadInfo(featureDir, options).control;
+/** The control record of a feature folder: a fresh fold. options are kept for old callers. */
+function load(featureDir) {
+  return loadInfo(featureDir).control;
 }
 
 module.exports = { empty, apply, fold, load, loadInfo, isCurrent, FOLDED: Object.keys(FOLD) };

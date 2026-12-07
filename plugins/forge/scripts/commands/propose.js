@@ -447,6 +447,8 @@ function summaryOf(mod, ctx) {
   const s = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const list = (value) => (Array.isArray(value) ? value.map(String) : []);
   const weakened = list(s.weakened);
+  const sandbox = require('../lib/protected-sandbox').weakenedItem(ctx);
+  if (sandbox && !weakened.includes(sandbox)) weakened.unshift(sandbox);
   const open = openWeakened(ctx);
   for (const item of open) if (!weakened.some((line) => line.includes(item.key))) weakened.push(weakenedLine(item));
   return {

@@ -1,4 +1,5 @@
 'use strict';
+const { allowPlanted } = require('./helpers/typed-lessons');
 const test = require('node:test');
 const assert = require('node:assert');
 const { spawnSync } = require('node:child_process');
@@ -159,6 +160,7 @@ test('never-loaded: active personal lessons that no feature loaded are named', (
   const w = world(jsonl(six.concat([loaded('L-b2e631')])));
   assert.strictEqual(forgectl(w, []).lines.some((line) => line.startsWith('lessons: ')), false, 'no lessons file, no line');
   fs.writeFileSync(path.join(w.personal, 'lessons.md'), lessonsFile);
+  allowPlanted(w.personal);
   const result = forgectl(w, []);
   assert.strictEqual(result.code, 0, result.err);
   const line = result.lines.find((item) => item.startsWith('lessons: '));

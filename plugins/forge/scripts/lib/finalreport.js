@@ -191,6 +191,9 @@ function notVerifiedTexts(ctx) {
 
 function weakenedTexts(ctx, all) {
   const out = [];
+  const sandbox = lib(ctx, 'protected-sandbox');
+  const item = sandbox && typeof sandbox.weakenedItem === 'function' ? quiet(() => sandbox.weakenedItem(ctx), null) : null;
+  if (item) out.push(item);
   const diffcheck = lib(ctx, 'diffcheck');
   const open = diffcheck && typeof diffcheck.weakenedOpen === 'function' ? quiet(() => diffcheck.weakenedOpen(ctx), []) : [];
   for (const item of Array.isArray(open) ? open : []) out.push(oneLine(typeof item === 'string' ? item : `${item.key || ''} ${item.text || item.reason || ''}`, 200));

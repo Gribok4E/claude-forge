@@ -73,7 +73,7 @@
               "${CLAUDE_PLUGIN_ROOT}/scripts/hook-entry.js",
               "pre-skill-shell"
             ],
-            "timeout": 10,
+            "timeout": 60,
             "onFailure": "block"
           }
         ]

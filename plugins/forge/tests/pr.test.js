@@ -5,7 +5,7 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { makeRepo } = require('./helpers/repo');
-const { ctxFor, envFor, approveFixture, touchAlive, isolateGit } = require('./helpers/store');
+const { ctxFor, envFor, approveFixture, touchAlive, isolateGit, sandboxOnConfig } = require('./helpers/store');
 const store = require('../scripts/lib/store');
 const live = require('../scripts/lib/live');
 const pr = require('../scripts/commands/pr');
@@ -50,7 +50,7 @@ function setup(t, options) {
   }
   const lines = [];
   const stream = { write(text) { lines.push(...String(text).split(/\r?\n/).slice(0, -1)); return true; } };
-  const ctx = ctxFor(repo, { env: envFor(repo), stream, origin: 'cli', command: 'pr' });
+  const ctx = ctxFor(repo, { env: envFor(repo, { CLAUDE_CONFIG_DIR: opts.configDir || sandboxOnConfig() }), stream, origin: 'cli', command: 'pr' });
   return { repo, ctx, typed, lines, bare };
 }
 
@@ -112,6 +112,19 @@ test('pr: --body prints only the body', async (t) => {
   assert.deepStrictEqual(lines.filter((line) => /\bCI\b/.test(line)), ['- The CI run: forge does not push.']);
   assert.deepStrictEqual(fs.readFileSync(prFile(ctx), 'utf8').split(/\r?\n/).slice(2, -1), lines);
   assert.strictEqual(store.lastEvent(ctx, 'pr.printed').data.mode, 'body');
+});
+
+test('pr: with the sandbox off, the body and pr.md list "sandbox off" first under "Not verified"; with it on they do not', async (t) => {
+  const repo = makeRepo({ files: {} });
+  t.after(() => repo.cleanup());
+  const off = setup(t, { configDir: repo.root });
+  assert.strictEqual((await exitOf(off.ctx, ['--body'])).code, 0);
+  const at = off.lines.indexOf('## Not verified');
+  assert.strictEqual(off.lines[at + 1], '- Weakened: sandbox off, approvals are not protected against a model');
+  assert.match(fs.readFileSync(prFile(off.ctx), 'utf8'), /- Weakened: sandbox off/);
+  const on = setup(t);
+  assert.strictEqual((await exitOf(on.ctx, ['--body'])).code, 0);
+  assert.ok(!on.lines.some((line) => /sandbox/.test(line)));
 });
 
 test('pr: --push-only works before the gate finish and writes no PR text', async (t) => {

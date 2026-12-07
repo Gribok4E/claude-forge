@@ -163,7 +163,7 @@ function cardDelta(ctx) {
 
 /** The changed R- blocks whose only changed lines are "source:" lines: such a change does not reach the criteria of the R-. */
 function sourceOnly(before, now, changed) {
-  const strip = (text) => (text || '').split('\n').filter((line) => !/^\s*source:/i.test(line)).join('\n');
+  const strip = (text) => (text || '').split(/\r?\n/).filter((line) => !/^\s*source:/i.test(line)).join('\n');
   const old = docdelta.blocks(before).text;
   const fresh = docdelta.blocks(now).text;
   return changed.filter((id) => /^R-\d{3}$/.test(id) && strip(old.get(id)) === strip(fresh.get(id)));

@@ -53,6 +53,10 @@ function childEnv(extra) {
   }, extra);
 }
 
+const SANDBOX_ON = { sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, filesystem: { denyWrite: [path.parse(root).root] } } };
+fs.mkdirSync(path.join(root, 'claude'), { recursive: true });
+fs.writeFileSync(path.join(root, 'claude', 'settings.json'), JSON.stringify(SANDBOX_ON));
+
 function forgectl(plugin, cwd, args, env) {
   const result = spawnSync(process.execPath, [path.join(plugin, 'scripts', 'cli.js'), ...args], {
     cwd, env: childEnv(env), encoding: 'utf8', windowsHide: true, timeout: 60000,
@@ -277,4 +281,24 @@ test('status: card modules add their status lines after the block', () => {
   assert.strictEqual(r.code, 0, r.err);
   assert.strictEqual(r.lines[r.lines.length - 1], 'jobs: 1 running');
   assert.match(r.lines[r.lines.length - 2], /^next \(claude\): /);
+});
+
+test('status: with the sandbox off, forgectl status, status --all and /forge:status print the "Weakened: sandbox off" line once', async () => {
+  const off = path.join(root, 'claude-off');
+  fs.mkdirSync(off, { recursive: true });
+  const line = 'Weakened: sandbox off, approvals are not protected against a model';
+  const { repo } = inBuild();
+  const r = forgectl(plugin, repo.top, ['status'], { CLAUDE_CONFIG_DIR: off });
+  assert.strictEqual(r.code, 0, r.err);
+  assert.strictEqual(r.lines.filter((text) => text === line).length, 1);
+  assert.strictEqual(r.lines.indexOf(line), 3, 'after the gates line');
+  assert.strictEqual(forgectl(plugin, repo.top, ['status', '--all'], { CLAUDE_CONFIG_DIR: off }).lines.filter((text) => text === line).length, 1);
+  assert.ok(!forgectl(plugin, repo.top, ['status']).lines.includes(line), 'not with the sandbox on');
+  const seen = ctxFor(repo, { pluginRoot: plugin, env: Object.assign({}, require('./helpers/store').envFor(repo), { CLAUDE_CONFIG_DIR: off }) });
+  const lines = [];
+  seen.out = { line: (text) => lines.push(text), lines: (list) => lines.push(...list), finish() {} };
+  await require('../scripts/entries/status').run(seen, []);
+  assert.strictEqual(lines.filter((text) => text === line).length, 1);
+  const none = forgectl(plugin, newRepo().top, ['status'], { CLAUDE_CONFIG_DIR: off });
+  assert.deepStrictEqual(none.lines.slice(1), [line]);
 });

@@ -6,7 +6,8 @@ const paths = require('./paths');
 const gitdir = require('./gitdir');
 const protectedStore = require('./protected');
 
-const WEAKENED = 'Weakened: sandbox off, approvals are not protected against a model';
+const ITEM = 'sandbox off, approvals are not protected against a model';
+const WEAKENED = 'Weakened: ' + ITEM;
 
 function readSettings(file) {
   let text;
@@ -114,4 +115,17 @@ function weakenedLine(ctx) {
   }
 }
 
-module.exports = { configDirOf, sources, merge, protectedFolders, block, problems, state, isProtected, weakenedLine, WEAKENED };
+/** Status lines with the "Weakened: sandbox off" line after the first three (the gates line) or at the end; unchanged when the sandbox is on. */
+function withStatusLine(ctx, lines) {
+  const weak = weakenedLine(ctx);
+  if (!weak) return lines;
+  const at = ctx.feature ? Math.min(3, lines.length) : lines.length;
+  return lines.slice(0, at).concat(weak, lines.slice(at));
+}
+
+/** The item of a "Weakened" list (no "Weakened: " prefix), or null when the sandbox protects the approvals. */
+function weakenedItem(ctx) {
+  return weakenedLine(ctx) === null ? null : ITEM;
+}
+
+module.exports = { configDirOf, sources, merge, protectedFolders, block, problems, state, isProtected, weakenedLine, weakenedItem, withStatusLine, WEAKENED, ITEM };

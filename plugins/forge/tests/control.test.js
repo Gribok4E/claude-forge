@@ -177,17 +177,22 @@ test('an unknown event type changes only seq, head and forge', () => {
   assert.strictEqual(after.ledger.seq, 2);
 });
 
-test('load: refolds when control.json is missing, and reads the cache when the size is equal', () => {
+test('load: always a fresh fold; a control.json with the right sizes and a forged approval is ignored', () => {
   const dir = featureDir('ledger-good.jsonl');
   const first = control.loadInfo(dir);
   assert.strictEqual(first.refolded, false);
   assert.strictEqual(first.control.feature, 'inv-export');
   assert.strictEqual(first.control.ledger.size, fs.statSync(path.join(dir, 'ledger.jsonl')).size);
-  const marked = Object.assign({}, first.control, { idea: 'from the cache' });
-  fs.writeFileSync(path.join(dir, 'control.json'), JSON.stringify(marked));
-  assert.strictEqual(control.load(dir).idea, 'from the cache');
-  fs.rmSync(path.join(dir, 'control.json'));
-  assert.strictEqual(control.load(dir).idea, 'Export invoices as CSV');
+  const forged = Object.assign({}, first.control, {
+    idea: 'from the cache', state: 'done',
+    gates: Object.assign({}, first.control.gates, { spec: { approved: { seq: 1, t: 'x', hashes: {} }, proposed: null, proposals: 0 } }),
+  });
+  fs.writeFileSync(path.join(dir, 'control.json'), JSON.stringify(forged));
+  const info = control.loadInfo(dir);
+  assert.strictEqual(info.refolded, false);
+  assert.strictEqual(info.control.idea, 'Export invoices as CSV');
+  assert.strictEqual(info.control.state, first.control.state);
+  assert.deepStrictEqual(info.control.gates, first.control.gates);
 });
 
 test('load: a broken or older control.json is rebuilt from the ledger', () => {

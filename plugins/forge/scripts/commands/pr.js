@@ -89,6 +89,16 @@ function replyLines(ctx) {
   return ['reply table (post it yourself, forge never posts a comment):'].concat(rows.map((row) => '  ' + row));
 }
 
+/** Put the line "sandbox off" first under "Not verified" of the PR text when the sandbox does not protect the approvals. */
+function withSandbox(ctx, built) {
+  const item = require('../lib/protected-sandbox').weakenedItem(ctx);
+  if (!item) return built;
+  const at = built.body.findIndex((line) => /^##\s+Not verified\s*$/.test(line));
+  const row = '- Weakened: ' + item;
+  const body = at < 0 ? built.body.concat('', row) : built.body.slice(0, at + 1).concat(row, built.body.slice(at + 1));
+  return Object.assign({}, built, { body });
+}
+
 function record(ctx, mode, built) {
   ctx.append('pr.printed', { mode, tree: ctx.live.tree(), commits: built.stats.commits, files: built.stats.files });
 }
@@ -110,7 +120,7 @@ module.exports = {
   run(ctx, argv) {
     const mode = parse(argv);
     if (mode !== 'push-only') checkReady(ctx);
-    const built = prtext.build(ctx);
+    const built = withSandbox(ctx, prtext.build(ctx));
     if (mode === 'push-only') return runPushOnly(ctx, built);
     refuseFor(built, ['no-commit', 'detached', 'secret', 'diverged']);
     const file = writeText(ctx, built);

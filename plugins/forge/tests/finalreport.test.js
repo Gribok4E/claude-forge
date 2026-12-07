@@ -202,3 +202,15 @@ test('card fix: the line shows only for a finished feature and reaches the resum
   assert.deepStrictEqual(fixCard.resume(w.ctx), [line]);
   assert.ok(card.extraLines(w.ctx, 'resume').includes(line));
 });
+
+test('finalreport: with the sandbox off, "sandbox off" is the first Weakened item of the report; with it on it is not there', () => {
+  const w = world();
+  const off = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-claude-off-'));
+  try {
+    const ctx = w.fresh({ env: require('./helpers/store').envFor(w.repo, { CLAUDE_CONFIG_DIR: off }) });
+    assert.strictEqual(report.summary(ctx).weakened[0], 'sandbox off, approvals are not protected against a model');
+    assert.ok(!report.summary(w.ctx).weakened.some((line) => /sandbox/.test(line)));
+  } finally {
+    fs.rmSync(off, { recursive: true, force: true });
+  }
+});

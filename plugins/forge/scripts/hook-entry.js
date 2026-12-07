@@ -10,6 +10,7 @@ const BLOCKING = {
 const NO_REPO_EVENTS = new Set(['pre-skill-shell', 'pre-skill']);
 const TYPED_SHORT = new Set(['approve', 'pause', 'lessons']);
 const BUDGET_MS = 8000;
+const TYPED_BUDGET_MS = 55000;
 const pluginRoot = path.resolve(__dirname, '..');
 
 const MAX_MESSAGE = 200;
@@ -62,13 +63,18 @@ function failed(err) {
 }
 
 function timedOut() {
-  if (run.closed) deny(require('./lib/gate').messages['G-TIMEOUT']({ seconds: BUDGET_MS / 1000 }));
+  if (run.closed) deny(require('./lib/gate').messages['G-TIMEOUT']({ seconds: limitOf(run.event) / 1000 }));
   else quiet();
 }
 
-function budgetMs() {
+function limitOf(event) {
+  return event === 'pre-skill-shell' ? TYPED_BUDGET_MS : BUDGET_MS;
+}
+
+function budgetMs(event) {
+  const limit = limitOf(event);
   const wanted = Number(process.env.FORGE_HOOK_BUDGET_MS);
-  return Number.isFinite(wanted) && wanted > 0 && wanted < BUDGET_MS ? wanted : BUDGET_MS;
+  return Number.isFinite(wanted) && wanted > 0 && wanted < limit ? wanted : limit;
 }
 
 function eventOf(name, input) {
@@ -156,7 +162,7 @@ function main() {
   if (!Object.prototype.hasOwnProperty.call(BLOCKING, event)) return quiet();
   run.event = event;
   run.closed = BLOCKING[event];
-  run.timer = setTimeout(timedOut, budgetMs());
+  run.timer = setTimeout(timedOut, budgetMs(event));
   const cwd = typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : process.cwd();
   run.cwd = cwd;
   run.session = typeof input.session_id === 'string' && input.session_id !== '' ? input.session_id : null;

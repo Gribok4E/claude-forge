@@ -1,4 +1,5 @@
 'use strict';
+const { allowPlanted } = require('./helpers/typed-lessons');
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -41,6 +42,7 @@ function fixture(checks, options) {
   fs.mkdirSync(ctx.personal, { recursive: true });
   const lines = checks.map((check) => (check.raw ? check.raw : L.formatLine(check)));
   fs.writeFileSync(path.join(ctx.personal, 'lessons.md'), L.HEADERS.lessons + lines.join('\n') + '\n');
+  allowPlanted(ctx.personal);
   return { repo, ctx };
 }
 
@@ -312,7 +314,10 @@ test('real verify: the step lessons of forgectl verify runs the real checks; blo
   assert.strictEqual(git(toy.top, ['commit', '-q', '-m', 'slow test']).code, 0);
   const personal = ctxFor(toy.repo).personal;
   fs.mkdirSync(personal, { recursive: true });
-  const setLevel = (level) => fs.writeFileSync(path.join(personal, 'lessons.md'), L.HEADERS.lessons + L.formatLine(with_(SLEEP, { level })) + '\n');
+  const setLevel = (level) => {
+    fs.writeFileSync(path.join(personal, 'lessons.md'), L.HEADERS.lessons + L.formatLine(with_(SLEEP, { level })) + '\n');
+    allowPlanted(personal);
+  };
   const modules = Object.assign({}, walk.NO_MODULES);
   delete modules['lesson-checks'];
   const run = () => walk.runCommand(toy, 'verify', (ctx) => verify.runWith(ctx, ['--milestone', 'M1'], { modules, stage: 2 }));

@@ -480,7 +480,11 @@ function documents(ctx, scope, task) {
   if (scope === 'task') {
     const planText = readOrNull(path.join(ctx.feature.docsAbs, small ? 'spec.md' : 'plan.md'));
     card = planText === null ? null : plandoc.task(planText, task);
-    if (!card) throw fail('ENOTASK', `diffcheck: unknown task ${task} in ${small ? 'spec.md' : 'plan.md'}.`);
+    if (!card && small) {
+      const fixesText = readOrNull(path.join(ctx.feature.docsAbs, plandoc.FIXES));
+      card = fixesText === null ? null : plandoc.task(fixesText, task);
+    }
+    if (!card) throw fail('ENOTASK', `diffcheck: unknown task ${task} in ${small ? `spec.md or ${plandoc.FIXES}` : 'plan.md'}.`);
   }
   return {
     design: small ? approvedText(ctx, 'spec', 'spec.md') : approvedText(ctx, 'design', 'design.md'),

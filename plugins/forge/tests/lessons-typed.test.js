@@ -1,4 +1,5 @@
 'use strict';
+const { allowPlanted } = require('./helpers/typed-lessons');
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -22,6 +23,7 @@ test.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }
 function bare(files) {
   const personal = fs.mkdtempSync(path.join(root, 'home '));
   for (const name of Object.keys(files || {})) fs.writeFileSync(path.join(personal, name), files[name]);
+  allowPlanted(personal);
   return { personal, pluginRoot: PLUGIN, controlRoot: null, repo: null, feature: null, config: {}, now: () => NOW };
 }
 const fixture = (name) => fs.readFileSync(path.join(FIXTURES, name));

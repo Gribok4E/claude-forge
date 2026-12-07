@@ -68,20 +68,8 @@ function copyState(controlRoot, feature, record) {
   });
 }
 
-function refresh(ctx, feature, featurePaths, result) {
-  let record = null;
-  try {
-    record = jsonfile.readJson(featurePaths.control);
-  } catch (err) {
-    record = null;
-  }
-  const typed = result.written.some((event) => eventList.isTypedOnly(event.type));
-  if (!typed && control.isCurrent(record, result.before, featurePaths.dir) && !record.damaged) {
-    for (const event of result.written) control.apply(record, event);
-    record.ledger.size = result.size;
-  } else {
-    record = control.loadInfo(featurePaths.dir, { fresh: true }).control;
-  }
+function refresh(ctx, feature, featurePaths) {
+  const record = control.load(featurePaths.dir);
   jsonfile.writeJsonAtomic(featurePaths.control, record);
   copyState(ctx.controlRoot, feature, record);
   return record;
@@ -103,7 +91,7 @@ function appendTo(ctx, feature, events, options) {
     timeoutMs: waitMs,
     then: (written) => {
       sealWritten(ctx, feature, written);
-      return refresh(ctx, feature, featurePaths, written);
+      return refresh(ctx, feature, featurePaths);
     },
   });
   if (ctx.feature && ctx.feature.name === feature) {

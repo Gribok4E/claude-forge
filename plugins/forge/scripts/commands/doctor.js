@@ -4,8 +4,10 @@ const os = require('node:os');
 const path = require('node:path');
 const doctor = require('../lib/doctor');
 
-const USAGE = 'forgectl doctor [--quick] [--report] [--json] [--repair]';
+const USAGE = 'forgectl doctor [--quick] [--report] [--json] [--repair] | forgectl doctor --sandbox-block';
 const FLAGS = new Set(['--quick', '--report', '--json', '--repair']);
+const BLOCK_FLAG = '--sandbox-block';
+const BLOCK_HINT = 'Print the block in full: forgectl doctor --sandbox-block';
 const { STATUSES, TIMEOUT_MS } = doctor;
 const MAX_TEXT = 200;
 const MAX_JSON_LINE = 236;
@@ -106,7 +108,10 @@ function printText(ctx, results, everyLine) {
   const oks = results.filter((item) => item.status === 'ok');
   for (const item of results.filter((entry) => entry.status !== 'ok')) {
     ctx.out.line(`${item.status === 'fail' ? 'FAIL' : 'warn'} ${item.name}: ${item.line}`);
-    if (item.fix) ctx.out.line('  fix: ' + item.fix);
+    if (item.block) {
+      ctx.out.long('  fix: ' + item.fix);
+      ctx.out.longLines(item.block.split(/\r?\n/));
+    } else if (item.fix) ctx.out.line('  fix: ' + item.fix);
   }
   if (everyLine) oks.forEach((item) => ctx.out.line(`ok   ${item.name}: ${item.line}`));
   else if (oks.length > 0) ctx.out.line(`ok   ${oks.length} check${oks.length === 1 ? '' : 's'}: ${oks.map((item) => item.name).join(', ')}`);
@@ -128,8 +133,30 @@ function repair(ctx) {
   return lines;
 }
 
+function sandboxBlock(ctx) {
+  const sandbox = require('../lib/protected-sandbox');
+  return sandbox.block(sandbox.state({ env: ctx.env || process.env, repo: ctx.repo, personal: ctx.personal }).folders);
+}
+
+/** A sandbox FAIL keeps its JSON block out of the cut fix text: { fix, block }. The block is printed in full, never cut. */
+function splitBlock(item) {
+  const at = item.name === 'sandbox' && item.status === 'fail' && typeof item.fix === 'string' ? item.fix.indexOf('{') : -1;
+  if (at < 0) return { fix: item.fix, block: null };
+  let block = item.fix.slice(at);
+  try {
+    block = JSON.stringify(JSON.parse(block), null, 2);
+  } catch (err) {
+    block = block.trim();
+  }
+  return { fix: item.fix.slice(0, at).trim(), block };
+}
+
 async function run(ctx, argv, options) {
   const args = argv || [];
+  if (args.length === 1 && args[0] === BLOCK_FLAG) {
+    ctx.out.longLines(sandboxBlock(ctx).split(/\r?\n/));
+    return 0;
+  }
   if (args.some((arg) => !FLAGS.has(arg))) {
     (ctx.stderr || process.stderr).write('forgectl doctor: usage: ' + USAGE + '\n');
     return 2;
@@ -137,12 +164,19 @@ async function run(ctx, argv, options) {
   const report = args.includes('--report');
   const repaired = args.includes('--repair') ? repair(ctx) : [];
   if (!args.includes('--json')) ctx.out.lines(report ? repaired.map((line) => redact(ctx, line)) : repaired);
-  const results = sorted(await doctor.runAll(ctx, Object.assign({}, options, { quick: args.includes('--quick'), cached: false }))).map((item) => ({
-    name: item.name, status: item.status,
-    line: cut(report ? redact(ctx, item.line) : item.line),
-    fix: cut(report ? redact(ctx, item.fix) : item.fix),
-  }));
-  if (args.includes('--json')) printJson(ctx, results);
+  const json = args.includes('--json');
+  const results = sorted(await doctor.runAll(ctx, Object.assign({}, options, { quick: args.includes('--quick'), cached: false }))).map((item) => {
+    const parts = splitBlock(item);
+    const fix = parts.block && json ? `${BLOCK_HINT}. Then ${parts.fix}` : parts.fix;
+    const out = {
+      name: item.name, status: item.status,
+      line: cut(report ? redact(ctx, item.line) : item.line),
+      fix: parts.block && !json ? (report ? redact(ctx, fix) : fix) : cut(report ? redact(ctx, fix) : fix),
+    };
+    if (parts.block && !json) out.block = report ? redact(ctx, parts.block) : parts.block;
+    return out;
+  });
+  if (json) printJson(ctx, results);
   else printText(ctx, results, report);
   return results.some((item) => item.status === 'fail') ? 1 : 0;
 }
@@ -152,6 +186,7 @@ module.exports = {
   summary: 'Check that forge can work on this machine and in this repository',
   usage: USAGE,
   needs: { repo: false, feature: false, alive: 'never' },
+  maxLines: 120,
   run,
   runAll: doctor.runAll,
   lastRun: doctor.cached,

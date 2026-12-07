@@ -1,5 +1,6 @@
 'use strict';
 const card = require('../lib/card');
+const sandbox = require('../lib/protected-sandbox');
 
 const USAGE = 'forgectl status [--json] [--all]';
 const FLAGS = new Set(['--json', '--all']);
@@ -43,9 +44,9 @@ module.exports = {
     if (argv.includes('--json')) {
       process.stdout.write(JSON.stringify({ state: ctx.state(), check: ctx.check }) + '\n');
     } else if (argv.includes('--all')) {
-      ctx.out.lines(allLines(ctx));
+      ctx.out.lines(sandbox.withStatusLine(ctx, allLines(ctx)));
     } else {
-      ctx.out.lines(card.statusLines(ctx, { all: true }));
+      ctx.out.lines(sandbox.withStatusLine(ctx, card.statusLines(ctx, { all: true })));
     }
     return exitOf(ctx);
   },
