@@ -14,6 +14,10 @@ const plandoc = require('../scripts/lib/plandoc');
 const sample = require('./fixtures/03-intake-discover-spec/mutations');
 const docsM = require('./fixtures/04-design-plan-tiers/docs');
 const toy = require('./fixtures/05b-task-loop/loop');
+const { makeProgram } = require('./fixtures/04-program/world');
+const { makeWaveWorld } = require('./fixtures/06-parallel/wave-world');
+const flowWorld = require('./fixtures/10-frontend-track/flow-world');
+const findings = require('../scripts/lib/findings');
 
 const PLUGIN = path.resolve(__dirname, '..');
 const SESSION = 'walk-session-0011';
@@ -35,6 +39,7 @@ const PLAN_S = [
 const CHANGE_ROW = '- D-002 rule decided 2026-12-07 change\n  Q: What changes? A: A negative line stops the report and names the line too.\n  picked: free; basis: none; check: unverified; carrier: AC-001.2\n';
 const CODE_S = 'src/Reports/ReportBuilder.cs';
 const CODE_M = 'src/Orders/OrderHandler.cs';
+const SHAPE_ITEM = 'features=1,req=1,areas=1,data=none,contract=none,component=no,ui=none,routes=no,tags=none';
 
 /**
  * Steps of the full walk (C20) that wait for a module of a later build wave: [step, file that must exist, wave].
@@ -64,6 +69,8 @@ let env;
 let small;
 let slugS;
 let medium;
+let quickRepo;
+let programWorld;
 
 function childEnv(repo) {
   const out = {};
@@ -173,7 +180,7 @@ test.before(() => {
 });
 
 test.after(() => {
-  for (const repo of [armed, plain, small, medium]) if (repo) repo.cleanup();
+  for (const repo of [armed, plain, small, medium, quickRepo, programWorld && programWorld.repo]) if (repo) repo.cleanup();
   if (outside) fs.rmSync(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
@@ -485,7 +492,226 @@ test('walk 13: tier M: the design and plan gates through the real CLI; code open
   WALKED.add('design and plan gates of tier M');
 });
 
-test('walk 14: steps of the full walk that wait for a later build wave', (t) => {
+test('walk 14: a quick change: no gate and no lock, the size check counts the change, a manifest file stops it', () => {
+  quickRepo = makeRepo({ files: { 'src/app.cs': 'class App {}\n', 'README.md': 'toy\n' } });
+  env = childEnv(quickRepo);
+  const top = quickRepo.top;
+  const started = ok(forgectl(['quick', 'start'], top), 'quick start');
+  assert.match(started.stdout, /^quick: \d{8}-quick-\d{6} started \(round 1\), start commit [0-9a-f]{7}\. Limits: 5 files, 150 changed lines\./);
+  silent(hook('pre-write', writeInput(top, 'src/app.cs')), 'a quick change locks no code');
+  const status = ok(forgectl(['status'], top), 'status');
+  assert.match(status.stdout, /^phase: quick \| code: free \| hooks: alive$/m);
+  assert.match(status.stdout, /^gates: none$/m);
+  assert.match(ok(forgectl(['next'], top), 'next').stdout, /^Exit: forgectl quick check$/m);
+
+  quickRepo.write('src/app.cs', 'class App { int a; }\n');
+  const open = ok(forgectl(['quick', 'check'], top), 'quick check, not committed');
+  assert.match(open.stdout, /^quick: ok - 1 files, 2 changed lines \(limit 5 files, 150 changed lines\)\.$/m);
+  assert.match(open.stdout, /^1 files are not committed\./m);
+  assert.strictEqual(quickRepo.git(['log', '-1', '--format=%s']), 'initial', 'forge made no commit');
+  quickRepo.git(['add', 'src/app.cs']);
+  quickRepo.git(['commit', '-q', '-m', 'one field']);
+  const done = ok(forgectl(['quick', 'check'], top), 'quick check, committed');
+  assert.match(done.stdout, /^All is committed\. Review range: [0-9a-f]{7,}\.\.HEAD$/m);
+
+  const round2 = ok(forgectl(['quick', 'start'], top), 'quick start, next round');
+  assert.match(round2.stdout, /\(round 2\)/);
+  quickRepo.write('package.json', '{}\n');
+  const stop = forgectl(['quick', 'check'], top);
+  assert.strictEqual(stop.status, 1, stop.stdout + stop.stderr);
+  assert.match(stop.stdout, /^quick: STOP - a manifest file is changed: package\.json\.$/m);
+  assert.match(stop.stdout, /\/forge:start <idea>/);
+  const seen = types(quickRepo);
+  assert.strictEqual(seen.filter((type) => type === 'quick.checked').length, 3, seen.join(','));
+  assert.ok(!seen.some((type) => /^gate\./.test(type)), 'a quick change has no gate event: ' + seen.join(','));
+  WALKED.add('quick change with no gate');
+});
+
+test('walk 15: review, fix and attack: a finding needs file:line, a major one is not closed by the main thread, no READY without a final verify', (t) => {
+  if (!slugS || !types(small).includes('task.green')) return t.skip('walk 11 did not finish the task');
+  env = childEnv(small);
+  const top = small.top;
+  const treeBefore = treeOf(small);
+  const early = forgectl(['fix', 'open', 'ci'], top);
+  assert.strictEqual(early.status, 1, early.stdout);
+  assert.match(early.stderr, /^fix: nothing is delivered yet\./);
+
+  const pack = ok(forgectl(['review-check', 'pack', '--scope', 'branch'], top), 'review pack');
+  assert.match(pack.stdout, /^review round 1 \(max \d\), scope branch, range [0-9a-f]{7,}\.\.[0-9a-f]{7,} /);
+  assert.match(pack.stdout, /^ {2}forge:reviewer {2}forgectl brief reviewer --part all /m, 'tier S has one reviewer');
+  const answer = /-> write the answer to (.+)$/m.exec(pack.stdout)[1].trim();
+  assert.ok(!answer.startsWith(top + path.sep), 'the answer file is outside the repository');
+  const noReport = forgectl(['review-check', 'round'], top);
+  assert.strictEqual(noReport.status, 1);
+  assert.match(noReport.stderr, /round 1 is open, lens all has not reported/);
+
+  const practices = findings.practiceIds(helper.ctxFor(small, { env })).map((id) => ({ id, status: 'na', reason: 'not touched' }));
+  const claim = { severity: 'major', lens: 'all', refs: ['AC-001.2'], evidence: 'Line 1 holds only the word ok and no check of the sign.', failing: 'a line of -1 gives a report' };
+  fs.mkdirSync(path.dirname(answer), { recursive: true });
+  fs.writeFileSync(answer, JSON.stringify({ lens: 'all', practices, findings: [
+    Object.assign({ title: 'A negative line is not refused', file: 'src/Reports/vat.txt', line: 1 }, claim),
+    Object.assign({ title: 'A claim with no place in the code' }, claim),
+  ] }));
+  const added = forgectl(['review-check', 'add', answer], top);
+  assert.strictEqual(added.status, 1, 'a rejected item makes the add red: ' + added.stdout);
+  assert.match(added.stdout, /^finding 2: no file:line\./m);
+  assert.match(added.stdout, /^recorded 1 new findings, rejected 1 \(source review\)$/m);
+  assert.match(added.stdout, /^ {2}FD-001 major src\/Reports\/vat\.txt:1 AC-001\.2 /m);
+
+  const closed = forgectl(['review-check', 'close', 'FD-001', '--rejected', 'not a problem'], top);
+  assert.strictEqual(closed.status, 1, closed.stdout);
+  assert.match(closed.stderr, /^FD-001: a major finding is closed as rejected only after a verifier refuted it/);
+  const verdict = path.join(path.dirname(answer), 'verdict.json');
+  fs.writeFileSync(verdict, JSON.stringify({ verdicts: [{ id: 'FD-001', verdict: 'confirmed', proof: 'test', test: 'AC-001.2 refuses a negative line', note: 'expected a stop' }] }));
+  assert.match(ok(forgectl(['review-check', 'verdict', verdict], top), 'verdict').stdout, /^verdicts: 1 confirmed, 0 refuted, 0 unclear, 0 rejected$/m);
+
+  const round = forgectl(['review-check', 'round'], top);
+  assert.strictEqual(round.status, 1, round.stdout);
+  assert.match(round.stdout, /^round 1 of \d: new 0 blocker, 1 major, 0 minor; open 0 blocker, 1 major$/m);
+  assert.match(round.stdout, /^final verify for this tree: missing$/m);
+  assert.match(round.stdout, /^decision: CONTINUE$/m);
+
+  const attack = path.join(path.dirname(answer), 'attack.json');
+  fs.writeFileSync(attack, JSON.stringify({ findings: [{
+    severity: 'major', title: 'A second tenant reads the report', file: 'tests/vat.cases', line: 1, refs: ['AC-001.1'],
+    evidence: 'The attack test reads the report with the token of the other tenant and gets 200.', failing: 'attack test other_tenant_reads is red',
+  }] }));
+  const attacked = ok(forgectl(['review-check', 'add', attack, '--source', 'attack'], top), 'attack finding');
+  assert.match(attacked.stdout, /^recorded 1 new findings, rejected 0 \(source attack\)$/m);
+  const brief = ok(forgectl(['brief', 'attacker', '--gate', 'finish'], top), 'brief attacker');
+  assert.match(brief.stdout, /^agent: forge:attacker$/m);
+  const listed = ok(forgectl(['review-check', 'list', '--open'], top), 'list');
+  assert.match(listed.stdout, /^findings: 2 open$/m);
+  const seen = types(small);
+  for (const type of ['review.started', 'review.reported', 'finding.added', 'finding.judged', 'review.checked']) assert.ok(seen.includes(type), type + ': ' + seen.join(','));
+  assert.ok(!seen.includes('fix.opened') && !seen.includes('finding.closed'), seen.join(','));
+  assert.strictEqual(treeOf(small), treeBefore, 'the review wrote no file into the repository');
+  WALKED.add('review, fix and attack rounds');
+  return undefined;
+});
+
+test('walk 16: a feature with screens: the two UI gates stand between spec and design, in this order, and a red check never proposes', (t) => {
+  const w = flowWorld.makeWorld(t);
+  env = Object.assign(childEnv(w.repo), { CLAUDE_CODE_SESSION_ID: helper.SESSION });
+  const top = w.repo.top;
+  const status = ok(forgectl(['status'], top), 'status');
+  assert.match(status.stdout, /^phase: ui \| code: locked \(ui-kit not approved\) \| hooks: alive$/m);
+  assert.match(status.stdout, /^gates: spec ok \| ui-kit - \| ui-flows - \| design - \| plan - \| finish -$/m);
+  const code = hook('pre-write', writeInput(top, 'src/app.cs'));
+  denied(code, 'code while the UI gates are open');
+  assert.match(code.stderr, /approval of: ui-kit, ui-flows, design, plan/);
+  silent(hook('pre-write', writeInput(top, flowWorld.UI + 'screens/SC-012-invoice-list.html')), 'a UI document may be written');
+  assert.match(ok(forgectl(['next'], top), 'next').stdout, /^Used by: phase `ui`/m);
+
+  const flows = forgectl(['propose', 'ui-flows'], top);
+  assert.strictEqual(flows.status, 1, flows.stdout);
+  assert.match(flows.stdout, /^REFUSED P03: gate ui-kit is not approved yet/m);
+  const kit = forgectl(['propose', 'ui-kit'], top);
+  assert.strictEqual(kit.status, 1, kit.stdout);
+  assert.match(kit.stdout, /^REFUSED P06: lint failed: [a-z, ]*\bkit\b/m, 'a kit that the real checks did not pass is not proposed');
+  denied(hook('pre-skill-shell', skillInput(top, 'claude', 'p-model-ui', 'ui-kit')), 'the approve skill called by the model');
+  assert.match(typedApprove(top, 'ui-kit').stdout, /^FORGE REFUSED /, 'no approval without a proposal');
+  assert.ok(!types(w.repo).includes('gate.proposed') || types(w.repo).filter((type) => type === 'gate.proposed').length === 1, 'only the fixture proposal of the spec');
+
+  helper.approveFixture(w.ctx, 'ui-kit', [flowWorld.KIT_KEY]);
+  const half = ok(forgectl(['status'], top), 'status after ui-kit');
+  assert.match(half.stdout, /code: locked \(ui-flows not approved\)/);
+  assert.match(half.stdout, /^gates: spec ok \| ui-kit ok \| ui-flows - /m);
+  denied(hook('pre-write', writeInput(top, 'src/app.cs')), 'code after the gate ui-kit');
+  helper.approveFixture(w.ctx, 'ui-flows', [flowWorld.FLOWS_KEY]);
+  const both = hook('pre-write', writeInput(top, 'src/app.cs'));
+  denied(both, 'code after both UI gates');
+  assert.match(both.stderr, /approval of: design, plan/);
+  w.repo.write(flowWorld.UI + 'kit/components/button.css', '.kit-button { color: red; }\n');
+  assert.match(ok(forgectl(['status'], top), 'status after a kit edit').stdout, /ui-kit stale/, 'an edit of the approved kit is seen');
+  WALKED.add('UI gates of a feature with screens');
+});
+
+test('walk 17: a wave: plan, start, status and abort through the real CLI; nothing is merged without a ready task', (t) => {
+  const w = makeWaveWorld(t);
+  env = Object.assign(childEnv(w.repo), { CLAUDE_CODE_SESSION_ID: helper.SESSION });
+  const top = w.repo.top;
+  const head = w.head();
+  const none = forgectl(['wave', 'status'], top);
+  assert.strictEqual(none.status, 1, none.stdout);
+  assert.match(none.stdout + none.stderr, /refused: no open wave in this feature/);
+  const plan = ok(forgectl(['wave', 'plan'], top), 'wave plan');
+  assert.match(plan.stdout, /^wave plan M1: wave of \d \(width \d, \d+ cores\)$/m);
+  assert.match(plan.stdout, /^ {2}T-002 M {2}src\/a\/\*\*$/m);
+  assert.doesNotMatch(plan.stdout, /T-001/, 'the contracts task is never in a wave');
+  const started = ok(forgectl(['wave', 'start'], top), 'wave start');
+  assert.match(started.stdout, /^wave w1 started: base [0-9a-f]{7}, \d tasks \(T-002 T-003/m);
+  assert.match(started.stdout, /^1\. Run: forgectl brief builder --task T-002$/m);
+  const second = forgectl(['wave', 'start'], top);
+  assert.strictEqual(second.status, 1, second.stdout);
+  assert.match(second.stdout + second.stderr, /refused: wave w1 is still open/);
+
+  const state = ok(forgectl(['wave', 'status'], top), 'wave status');
+  assert.match(state.stdout, /^ {2}T-002 dead {3}no live agent worktree, no commit$/m);
+  assert.match(state.stdout, /^next: forgectl wave abort /m);
+  const merge = forgectl(['wave', 'merge'], top);
+  assert.strictEqual(merge.status, 1, merge.stdout);
+  assert.match(merge.stdout + merge.stderr, /refused: no task of wave w1 is ready/);
+  const aborted = ok(forgectl(['wave', 'abort'], top), 'wave abort');
+  assert.match(aborted.stdout, /^wave w1 aborted: 0 worktrees removed$/m);
+  assert.strictEqual(w.head(), head, 'the wave made no commit');
+  assert.deepStrictEqual(w.branches(), ['feature/feat'], 'no branch is left');
+  const seen = types(w.repo);
+  for (const type of ['wave.planned', 'wave.started', 'wave.aborted']) assert.ok(seen.includes(type), type + ': ' + seen.join(','));
+  assert.ok(!seen.includes('wave.merged'), seen.join(','));
+  WALKED.add('wave of parallel builders');
+});
+
+test('walk 18: a program of tier L: the gate product through the real CLI, then a roadmap item starts only in the order of the roadmap', () => {
+  programWorld = makeProgram();
+  const repo = programWorld.repo;
+  env = childEnv(repo);
+  const top = repo.top;
+  const arm = (item, slug) => forgectl(['intake', 'arm', '--slug', slug, '--title', slug, '--tier', 'M', '--depth', 'standard', '--shape', SHAPE_ITEM, '--item', item], top);
+  assert.match(ok(forgectl(['status'], top), 'status').stdout, /^gates: product -$/m);
+  const tooEarly = arm('F-00', '20261201-platform');
+  assert.strictEqual(tooEarly.status, 1, tooEarly.stdout);
+  assert.match(tooEarly.stderr, /^The gate product is not approved\./);
+
+  const proposed = ok(forgectl(['propose', 'product'], top), 'propose product');
+  assert.match(proposed.stdout, /^PROPOSAL product {2}feature billing {2}tier L /m);
+  assert.match(proposed.stdout, /^roadmap: F-00 Platform \(M\), F-01 Invoices \(M\), /m);
+  assert.match(proposed.stdout, /^branch model: integration branch main \(D-011\)$/m);
+  assert.ok(proposed.stdout.split(/\r?\n/).length <= 41, 'a proposal has at most 40 lines');
+  denied(hook('pre-skill-shell', skillInput(top, 'claude', 'p-model-l', 'product')), 'the approve skill called by the model');
+  assert.match(typedApprove(top, 'product').stdout, /^FORGE REFUSED T01: /, 'a typed command without the user is refused');
+  userApproves(top, 'product', 'p-user-product');
+  const status = ok(forgectl(['status'], top), 'status after the approval');
+  assert.match(status.stdout, /^gates: product ok$/m);
+  assert.match(status.stdout, /^roadmap: F-00 ready, F-01 planned, F-02 planned, F-03 planned$/m);
+
+  const blocked = arm('F-01', '20261201-invoices');
+  assert.strictEqual(blocked.status, 1, blocked.stdout);
+  assert.match(blocked.stderr, /^F-01 depends on F-00, which is not on main yet \(state: ready\)/);
+  const unknown = arm('F-09', '20261201-nothing');
+  assert.strictEqual(unknown.status, 1, unknown.stdout);
+  assert.match(unknown.stderr, /^F-09 is not an item of the approved roadmap\./);
+  assert.strictEqual(repo.git(['rev-parse', '--abbrev-ref', 'HEAD']), 'main', 'a refused start makes no branch');
+
+  const item = ok(arm('F-00', '20261201-platform'), 'intake arm --item F-00');
+  assert.match(item.stdout, /^program\s+billing, roadmap item F-00$/m);
+  assert.match(item.stdout, /^gates\s+spec, design, plan, finish$/m);
+  const branch = repo.git(['rev-parse', '--abbrev-ref', 'HEAD']);
+  assert.match(branch, /^feature\//);
+  denied(hook('pre-write', writeInput(top, CODE_M)), 'the code of the item is locked');
+  assert.match(ok(forgectl(['status'], top), 'status of the item').stdout, new RegExp(`^program billing: F-00 active \\(${branch}\\)$`, 'm'));
+
+  repo.git(['switch', '-q', 'main']);
+  assert.match(ok(forgectl(['status'], top), 'status of the program').stdout, new RegExp(`^roadmap: F-00 active \\(${branch}\\), F-01 planned, `, 'm'));
+  const twice = arm('F-00', '20261201-platform-2');
+  assert.strictEqual(twice.status, 1, twice.stdout);
+  assert.match(twice.stderr, new RegExp(`^F-00 is already started on the branch ${branch}\\.`));
+  repo.write('docs/billing/roadmap.md', repo.read('docs/billing/roadmap.md') + '\nOne more line.\n');
+  assert.match(ok(forgectl(['status'], top), 'status after a roadmap edit').stdout, /^gates: product stale$/m, 'an edit of the approved roadmap is seen');
+  WALKED.add('program record of tier L and its items');
+});
+
+test('walk 19: steps of the full walk that wait for a later build wave', (t) => {
   const waiting = LATER.filter((item) => !has(item[1]));
   const open = LATER.filter((item) => has(item[1]) && !WALKED.has(item[0]));
   for (const item of waiting) t.diagnostic(`not built yet (${item[2]}): ${item[0]}`);
