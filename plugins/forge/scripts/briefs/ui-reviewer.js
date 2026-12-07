@@ -1,14 +1,13 @@
 'use strict';
 const path = require('node:path');
 
-const MODES = ['review', 'rank', 'walk', 'refute', 'compare', 'final'];
-const DEEP_MODES = ['rtl'];
+const MODES = ['review', 'rank', 'walk', 'refute', 'compare', 'final', 'rtl'];
 const MAX_ROWS = 12;
 const SECOND = 'second';
 const ROLE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$/;
 
 function fail(mode) {
-  return Object.assign(new Error(`forgectl brief: ui-reviewer has no mode "${mode}". Modes: ${MODES.concat(DEEP_MODES).join(', ')}`), { code: 'EUIMODE', exit: 2 });
+  return Object.assign(new Error(`forgectl brief: ui-reviewer has no mode "${mode}". Modes: ${MODES.join(', ')}`), { code: 'EUIMODE', exit: 2 });
 }
 
 function uiOf(ctx) {
@@ -135,7 +134,7 @@ const TASKS = {
 function build(ctx, args) {
   const review = reviewRound(ctx);
   const mode = (args && args.mode) || (review ? 'final' : 'review');
-  if (!MODES.includes(mode) && !DEEP_MODES.includes(mode)) throw fail(mode);
+  if (!MODES.includes(mode)) throw fail(mode);
   const ui = uiOf(ctx);
   const part = partOf(args && args.part);
   const round = part.round || (Number.isInteger(ui.round) && ui.round > 0 ? ui.round : 1);
@@ -183,4 +182,4 @@ function build(ctx, args) {
   };
 }
 
-module.exports = { role: 'ui-reviewer', build, partOf, MODES, DEEP_MODES, MAX_ROWS };
+module.exports = { role: 'ui-reviewer', build, partOf, MODES, MAX_ROWS };

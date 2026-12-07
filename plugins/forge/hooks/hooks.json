@@ -17,7 +17,7 @@
         ]
       },
       {
-        "matcher": "mcp__.*__(write_file|edit_file|create_file|create_text_file|create_new_file|replace_text_in_file|replace_file_text_by_path|replace_regex|replace_symbol_body|insert_after_symbol|insert_before_symbol|move_file|delete_file|create_or_update_file|push_files|execute_terminal_command)",
+        "matcher": "mcp__.*__(write_file|edit_file|create_file|create_text_file|create_new_file|replace_text_in_file|replace_file_text_by_path|replace_regex|replace_symbol_body|insert_after_symbol|insert_before_symbol|replace_lines|delete_lines|insert_at_line|replace_content|rename_symbol|rename_refactoring|reformat_file|move_file|delete_file|create_or_update_file|push_files|execute_terminal_command)",
         "hooks": [
           {
             "type": "command",

@@ -333,10 +333,31 @@ function milestoneIds(coverage, name) {
 // #region Git
 
 function underDocs(rel, docsRel) {
-  if (!docsRel) return false;
-  const base = lower(docsRel).replace(/\/+$/, '');
   const file = lower(rel);
-  return file === base || file.startsWith(base + '/');
+  return [].concat(docsRel || []).filter(Boolean).some((item) => {
+    const base = lower(item).replace(/\/+$/, '');
+    return file === base || file.startsWith(base + '/');
+  });
+}
+
+/** The paths that are no code for the task checks: the docs folder of the feature and the domain file. */
+function docsOf(ctx) {
+  return [ctx.feature.docsRel, ctx.feature.control && ctx.feature.control.domainPath].filter(Boolean);
+}
+
+/** Make the result files of the approved verify block git-ignored. Returns the added patterns. */
+function ignoreResults(ctx) {
+  let contract = null;
+  try {
+    contract = plandoc.loadContract(ctx, { approved: true });
+  } catch (err) {
+    return [];
+  }
+  return runner.ignoreResults(ctx.repo, contract.verify).added;
+}
+
+function ignoredLine(added) {
+  return added.length > 0 ? [`result files git-ignored (.git/info/exclude): ${listed(added, 5)}`] : [];
 }
 
 function isAgentWorktree(rel) {
@@ -553,7 +574,7 @@ function settleCommit(ctx) {
   settleMerged(ctx, st, checkout);
   const open = openIn(st, checkout);
   if (!open || open.state !== 'green') return { settled: null, problem: null };
-  const dirty = dirtyCode(ctx.repo.top, ctx.feature.docsRel);
+  const dirty = dirtyCode(ctx.repo.top, docsOf(ctx));
   if (dirty.length > 0) return { settled: null, problem: `uncommitted code: ${listed(dirty, 5)}. Commit the green task first.` };
   const tree = freshTree(ctx);
   if (tree !== open.greenTree) {
@@ -615,8 +636,9 @@ function start(ctx, id) {
     if (problems.length > 0) throw refuse(`the card of ${id} is not complete: ${problems.join('; ')}`);
   }
   milestoneLock(ctx, card);
-  const dirty = dirtyCode(ctx.repo.top, ctx.feature.docsRel);
-  if (dirty.length > 0) throw refuse(`uncommitted code: ${listed(dirty, 5)}. Commit the green task first.`);
+  const added = ignoreResults(ctx);
+  const dirty = dirtyCode(ctx.repo.top, docsOf(ctx));
+  if (dirty.length > 0) throw refuse(`uncommitted changes outside the task: ${listed(dirty, 5)}. Commit them first.`);
   const contract = approvedContract(ctx);
   const base = baselineLib.read(ctx);
   const enabling = isEnabling(card, base);
@@ -631,6 +653,7 @@ function start(ctx, id) {
   const held = Object.keys(tests);
   const lines = [`${id} started (base ${short(git.headSha(ctx.repo.top))})`, ...cardLines(card, enabling)];
   if (held.length > 0) lines.push(`held tests copied and frozen: ${listed(held, 5)}`);
+  lines.push(...ignoredLine(added));
   lines.push(...lessonLines(ctx, card));
   const proven = own && !enabling ? automatedIds(card, contract.coverage).filter((item) => own.proven.includes(item)) : [];
   if (proven.length > 0) {
@@ -668,9 +691,10 @@ async function red(ctx, id) {
   if (t.state === 'stopped') throw refuse(stopText(id));
   if (t.enabling) throw refuse(`${id} is an enabling task: it needs no red record. Run: forgectl task green ${id}`);
   const contract = runContract(ctx);
+  ignoreResults(ctx);
   const top = ctx.repo.top;
   const heldPaths = Object.values(st.frozen).filter((item) => item.task === id && item.kind === 'held').map((item) => item.path);
-  const changed = testFiles(card, changedSince(top, t.head, ctx.feature.docsRel)).filter((file) => fileHash(top, file) !== null);
+  const changed = testFiles(card, changedSince(top, t.head, docsOf(ctx))).filter((file) => fileHash(top, file) !== null);
   const files = [...new Set(changed.concat(heldPaths))].sort();
   if (files.length === 0) throw refuse(`${id} has no test files. Write the failing test first.`);
   const result = await runTaskLine(ctx, contract, { kind: 'task-red', task: id, milestone: t.milestone });
@@ -720,7 +744,7 @@ function frozenProblem(ctx, st, checkout) {
     const here = owner && owner.checkout === checkout;
     const now = fileHash(top, item.path);
     if (!here && (item.kind !== 'held' || now === null || now === item.was)) continue;
-    if (now !== item.sha256) return `frozen test changed: ${item.path}. Restore it, or run: forgectl task reopen-test ${item.path} --reason "<why>"`;
+    if (now !== item.sha256) return `frozen test changed: ${item.path}. Restore it, or run: forgectl task reopen-test ${item.path} --reason "<why, 10+ characters>"`;
   }
   return null;
 }
@@ -746,7 +770,7 @@ function otherChecks(ctx, id) {
   const diffcheck = guarded('./diffcheck');
   if (diffcheck && typeof diffcheck.run === 'function') {
     const found = diffcheck.run(ctx, { scope: 'task', task: id }) || {};
-    const bad = (Array.isArray(found.red) ? found.red : []).filter((item) => !(item && item.kind === 'out-of-scope' && isAgentWorktree(item.file || '')));
+    const bad = (Array.isArray(found.red) ? found.red : []).filter((item) => !(item && item.kind === 'out-of-scope' && (isAgentWorktree(item.file || '') || underDocs(item.file || '', docsOf(ctx)))));
     if (bad.length > 0) throw refuse(`diffcheck: ${bad.slice(0, 5).map((item) => cut(typeof item === 'string' ? item : item.text || item.msg || JSON.stringify(item), 160)).join('; ')}`);
   }
 }
@@ -789,10 +813,11 @@ async function green(ctx, id) {
   const { st, t } = openOwn(ctx, id);
   if (t.state === 'stopped' || t.fails >= MAX_FAILS) throw refuse(stopText(id));
   if (t.state === 'started' && !t.enabling) throw refuse(`${id} has no red record. Run: forgectl task red ${id}`);
+  ignoreResults(ctx);
   const frozen = frozenProblem(ctx, st, t.checkout);
   if (frozen) throw refusedCheck(ctx, id, t, 'tests-changed', frozen);
   const top = ctx.repo.top;
-  const changed = changedSince(top, t.head, ctx.feature.docsRel);
+  const changed = changedSince(top, t.head, docsOf(ctx));
   const scope = scopeProblem(ctx, card, st, changed);
   if (scope) throw refusedCheck(ctx, id, t, 'scope', scope);
   otherChecks(ctx, id);
@@ -913,7 +938,8 @@ async function hold(ctx, milestone, fromDir) {
   }
   const list = cards(ctx).filter((card) => evidence.milestoneNumber(card.milestone) === n);
   if (list.length === 0) throw refuse(`the plan has no task cards for ${name}`);
-  const all = changedSince(repo.top, head, ctx.feature.docsRel);
+  ignoreResults(ctx);
+  const all = changedSince(repo.top, head, docsOf(ctx));
   const owners = all.filter((file) => fileHash(repo.top, file) !== null).map((file) => ({ file, card: ownerCard(list, file) }));
   const foreign = owners.filter((item) => !item.card).map((item) => item.file).concat(all.filter((file) => fileHash(repo.top, file) === null));
   if (foreign.length > 0) throw refuse(`the test author changed files that are no test files of a card of ${name}: ${listed(foreign, 8)}`);
@@ -1070,7 +1096,7 @@ function range(ctx, scope, task) {
 // #region Hooks
 
 function frozenText(file, task) {
-  return `forge: ${file} is a frozen test of ${task}. Change the code, not the test. If the test is wrong: forgectl task reopen-test ${file} --reason "<why>"`;
+  return `forge: ${file} is a frozen test of ${task}. Change the code, not the test. If the test is wrong: forgectl task reopen-test ${file} --reason "<why, 10+ characters>"`;
 }
 
 /** Hook helper: isFrozen(control, absPath, top) -> null | { task, kind, message }. It reads only the control record. */
@@ -1082,7 +1108,7 @@ function isFrozen(control, absPath, top) {
   for (const id of Object.keys(tasks)) {
     const file = Object.keys(tasks[id].tests || {}).find((name) => lower(name) === key);
     if (file === undefined) continue;
-    const kind = tasks[id].state === 'green' ? 'held' : 'task';
+    const kind = ['green', 'done'].includes(tasks[id].state) ? 'held' : 'task';
     return { task: id, kind, message: frozenText(file, id) };
   }
   return null;
@@ -1092,7 +1118,7 @@ function isFrozen(control, absPath, top) {
 function commitCheck(ctx, stagedFiles) {
   if (!ctx || !ctx.feature || !ctx.repo) return { ok: true, message: null };
   const files = Array.isArray(stagedFiles) ? stagedFiles : [];
-  if (files.length > 0 && files.every((file) => underDocs(file, ctx.feature.docsRel))) return { ok: true, message: null };
+  if (files.length > 0 && files.every((file) => underDocs(file, docsOf(ctx)))) return { ok: true, message: null };
   const open = openTask(ctx);
   if (!open || open.state === 'green') return { ok: true, message: null };
   return { ok: false, message: `forge: ${open.id} is ${open.state}. Only green code is committed. Run: forgectl task green ${open.id}` };
@@ -1169,7 +1195,7 @@ function commandFor(open) {
 /** True when a green task is committed: the tree is clean outside the docs path and it is the green code. It writes nothing. */
 function isCommitted(ctx, open) {
   if (open.state !== 'green' || open.checkout !== checkoutId(ctx.repo)) return false;
-  return dirtyCode(ctx.repo.top, ctx.feature.docsRel).length === 0 && freshTree(ctx) === open.greenTree;
+  return dirtyCode(ctx.repo.top, docsOf(ctx)).length === 0 && freshTree(ctx) === open.greenTree;
 }
 
 function reworkText(rework, label) {

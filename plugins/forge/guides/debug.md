@@ -8,7 +8,7 @@ A third failed run stops the task. So find the cause before you run again.
 2. Write one cause guess in one sentence: `forgectl note "<T> guess: <text>"`.
 3. Prove the guess. Read the code path, or add one assertion or one log line. With a running stack, read the trace of the request first: `forgectl signals trace <id>`.
 4. Fix the cause, not the symptom.
-   - Do not change the test. A test that is wrong goes through `forgectl task reopen-test <file> --reason "<why>"`.
+   - Do not change the test. A test that is wrong goes through `forgectl task reopen-test <file> --reason "<why>"` (10 characters or more).
    - Do not widen the card to get around the failure.
    - Do not add a retry, a sleep or a skip.
 5. Run `forgectl task green <T>`.

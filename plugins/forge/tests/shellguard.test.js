@@ -32,16 +32,17 @@ test('danger.json: shape, unique ids, known decisions, a text for every rule', (
     assert.ok(typeof rule.class === 'string' && rule.class !== '', rule.id);
     assert.ok(typeof rule.re === 'string' || Array.isArray(rule.whole), rule.id);
   }
-  assert.deepStrictEqual(RULES.always.map((rule) => rule.id), ['typed-js', 'control-folder', 'personal-folder', 'plugin-folder']);
+  assert.deepStrictEqual(RULES.always.map((rule) => rule.id), ['typed-js', 'typed-dynamic', 'forgectl-lookup', 'control-folder', 'control-folder-built', 'personal-folder', 'plugin-folder']);
   const deny = RULES.rules.filter((rule) => rule.decision === 'deny').map((rule) => rule.id).sort();
-  assert.deepStrictEqual(deny, ['git-add-all', 'git-add-commit', 'git-no-verify', 'git-push', 'git-push-force', 'git-push-other']);
+  assert.deepStrictEqual(deny, ['git-add-all', 'git-add-commit', 'git-alias', 'git-dynamic', 'git-internals', 'git-no-verify', 'git-push', 'git-push-force', 'git-push-inline', 'git-push-other', 'git-push-var', 'git-push-xargs']);
 });
 
 test('danger.json: the exact texts of the spec', () => {
   const text = (id) => RULES.always.concat(RULES.rules).find((rule) => rule.id === id).text;
   assert.strictEqual(text('typed-js'), 'forge: typed.js runs only from a command typed by the user. Nothing changed. Do not try another way. Tell the user the exact line to type, for example: /forge:approve <gate>');
   const control = 'forge: this command names a folder of forge. Only forgectl reads and writes it. Use: forgectl status , forgectl next , forgectl note "<text>"';
-  for (const id of ['control-folder', 'personal-folder', 'plugin-folder']) assert.strictEqual(text(id), control);
+  for (const id of ['control-folder', 'control-folder-built', 'personal-folder', 'plugin-folder']) assert.strictEqual(text(id), control);
+  assert.strictEqual(text('typed-dynamic'), text('typed-js'));
   assert.strictEqual(text('git-add-all'), 'stage explicit paths (git add <path> ...). This form also takes files that are not part of the task');
   assert.strictEqual(text('git-add-commit'), 'run git add and git commit as two calls. The secret scan reads the staged files before the commit');
   assert.strictEqual(text('git-branch-escape'), 'a new or renamed branch leaves the forge feature of this branch');
@@ -146,7 +147,32 @@ test('isGitCommit and commitScope', () => {
   }
 });
 
+test('commitCalls: the folder of each commit from a cd before it and git -C; unknown when it cannot be known', () => {
+  const calls = (command) => shellguard.commitCalls(command).map((call) => [call.dirs, call.unknown, call.paths]);
+  assert.deepStrictEqual(calls('git commit -m x a.cs'), [[[], false, ['a.cs']]]);
+  assert.deepStrictEqual(calls('cd src && git commit -m x a.cs'), [[['src'], false, ['a.cs']]]);
+  assert.deepStrictEqual(calls('cd src; cd "my dir" && git -C sub commit -m x a.cs'), [[['src', 'my dir', 'sub'], false, ['a.cs']]]);
+  assert.deepStrictEqual(calls('cd src && env A=1 git commit a.cs').pop(), [['src'], false, ['a.cs']]);
+  for (const command of ['cd $D && git commit a.cs', 'cd - && git commit a.cs', 'popd; git commit a.cs', 'git -C "$X" commit a.cs', 'git --work-tree=x commit a.cs']) {
+    assert.ok(shellguard.commitCalls(command).some((call) => call.unknown), command);
+  }
+  assert.ok(shellguard.commitCalls('sh -c "cd src && git commit a.cs"').some((call) => call.unknown), 'nested cd');
+  assert.deepStrictEqual(shellguard.commitCalls('git status'), []);
+});
+
+test('writeForm: a command that writes a file; reading commands give null', () => {
+  for (const command of ["sed -i '' s/1/2/ app.js", 'echo x > app.js', 'echo a >> b', 'cat a | tee out.txt', 'cp a b', 'rm a.js', 'git checkout -- a.js', 'git -C x apply p.diff',
+    'git stash', "node -e \"require('fs').writeFileSync('a', '1')\"", "python3 -c \"open('a','w').write('x')\"", 'find . -name x -exec rm {} \\;', 'sudo mv a b']) {
+    assert.ok(shellguard.writeForm(command), command);
+  }
+  for (const command of ['git diff 2>/dev/null', 'git log --oneline | head', 'grep -rn "a>b" src', 'ls &> /dev/null', 'cmd 1>&2', 'git status', 'git stash list',
+    'git branch --show-current', 'forgectl review-check add rows.json', 'rg foo > /dev/null', 'cat <<EOF']) {
+    assert.strictEqual(shellguard.writeForm(command), null, command);
+  }
+});
+
 test('messages', () => {
+  assert.strictEqual(shellguard.messages['S-NOWRITE']({ role: 'reviewer', segment: 'echo x > a.js' }), 'forge: role reviewer writes no file (echo x > a.js). Put what you found into your final message for the main thread.');
   assert.strictEqual(shellguard.messages['S-ROLE']({ role: 'reviewer', cmd: 'verify', list: 'note, status' }), 'forge: role reviewer may not run "forgectl verify". Allowed: note, status.');
   assert.strictEqual(shellguard.messages['S-ROLE']({ role: 'scout', cmd: 'note', list: '' }), 'forge: role scout may not run "forgectl note". Allowed: none.');
   assert.ok(shellguard.messages['S-DENY']({ text: 'T', segment: 'S' }).startsWith('forge: blocked: T (S).'));
@@ -163,4 +189,59 @@ test('check: a rule with "project" does not hit a Compose project that forge mad
     assert.strictEqual(shellguard.check(command, own).hit.id, 'compose-down-volumes', command);
   }
   assert.strictEqual(shellguard.check('docker volume rm forge-feat', own).hit.id, 'docker-prune', 'other rules do not read the list');
+});
+
+test('round 3: write forms of the write-none roles', () => {
+  for (const command of ['echo x >|src/app.cs', 'sort -o src/app.cs src/app.cs', 'curl -o src/app.cs http://x', 'awk -i inplace 1 src/app.cs', 'ex -sc "wq" src/app.cs',
+    'cat a | sponge src/app.cs', 'tar -xf a.tar', 'unzip a.zip', 'git worktree add ../x', "python3 -c \"import shutil;shutil.copy('a','b')\"", "python3 -c \"import os;os.rename('a','b')\""]) {
+    assert.ok(shellguard.writeForm(command), command);
+  }
+  for (const command of ['sort a.txt', 'curl http://x', 'tar -tf a.tar', 'git worktree list', 'awk 1 a.txt']) assert.strictEqual(shellguard.writeForm(command), null, command);
+});
+
+test('round 3: forgectlCalls sees a path, a lookup and node with cli.js; dynamicHead finds a variable or $( ) command word', () => {
+  const names = (command) => shellguard.forgectlCalls(command).map((call) => call.command);
+  assert.deepStrictEqual(names('bin/forgectl propose spec'), ['propose']);
+  assert.deepStrictEqual(names('/x/forgectl.cmd propose spec'), ['propose']);
+  assert.deepStrictEqual(names('"$(command -v forgectl)" propose spec'), ['propose']);
+  assert.deepStrictEqual(names('$(which forgectl) propose spec'), ['propose']);
+  assert.deepStrictEqual(names('node "$(command -v forgectl)" propose spec'), ['propose']);
+  assert.deepStrictEqual(names('node /p/scripts/cli.js propose spec'), ['propose']);
+  assert.deepStrictEqual(names('node cli.js test'), []);
+  assert.deepStrictEqual(names('node scripts/build.js'), []);
+  assert.strictEqual(shellguard.dynamicHead('$(which forgectl) propose spec'), '$(which forgectl) propose spec');
+  assert.strictEqual(shellguard.dynamicHead('ls && $CMD x'), '$CMD x');
+  assert.strictEqual(shellguard.dynamicHead('X=$(pwd) npm test'), null);
+  assert.strictEqual(shellguard.dynamicHead('npm test'), null);
+});
+
+test('round 3: commitScope reads --pathspec-from-file and --pathspec-nul as the whole work tree', () => {
+  for (const command of ['git commit -m x --pathspec-from-file=f', 'git commit -m x --pathspec-from-file f', 'git commit -m x --pathspec-nul --pathspec-from-file=f']) {
+    assert.deepStrictEqual(shellguard.commitScope([command]), { all: true, paths: [] }, command);
+  }
+});
+
+test('round 3: movedDirs gives cd targets in order, git -C, --git-dir and --work-tree; a variable is unknown', () => {
+  const cwd = path.resolve('/w/a');
+  assert.deepStrictEqual(shellguard.movedDirs('cd ../b && cd c && git status', cwd, '/h'), { dirs: [path.resolve('/w/b'), path.resolve('/w/b/c')], unknown: false });
+  assert.deepStrictEqual(shellguard.movedDirs('git -C /r status; git --git-dir=/s/.git log; git --work-tree ~/t diff', cwd, '/h'), { dirs: [path.resolve('/r'), path.resolve('/s/.git'), path.resolve('/h/t')], unknown: false });
+  assert.strictEqual(shellguard.movedDirs('cd "$D" && git status', cwd, '/h').unknown, true);
+  assert.strictEqual(shellguard.movedDirs('git -C $(pwd) status', cwd, '/h').unknown, true);
+  assert.deepStrictEqual(shellguard.movedDirs('npm test', cwd, '/h'), { dirs: [], unknown: false });
+});
+
+test('round 3: anywhere rules read the whole command, so code with ; inside quotes is seen', () => {
+  const p = 'pu' + 'sh';
+  for (const command of [`python3 -c "import os;os.system('git ${p}')"`, `python3 -c "import os; os.system('git ${p} origin main')"`, `node -e "const c=require('child_process');c.execSync('git ${p}')"`]) {
+    const hit = shellguard.check(command, CTX).hit;
+    assert.ok(hit && hit.decision === 'deny', command);
+  }
+  assert.ok(shellguard.wide('a; b').includes('a; b'));
+});
+
+test('round 3: startDir reads a command as if a cd to that folder came first', () => {
+  const ctx = Object.assign({}, CTX, { commonDir: '/r/.git', only: 'always' });
+  assert.strictEqual(shellguard.check('echo x >> forge/feat/ledger.jsonl', ctx).hit, null);
+  assert.strictEqual(shellguard.check('echo x >> forge/feat/ledger.jsonl', Object.assign({}, ctx, { startDir: '/r/.git' })).hit.id, 'control-folder');
+  assert.strictEqual(shellguard.check('cd forge', Object.assign({}, ctx, { startDir: '/r/.git' })).hit.id, 'control-folder');
 });

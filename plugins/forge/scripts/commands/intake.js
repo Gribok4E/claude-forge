@@ -9,6 +9,8 @@ const repocheck = require('../lib/repocheck');
 const store = require('../lib/store');
 const tierLib = require('../lib/tier');
 
+const SHAPE_EXAMPLE = 'features=1,req=1,areas=1,data=none,contract=none,component=no,ui=none,routes=no,files=2,lines=20';
+const SHAPE_HINT = `<shape>: ${SHAPE_EXAMPLE} (optional: routes, tags=money+state, files, lines)`;
 const USAGES = {
   check: 'forgectl intake check [--ticket <KEY>] [--title "<title>"] [--shape <shape>] [--docs <dir>] [--base <branch>]',
   arm: 'forgectl intake arm --slug <slug> --title "<title>" --tier S|M|L --depth standard|deep --shape <shape> [--branch <name> | --stay] [--base <branch>] '
@@ -131,6 +133,7 @@ function shapeOf(ctx, sub, text) {
   if (!shape.error) return shape;
   ctx.out.line(`intake ${sub}: bad --shape`);
   ctx.out.lines(shape.error);
+  ctx.out.line(SHAPE_HINT);
   return null;
 }
 
@@ -377,7 +380,7 @@ function runCheck(ctx, argv) {
   body.push(row('doctor', doctor.text));
   body.push(row('proposal', `slug ${slug}  branch ${info.branch === (base && base.ref) ? branch.name : info.branch + ' (current)'}${branch.exists ? '  WARN: this branch exists' : ''}`));
   if (rule) body.push(...tierLines(rule));
-  else body.push(row('tier', 'not proposed: pass --shape features=..,req=..,areas=..,data=..,contract=..,component=..,ui=..'));
+  else body.push(row('tier', `not proposed: pass --shape ${SHAPE_EXAMPLE}`));
   if (rule && flags.title) {
     body.push(row('next', `forgectl intake arm --slug ${slug} --title "${flags.title}" --tier ${rule.tier} --depth standard --shape ${tierLib.formatShape(shape)}`
       + (flags.ticket ? ' --ticket ' + flags.ticket : '') + (flags.docs ? ' --docs ' + flags.docs : '') + (flags.base ? ' --base ' + flags.base : '') + (item ? ' --item ' + item : '')));
@@ -822,7 +825,7 @@ function sessionArg(args) {
 module.exports = {
   name: 'intake',
   summary: 'Check the repository, arm a feature on a branch, set its sources and depth, run the tier rule again, confirm the playback',
-  usage: Object.values(USAGES).join(' | '),
+  usage: Object.values(USAGES).concat(SHAPE_HINT).join(' | '),
   needs: { repo: false, feature: false, alive: 'always' },
   deps,
   ctxOptions(args) {

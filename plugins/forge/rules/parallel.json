@@ -28,10 +28,10 @@
     "mN": [
       { "job": "coldstart", "argv": ["coldstart"], "when": "hasStack" },
       { "job": "retro", "argv": ["retro", "--scope", "{gate}"], "when": "always" },
-      { "job": "clean", "argv": ["clean", "--check"], "when": "always" }
+      { "job": "clean", "argv": ["clean", "--check"], "when": "always", "results": { "1": "leftovers found" } }
     ],
     "finish": [
-      { "job": "clean", "argv": ["clean", "--check"], "when": "always" }
+      { "job": "clean", "argv": ["clean", "--check"], "when": "always", "results": { "1": "leftovers found" } }
     ],
     "product": [
       { "job": "facts", "argv": ["facts"], "when": "always" }

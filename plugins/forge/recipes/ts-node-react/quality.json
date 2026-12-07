@@ -208,8 +208,48 @@
   },
   "worktreeLinks": [],
   "worktreePrepare": [
-    "npm",
-    "ci",
-    "--ignore-scripts"
+    {
+      "ifFile": "package-lock.json",
+      "command": [
+        "npm",
+        "ci",
+        "--ignore-scripts"
+      ]
+    },
+    {
+      "ifFile": "npm-shrinkwrap.json",
+      "command": [
+        "npm",
+        "ci",
+        "--ignore-scripts"
+      ]
+    },
+    {
+      "ifFile": "pnpm-lock.yaml",
+      "command": [
+        "pnpm",
+        "install",
+        "--frozen-lockfile",
+        "--ignore-scripts"
+      ]
+    },
+    {
+      "ifFile": "yarn.lock",
+      "command": [
+        "yarn",
+        "install",
+        "--frozen-lockfile"
+      ]
+    },
+    {
+      "ifDependencies": "package.json",
+      "command": [
+        "npm",
+        "install",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund"
+      ]
+    }
   ]
 }

@@ -24,7 +24,7 @@ Steps of a test pass (milestone, finish):
 4. Check that `forgectl targets` is green and that the harness exists in the attack folder. The harness arrives with the first authenticated operation.
 5. Run `forgectl brief attacker --gate m<N>` (or `--gate finish`). Start `forge:attacker` with the printed prompt. The brief holds at most 15 rows. The attacker writes tests only in the attack folder. The gate hook denies every other write.
 6. Run the attack line through `forgectl verify --milestone` (or `forgectl verify --final`). A red test is a finding. A green test stays as a regression test, or is deleted.
-7. Write the findings into a file and record them: `forgectl review-check add <file> --source attack`. Each finding ends as a fix with a failing test first, a requirement, or an accepted risk with `D-nnn`.
+7. Write the findings into a file and record them: `forgectl review-check add <file> --source attack`. Add the file also when it has no findings (`"findings": []`): this records the pass. After the last code change add it again. Each finding ends as a fix with a failing test first, a requirement, or an accepted risk with `D-nnn`.
 8. Round 2 only when round 1 confirmed a finding. After round 2 stop and report to the user.
 
 `/forge:attack [scope]` typed by the user:

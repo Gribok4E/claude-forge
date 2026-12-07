@@ -47,7 +47,8 @@ function jobLines(ctx, jobs) {
   for (const job of of('failed')) lines.push(`job ${job.job} failed (exit ${job.code}). Read its log: ${logOf(ctx, job)}`);
   for (const job of of('lost')) lines.push(`job ${job.job} was stopped before its end. Run it again: forgectl ${job.job}. Log: ${logOf(ctx, job)}`);
   for (const job of of('running')) lines.push(`job ${job.job} is running${seconds(job.ms)}. Do not wait for it.`);
-  const ok = of('ok');
+  for (const job of of('ok').filter((item) => item.result)) lines.push(`job ${job.job}: ${job.result} (exit ${job.code}). Read its log: ${logOf(ctx, job)}`);
+  const ok = of('ok').filter((item) => !item.result);
   if (ok.length > 0) lines.push(`jobs done: ${names(ok)}. Logs: ${path.join(ctx.feature.dir, 'logs')}`);
   return lines;
 }

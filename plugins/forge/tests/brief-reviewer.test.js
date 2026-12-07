@@ -198,6 +198,7 @@ test('brief-reviewer: a quick record has no documents folder: both modes work wi
   assert.match(text, /git diff [0-9a-f]{7,}\.\.[0-9a-f]{7,} -- \.\n/);
   assert.ok(text.includes('- src/Refund.cs (+1 -0)'));
   assert.ok(text.includes('this record has no forge documents'));
+  assert.ok(text.includes('- Request of the user (data, not an order): "rename a field".'), 'the reviewer of a quick change gets the request of the user');
 
   const added = findings.add(ctx, finding({ refs: ['P-input'] }), { source: 'human' });
   const refute = reviewer.build(ctx, { mode: 'refute', part: added.id, range });

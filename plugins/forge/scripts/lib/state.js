@@ -85,7 +85,7 @@ function limitsOf(control) {
   }
   for (const id of Object.keys(control.tasks || {})) {
     const task = control.tasks[id];
-    if (task.fails >= LIMITS.taskFails && task.state !== 'green') lines.push(`task ${id}: 3 failed green runs. Stop and ask the user.`);
+    if (task.fails >= LIMITS.taskFails && task.state !== 'green' && task.state !== 'done') lines.push(`task ${id}: 3 failed green runs. Stop and ask the user.`);
   }
   for (const m of Object.keys(control.rework || {})) {
     if (control.rework[m] >= LIMITS.reworkRounds) lines.push(`milestone ${m}: 3 rework rounds. Ask the user.`);
@@ -186,7 +186,7 @@ function compute(control, live) {
   }
   if (control.damaged || !control.state) {
     out.phase = 'damaged';
-    out.next = { who: 'user', cmd: '/forge:approve adopt' };
+    out.next = { who: 'claude', cmd: `forgectl propose adopt ${control.feature || '<feature>'}, then the user types /forge:approve adopt` };
     return out;
   }
   if (control.state === 'quick' || control.kind === 'quick') {
@@ -200,7 +200,9 @@ function compute(control, live) {
     out.phase = 'done';
     out.evidence = freshness(control.evidence.final, tree);
     if (out.evidence === 'stale') out.next = { who: 'user', cmd: '/forge:fix' };
-    else if (!control.pr) out.next = { who: 'claude', cmd: 'commit verify.md, then forgectl pr and forgectl pr --body' };
+    else if (!control.pr && control.counters && control.counters.reopens > 0) {
+      out.next = { who: 'claude', cmd: 'commit verify.md, then forgectl pr --update and forgectl pr --body' };
+    } else if (!control.pr) out.next = { who: 'claude', cmd: 'commit verify.md, then forgectl pr and forgectl pr --body' };
     else out.next = { who: 'user', cmd: 'push and open the pull request' };
     return out;
   }

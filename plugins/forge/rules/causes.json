@@ -58,7 +58,7 @@
     {"rule":"sabotage-survivor","match":{"type":"sabotage.run","survived":">=1"},"kind":"proof","cause":"test.weak","key":["milestone"]},
     {"rule":"wave-failed","match":{"type":"wave.merged","result":["conflict","red"]},"kind":"wave","cause":"plan.wrong-order","key":["wave"]},
     {"rule":"agent-stuck","match":{"type":"agent.stopped","status":"no-green"},"kind":"agent","cause":"plan.thin-card","key":["task"]},
-    {"rule":"coldstart-red","match":{"type":"coldstart.run","ok":false,"mode":"full"},"kind":"proof","cause":"env.not-running","key":["milestone"]},
+    {"rule":"coldstart-red","match":{"type":"coldstart.run","ok":false,"mode":"full","result":"red"},"kind":"proof","cause":"env.not-running","key":["milestone"]},
     {"rule":"hook-error","match":{"type":"hook.failed"},"kind":"tool","cause":"tool.forge-defect","key":["event"]}
   ],
   "kinds": ["deny","proof","reopen","reject","rework","finding","attack","escape","human","wave","agent","env","user","assumption","tool","taste","other"],

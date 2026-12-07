@@ -14,6 +14,7 @@ const MAX_CELL = 70;
 const BIG_CHANGE = 800;
 const CAPS = { requirements: 10, notVerified: 6, notes: 6 };
 const FLOORS = { requirements: 3, notVerified: 2, notes: 2 };
+const FROZEN = 'acrows.json';
 const CI_LINE = '- CI was not run before this push.';
 const REPLY_HEAD = ['| Comment (file:line) | Fixed / Not fixed / Partly fixed | Why | Commit |', '|---|---|---|---|'];
 const FALLBACK = ['## What', '{{what}}', '', '## How to read this PR', '{{read}}', '', '## Requirements and tests', '{{requirements}}', '',
@@ -98,16 +99,45 @@ function readLines(ctx, stats) {
   return [`1. Read \`${docs}/spec.md\` first.`, commits, `3. \`${docs}/verify.md\` is a generated record of the checks.`];
 }
 
-function requirementRows(ctx) {
+function liveRows(ctx) {
   const evidence = optional('evidence');
   if (!evidence || typeof evidence.acStatus !== 'function') return null;
   const rows = quiet(() => evidence.acStatus(ctx, { upTo: 'all' }), null);
   if (!Array.isArray(rows)) return null;
   return rows.map((row) => {
     const tests = Array.isArray(row.tests) ? row.tests : [];
-    const test = tests.length > 0 ? tests[0].test : row.state === 'manual' ? 'manual' : 'none';
-    return `| ${cell(row.ac)} | ${cell(test)} | ${cell(row.file || '-')} |`;
+    return { ac: String(row.ac), test: tests.length > 0 ? String(tests[0].test) : row.state === 'manual' ? 'manual' : 'none' };
   });
+}
+
+function frozenFile(ctx) {
+  return path.join(ctx.feature.dir, FROZEN);
+}
+
+/**
+ * Saves the requirement rows of the current tree next to the ledger: the file, or null. Never throws.
+ * <remarks>The finish approval calls it before the shrink removes the evidence records; pr reads it while the tree is the same.</remarks>
+ */
+function freeze(ctx) {
+  if (!ctx || !ctx.feature) return null;
+  const rows = liveRows(ctx);
+  if (rows === null) return null;
+  const file = frozenFile(ctx);
+  return quiet(() => {
+    fs.writeFileSync(file, JSON.stringify({ v: 1, tree: ctx.live.tree(), rows }) + '\n');
+    return file;
+  }, null);
+}
+
+function frozenRows(ctx) {
+  const data = quiet(() => JSON.parse(fs.readFileSync(frozenFile(ctx), 'utf8')), null);
+  if (!data || !Array.isArray(data.rows) || data.tree !== quiet(() => ctx.live.tree(), null)) return null;
+  return data.rows;
+}
+
+function requirementRows(ctx) {
+  const rows = frozenRows(ctx) || liveRows(ctx);
+  return rows === null ? null : rows.map((row) => `| ${cell(row.ac)} | ${cell(row.test)} |`);
 }
 
 function testLines(ctx) {
@@ -116,6 +146,10 @@ function testLines(ctx) {
     return [`Follow \`${guide}\`: its last part has the start command and the steps.`];
   }
   return [`No manual test guide was written (\`${guide}\` is missing).`];
+}
+
+function isCiLine(line) {
+  return /\bCI\b/.test(line);
 }
 
 function notVerifiedRows(ctx) {
@@ -159,7 +193,7 @@ function templateLines(ctx) {
 function requirementLines(rows, cap, verify) {
   if (rows === null) return [`The table of requirements and tests: ${verify}, section "Coverage".`];
   if (rows.length === 0) return ['none'];
-  return ['| Requirement | Test | Main file |', '|---|---|---|'].concat(capped(rows, cap, (n) => `${n} more: ${verify}, section "Coverage".`));
+  return ['| Requirement | Test |', '|---|---|'].concat(capped(rows, cap, (n) => `${n} more: ${verify}, section "Coverage".`));
 }
 
 function render(ctx, data, caps) {
@@ -169,7 +203,8 @@ function render(ctx, data, caps) {
     read: data.read,
     requirements: requirementLines(data.requirements, caps.requirements, verify),
     test: data.test,
-    notVerified: capped(data.notVerified, caps.notVerified, (n) => `- ${n} more: ${verify}, section "Not verified".`).concat(CI_LINE),
+    notVerified: capped(data.notVerified.filter((line) => !isCiLine(line)), caps.notVerified, (n) => `- ${n} more: ${verify}, section "Not verified".`)
+      .concat(data.notVerified.find(isCiLine) || CI_LINE),
     notes: data.notes.length === 0 ? ['none'] : capped(data.notes, caps.notes, (n) => `- ${n} more: ${verify}, section "Findings".`),
   });
 }
@@ -302,4 +337,4 @@ function reply(ctx, fixNumber) {
   return rows.length === 0 ? [] : REPLY_HEAD.concat(rows);
 }
 
-module.exports = { build, reply, fileText, deps, MAX_BODY };
+module.exports = { build, reply, fileText, freeze, deps, MAX_BODY, FROZEN };

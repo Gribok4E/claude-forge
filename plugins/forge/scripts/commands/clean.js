@@ -195,15 +195,28 @@ async function runPlain(ctx, view) {
   return open > 0 ? 1 : 0;
 }
 
+/**
+ * The entry checks of the CLI for every mode but --machine: hooks alive in an armed repo, no newer record (K01), no damaged ledger (K02).
+ * <remarks>The module needs alive "never", so that --machine also runs in a repo whose hooks are down or whose ledger is damaged.</remarks>
+ */
+function guard(ctx) {
+  if (ctx.lookup && ctx.lookup.armed && !(ctx.alive && ctx.alive.fresh)) throw refusal(3, 'forgectl: forge hooks are not running: run /forge:doctor');
+  const block = (code) => (Array.isArray(ctx.check) ? ctx.check : []).find((item) => item && item.code === code && item.level === 'block');
+  const found = block('K01') || block('K02');
+  if (found) throw refusal(1, 'forgectl: ' + found.line);
+  if (ctx.lookup && ctx.lookup.ambiguous) throw refusal(1, `forgectl: two features fit this checkout: ${(ctx.lookup.candidates || []).join(', ')}. Run /forge:doctor`);
+}
+
 module.exports = {
   name: 'clean',
   summary: 'Remove what forge created (worktrees, task branches, temp folders, containers) and list what stays',
   usage: USAGE,
-  needs: { repo: false, feature: false, alive: 'armed' },
+  needs: { repo: false, feature: false, alive: 'never' },
   async run(ctx, argv) {
     const opts = parse(argv);
     if (opts.machine) return runMachine(ctx);
     if (!ctx.repo) throw refusal(3, 'forgectl: not inside a git repository');
+    guard(ctx);
     if (opts.keep !== null) return runKeep(ctx, opts);
     if (opts.check) return runCheck(ctx);
     const view = cleaner.plan(ctx, { drop: opts.drop, images: opts.images });

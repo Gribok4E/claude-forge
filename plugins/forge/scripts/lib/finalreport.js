@@ -130,6 +130,7 @@ function doneOpen(ctx) {
     .map((item) => (item !== null && typeof item === 'object' ? { id: String(item.key || item.id), n: String(item.id), text: oneLine(item.text || item.title || '') } : { id: String(item), n: String(item), text: '' }))
     .concat(cold ? [cold] : [])
     .filter((item) => !(othersApproved && (item.id === 'gates-approved' || item.n === '27')))
+    .filter((item) => !(othersApproved && (item.id === 'nothing-weakened' || item.n === '18') && /^weakened without an approval/.test(item.text)))
     .filter((item) => item.id !== 'workspace-clean' && item.n !== '30')
     .map((item) => ({ id: item.id, text: item.text }));
 }

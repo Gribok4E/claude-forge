@@ -666,7 +666,10 @@ function carryOver(ctx, entries) {
   }
 }
 
-/** After the approval of finish: remove what the feature created and shrink its control folder to the kept files: { bytes }. */
+/**
+ * After the approval of finish: remove what the feature created and shrink its control folder to the kept files: { bytes }.
+ * <remarks>The approved copies and baseline.json stay: /forge:fix reopens the feature, and verify and task start read them. acrows.json stays for the PR text.</remarks>
+ */
 function shrink(ctx) {
   needRepo(ctx);
   if (!ctx.feature) throw fail('ENOFEATURE', 'no forge feature on this branch');
@@ -680,7 +683,15 @@ function shrink(ctx) {
   }
   const before = created.sizeOf(ctx.feature.dir);
   carryOver(ctx, created.list(ctx, { feature: name }).filter((entry) => entry.file !== path.join(ctx.controlRoot, 'created.jsonl')));
-  store.removeFeature(ctx, { keepLedger: true });
+  const kept = [ctx.feature.paths.approved, ctx.feature.paths.baseline, path.join(ctx.feature.dir, 'acrows.json')]
+    .filter((file) => fs.existsSync(file))
+    .map((file) => ({ file, aside: path.join(ctx.controlRoot, `.kept-${name}-${process.pid}-${path.basename(file)}`) }));
+  kept.forEach((item) => fs.renameSync(item.file, item.aside));
+  try {
+    store.removeFeature(ctx, { keepLedger: true });
+  } finally {
+    kept.forEach((item) => fs.renameSync(item.aside, item.file));
+  }
   return { bytes: bytes + Math.max(0, before - created.sizeOf(ctx.feature.dir)) };
 }
 

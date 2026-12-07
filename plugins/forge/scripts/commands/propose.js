@@ -92,14 +92,14 @@ function documentsOf(mod, ctx) {
     .map((doc) => Object.assign({}, doc, { path: slash(doc.path) }));
 }
 
-/** Live hashes of documents: { hashes: { key: hash }, missing: [path] }. */
+/** Live hashes of documents: { hashes: { key: hash }, missing: [path, or "path (part X)" for a part key] }. */
 function hashDocs(top, docs) {
   const hashes = {};
   const missing = [];
   for (const doc of docs) {
     const key = keyOf(doc);
     const value = live.hashKey(top, key);
-    if (value === null) missing.push(doc.path);
+    if (value === null) missing.push(key === doc.path ? doc.path : `${doc.path} (part ${key.includes('#') ? key.slice(key.lastIndexOf('#') + 1) : key})`);
     else hashes[key] = value;
   }
   return { hashes, missing };
@@ -611,7 +611,13 @@ async function runWith(ctx, argv, deps) {
   if (missing.length > 0) return refuse(ctx, 'P05', `missing document: ${missing[0]}`);
   if ((gate.kind === 'milestone' || gate.kind === 'finish') && typeof mod.canApprove === 'function') {
     const can = mod.canApprove(ctx) || {};
-    if (!can.ok) return refuse(ctx, 'P07', oneLine(can.reason || 'the gate cannot be approved now'));
+    if (!can.ok) {
+      const list = Array.isArray(can.lines) ? can.lines.map(oneLine).filter((line) => line !== '') : [];
+      if (list.length === 0) return refuse(ctx, 'P07', oneLine(can.reason || 'the gate cannot be approved now'));
+      ctx.out.line('REFUSED P07:');
+      ctx.out.lines(list.map((line) => '  ' + line));
+      return 1;
+    }
   }
   const lints = await runLints(mod, ctx);
   if (lints.failed.length > 0) {

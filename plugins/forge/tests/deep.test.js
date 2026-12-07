@@ -538,6 +538,22 @@ test('deep: buildArgs ui-review needs the packets of the round and gives two bri
   assert.ok(briefText(args.refute.brief).includes('findings-refute-all.txt'));
 });
 
+test('deep: buildArgs ui-review with --round writes every ui-reviewer brief for that round, not the stored one', (t) => {
+  const w = world(t, { ui: true });
+  w.repo.write('docs/feat/ui/map.json', JSON.stringify(MAP));
+  w.repo.write('docs/feat/ui/review/round-2/packet-1/packet.json', '{}');
+  w.repo.write('docs/feat/ui/review/round-2/findings.json', '{}');
+  const args = deep.buildArgs(w.ctx, 'ui-review', { round: '2' });
+  assert.strictEqual(args.round, 2);
+  const files = [args.packets[0].brief, args.packets[0].second, args.refute.brief].concat(args.walks.map((item) => item.brief));
+  for (const file of files) {
+    const text = briefText(file);
+    assert.ok(text.includes('round-2/') && !text.includes('round-1/'), file);
+  }
+  assert.ok(briefText(args.packets[0].second).includes('round-2/findings-review-1-second.txt'));
+  assert.ok(briefText(args.walks[0].brief).includes('round-2/findings-walk-1-clerk.txt'));
+});
+
 test('deep: buildArgs ui-review gives a right-to-left brief only when the UI brief or the map names such a language', (t) => {
   const w = world(t, { ui: true });
   w.repo.write('docs/feat/ui/map.json', JSON.stringify(MAP));

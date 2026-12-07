@@ -84,6 +84,17 @@ test('verifymd: the adoption of another clone reads the run facts and the full h
   }
 });
 
+test('verifymd: a weakened item that an approval covered stays in the record after the approval', () => {
+  const toy = make();
+  const ctx = ctxFor(toy.repo);
+  assert.match(verifymd.render(ctx), /## Weakened\n\nWeakened checks: none\.\n/);
+  ctx.append('weakened.explained', { key: 'w:d282ec', text: 'the import path | moved' });
+  require('./helpers/store').approveFixture(ctx, 'm1', { tree: 'fixture' }, { weakenedKeys: ['w:d282ec', 'w:aa11bb'] });
+  const text = verifymd.render(ctxFor(toy.repo));
+  assert.match(text, /## Weakened\n\n\| key \| kind \| where \| reason \| state \|\n\|---\|---\|---\|---\|---\|\n\| w:d282ec \| [^|]+ \| [^|]+ \| the import path \/ moved \| approved at m1 \|\n\| w:aa11bb \| [^|]+ \| [^|]+ \| \(no reason\) \| approved at m1 \|\n/);
+  assert.ok(!text.includes('Weakened checks: none.'));
+});
+
 test('verifymd: without the report module of area 07 it writes its own short sections', () => {
   const toy = make();
   const finalreport = require('../scripts/lib/finalreport');

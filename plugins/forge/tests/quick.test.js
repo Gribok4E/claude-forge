@@ -20,6 +20,7 @@ function setup(t, files) {
   process.env.USERPROFILE = process.env.HOME;
   process.env.CLAUDE_CONFIG_DIR = path.join(repo.root, 'claude');
   helper.touchAlive(repo);
+  repo.git(['checkout', '-q', '-b', 'quick/work']);
   return repo;
 }
 
@@ -90,6 +91,21 @@ test('start is refused on a branch with a feature, and check too', (t) => {
   const c = run(repo, ['check']);
   assert.strictEqual(c.code, 1);
   assert.strictEqual(store.listFeatures(helper.ctxFor(repo).repo).length, 1);
+});
+
+test('start is refused on a protected branch; the record keeps no base ref, so a commit on the quick branch passes the commit rule', (t) => {
+  const repo = setup(t);
+  repo.git(['checkout', '-q', 'main']);
+  const r = run(repo, ['start']);
+  assert.strictEqual(r.code, 1);
+  assert.strictEqual(r.error.message, 'quick: main is a protected branch. A commit there is refused. Switch to a branch first: git switch -c quick/<slug>');
+  assert.strictEqual(store.listFeatures(helper.ctxFor(repo).repo).length, 0);
+  repo.git(['checkout', '-q', 'quick/work']);
+  assert.strictEqual(run(repo, ['start']).code, 0);
+  const ctx = helper.ctxFor(repo);
+  assert.strictEqual(ctx.feature.control.base.ref, null);
+  const gitrules = require('../scripts/lib/gitrules');
+  assert.strictEqual(gitrules.checkCommitCommand('git commit -m msg', { branch: ctx.branch, base: ctx.feature.control.base }), null);
 });
 
 test('start is refused without a commit and on a detached HEAD', (t) => {
@@ -279,7 +295,7 @@ test('the guide names the limits, the two commands and follows the guide rules',
   assert.ok(rows[0].startsWith('Used by: '));
   assert.ok(rows[1].startsWith('Reads: '));
   assert.strictEqual(rows[2], 'Exit: forgectl quick check');
-  for (const part of ['forgectl quick start', 'forgectl quick check', '5 changed files', '150 changed lines', 'forge:reviewer', '/forge:start']) {
+  for (const part of ['forgectl quick start', 'forgectl quick check', '5 changed files', '150 changed lines', 'forge:reviewer', '/forge:start', '`git switch -c quick/<slug>`']) {
     assert.ok(text.includes(part), part);
   }
   for (const span of text.match(/`forgectl quick [^`]+`/g) || []) assert.ok(command.usage.includes(span.slice(1, -1)), span);

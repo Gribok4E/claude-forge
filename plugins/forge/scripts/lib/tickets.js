@@ -118,6 +118,18 @@ function realForm(p) {
   return process.platform === 'win32' || process.platform === 'darwin' ? real.toLowerCase() : real;
 }
 
+/** True for a file that only its owner, the user of this process, can read and write (mode 0600). Always true on Windows. */
+function isPrivate(file) {
+  if (process.platform === 'win32') return true;
+  try {
+    const stat = fs.lstatSync(file);
+    const ownUser = typeof process.getuid !== 'function' || stat.uid === process.getuid();
+    return stat.isFile() && ownUser && (stat.mode & 0o077) === 0;
+  } catch (err) {
+    return false;
+  }
+}
+
 function sameArgv(a, b) {
   return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((word, i) => word === b[i]);
 }
@@ -129,7 +141,7 @@ function matches(ticket, want, now) {
     && typeof ticket.cwd === 'string' && realForm(ticket.cwd) === realForm(want.cwd);
 }
 
-/** Take the one fresh ticket that fits { sessionId, argv, cwd, now } and delete it: the ticket, or null. */
+/** Take the one fresh ticket that fits { sessionId, argv, cwd, now } and delete it: the ticket, or null. A ticket file that is not private (0600) does not count. */
 function consume(ticketDir, want) {
   const now = want && typeof want.now === 'number' ? want.now : Date.now();
   if (!want || typeof want.sessionId !== 'string' || want.sessionId === '' || typeof want.cwd !== 'string') return null;
@@ -137,7 +149,7 @@ function consume(ticketDir, want) {
   for (const name of namesIn(ticketDir)) {
     if (!name.endsWith(SUFFIX)) continue;
     const file = path.join(ticketDir, name);
-    const ticket = readTicket(file);
+    const ticket = isPrivate(file) ? readTicket(file) : null;
     if (matches(ticket, want, now)) found.push({ file, ticket });
   }
   if (found.length !== 1) return null;

@@ -581,3 +581,18 @@ test('arm: the folder names adopt and locks of the control folder are no feature
   const ctx = helper.ctxFor(repo);
   for (const feature of ['adopt', 'locks']) assert.throws(() => store.arm(ctx, armData({ feature })), { code: 'ENAME' });
 });
+
+test('arm on a branch named like an Object member ("constructor", "__proto__") makes an own registry row', () => {
+  for (const branch of ['constructor', '__proto__']) {
+    const repo = makeRepo({ files: { 'src/a.cs': 'a\n' }, branch });
+    repos.push(repo);
+    const ctx = helper.armFixture(repo, { feature: 'feat' });
+    const reg = registryOf(repo);
+    assert.ok(Object.prototype.hasOwnProperty.call(reg.branches, branch), branch);
+    assert.strictEqual(registry.row(reg, branch).feature, 'feat');
+    assert.strictEqual(Object.getPrototypeOf(reg.branches), Object.prototype);
+    assert.strictEqual(ctx.feature.name, 'feat');
+    assert.ok(store.addChild(ctx, 'forge/feat/T-001'));
+    assert.deepStrictEqual(Object.keys(registryOf(repo).branches).sort(), [branch, 'forge/feat/T-001'].sort());
+  }
+});

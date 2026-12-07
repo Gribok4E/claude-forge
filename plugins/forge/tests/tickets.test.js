@@ -173,3 +173,17 @@ test('parseInjection: another start of the command string is not typed', () => {
     assert.deepStrictEqual(tickets.parseInjection(text, ROOT), { isTyped: false, argv: [], bad: false }, String(text));
   }
 });
+
+test('round 3: consume skips a ticket file that is not private (written by hand, mode 0644) or a symlink', { skip: process.platform === 'win32' }, () => {
+  const file = tickets.write(dir, ticket());
+  fs.chmodSync(file, 0o644);
+  assert.strictEqual(tickets.consume(dir, want()), null);
+  fs.chmodSync(file, 0o600);
+  const other = path.join(box, 'case' + n, 'elsewhere.json');
+  fs.renameSync(file, other);
+  fs.symlinkSync(other, file);
+  assert.strictEqual(tickets.consume(dir, want()), null);
+  fs.rmSync(file);
+  fs.renameSync(other, file);
+  assert.ok(tickets.consume(dir, want()));
+});

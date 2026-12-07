@@ -118,10 +118,18 @@ function writeScope(input, cwd, personalDir) {
   const armed = require('./lib/armed');
   const rules = gate.loadRules(pluginRoot);
   if (gate.classOf(input.tool_name, rules) === 'shell') return { event: 'pre-shell' };
-  const targets = gate.targetsOf(input.tool_input, rules).map((target) => path.resolve(cwd, slashed(target)));
+  const targets = gate.targetsOf(input.tool_input, rules).map((target) => gate.followLinks(path.resolve(cwd, slashed(target))));
   const deps = { pluginRoot, personalDir, check: armed.check };
   if (targets.some((target) => gate.isForgePath(target, cwd, deps))) return { protected: true };
   return { found: targets.map((target) => gate.scope(target, cwd, armed.check)) };
+}
+
+/** For a shell command: the armed results of the folders it moves to, and whether the cwd is a folder of forge. */
+function shellScope(input, cwd, personalDir) {
+  const armed = require('./lib/armed');
+  const moved = require('./lib/shellguard').movedDirs(commandOf(input), cwd);
+  const forgeCwd = require('./lib/gate').isForgePath(cwd, cwd, { pluginRoot, personalDir, check: armed.check });
+  return { moved, forgeCwd, found: moved.dirs.map((dir) => armed.check(dir)) };
 }
 
 function handlerFile(event) {
@@ -154,6 +162,8 @@ function main() {
   let found = [];
   let special = false;
   let prepError = error;
+  let moved = null;
+  let forgeCwd = false;
 
   if (NO_REPO_EVENTS.has(event) && !error) {
     if (skillExit(event, input)) return quiet();
@@ -168,14 +178,30 @@ function main() {
         prepError = err;
       }
     }
-    if (event === 'pre-shell' && !error) special = isSpecial(commandOf(input));
-    found.push(require('./lib/armed').check(cwd));
+    let extra = [];
+    if (event === 'pre-shell' && !error) {
+      special = isSpecial(commandOf(input));
+      try {
+        const shell = shellScope(input, cwd, personalDir);
+        moved = shell.moved;
+        extra = shell.found;
+        forgeCwd = shell.forgeCwd;
+        special = special || forgeCwd || moved.unknown;
+      } catch (err) {
+        prepError = err;
+        special = true;
+      }
+    }
+    found.push(require('./lib/armed').check(cwd), ...extra);
     const live = found.filter((item) => item.state !== 'none');
     if (live.length === 0 && !special && event !== 'session-start') return quiet();
-    run.closed = BLOCKING[event] && live.length > 0;
+    run.closed = BLOCKING[event] && (live.length > 0 || forgeCwd);
     const broken = live.find((item) => item.state === 'broken');
     if (broken) return failed(new Error('the registry cannot be read: ' + broken.error));
-    if (prepError && live.length > 0) return failed(prepError);
+    if (prepError && (live.length > 0 || special)) {
+      run.closed = BLOCKING[event];
+      return failed(prepError);
+    }
     found = live.length > 0 ? live : found;
   }
 
@@ -187,6 +213,7 @@ function main() {
     armed: found.length > 0 ? found[0] : require('./lib/armed').check(cwd),
     pluginRoot,
     personalDir,
+    moved,
     out: hookio.out,
     now: Date.now(),
   });

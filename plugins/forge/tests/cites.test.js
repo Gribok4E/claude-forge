@@ -195,6 +195,13 @@ test('a new product: the best state is "user is the only source"', () => {
   assert.deepStrictEqual([result.computed['D-001'], result.reasons['D-001']], ['unverified', 'user is the only source']);
 });
 
+test('tier S: C03 names the part "Decisions" of spec.md', () => {
+  const w = world({ tier: 'S', ticket: null });
+  w.edit('spec', 'check: verified; carrier: R-001', 'check: unverified; carrier: R-001');
+  const c03 = cites.syncCites(w.ctx).problems.find((item) => item.code === 'C03');
+  assert.match(c03.msg, /^D-001: the part "Decisions" of spec\.md says "check: unverified"/);
+});
+
 test('sabotage: every broken copy of cites.js is caught', () => {
   const libDir = sabotage.copyLib(path.join(root, 'copy'));
   const w = world();

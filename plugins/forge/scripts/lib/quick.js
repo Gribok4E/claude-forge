@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const diff = require('./diff');
 const git = require('./git');
+const gitrules = require('./gitrules');
 const manifest = require('./manifest');
 const store = require('./store');
 
@@ -76,7 +77,8 @@ function oneLine(text) {
 
 /**
  * Open a quick change on the branch of ctx: { feature, round, base, dirty, opened: 'new' | 'round' | 'same' }.
- * Throws EREPO, EDETACHED, ENOCOMMIT, EFEATURE (the branch has a feature), EEXISTS.
+ * Throws EREPO, EDETACHED, ENOCOMMIT, EFEATURE (the branch has a feature), EPROTECTED, EEXISTS.
+ * @remarks base.ref stays null: the commit rule treats the base branch as protected, so the quick branch itself must not be the base.
  */
 function start(ctx, options) {
   const opts = options || {};
@@ -89,11 +91,12 @@ function start(ctx, options) {
   if (!head) throw fail('ENOCOMMIT', 'the repository has no commit');
   const control = recordOf(ctx);
   if (control) return nextRound(ctx, control, head, opts);
+  if (gitrules.isProtected(ctx.branch)) throw fail('EPROTECTED', `${ctx.branch} is a protected branch`);
   const dirty = dirtyNow(top);
   const feature = freeName(ctx);
   store.arm(ctx, {
     feature, kind: 'quick', program: null, tier: null, depth: 'standard', repoType: 'existing', docsPath: null, domainPath: null,
-    base: { ref: ctx.branch, sha: head }, dirtyAtIntake: dirty, idea: oneLine(opts.idea), ticket: null, extra: {},
+    base: { ref: null, sha: head }, dirtyAtIntake: dirty, idea: oneLine(opts.idea), ticket: null, extra: {},
   });
   return { feature, round: 1, base: head, dirty, opened: 'new' };
 }

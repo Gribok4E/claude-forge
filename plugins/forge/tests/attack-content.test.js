@@ -124,7 +124,7 @@ test('guides: the two guides of this group name their commands, files and limits
   for (const actor of rules.ACTORS) assert.ok(byExample.includes('`' + actor + '`'), actor);
   assert.ok(byExample.includes(`At most ${rules.MAX_ROWS} rows`));
   for (const part of ['forgectl rules routes', '--baseline', 'forgectl review-check add <file> --source attack', 'forgectl targets', 'attack-tests:', 'route-dump:', 'disposable-db:',
-    'templates/probes.json', 'recipes/<stack>/attack/', '(planned M<n>)', 'scope: changed', `at most ${brief.MAX_ROWS} rows`, `at most ${attack.MAX_ROUNDS} rounds`, 'No denial of service']) {
+    'templates/probes.json', 'recipes/<stack>/attack/', '(planned M<n>)', 'scope: changed', '"findings": []', 'After the last code change add it again.', `at most ${brief.MAX_ROWS} rows`, `at most ${attack.MAX_ROUNDS} rounds`, 'No denial of service']) {
     assert.ok(guide.includes(part), part);
   }
   for (const mode of ['paper']) assert.ok(brief.MODES.includes(mode) && guide.includes('`' + mode + '`'));

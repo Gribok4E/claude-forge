@@ -73,6 +73,9 @@ test('statusLines: the block of a feature in build, milestone 2 of 3', () => {
   store.append(ctx, 'task.started', { task: 'T-002', milestone: 2 });
   store.append(ctx, 'task.red', { task: 'T-002', milestone: 2, tests: {} });
   store.append(ctx, 'task.started', { task: 'T-003', milestone: 2 });
+  store.append(ctx, 'task.started', { task: 'T-004', milestone: 2 });
+  store.append(ctx, 'task.green', { task: 'T-004', verdict: 'pass', tree: null });
+  store.append(ctx, 'task.committed', { task: 'T-004', commit: 'abc1234', tree: null });
   store.append(ctx, 'note.added', { text: 'a note' });
   store.append(ctx, 'gate.denied', { tool: 'Write', path: 'src/a.js', rule: 'frozen' });
   assert.deepStrictEqual(card.statusLines(ctx), [
@@ -80,7 +83,7 @@ test('statusLines: the block of a feature in build, milestone 2 of 3', () => {
     'phase: build, milestone 2 of 3 | code: open | hooks: alive',
     'gates: spec ok | design ok | plan ok | m1 ok | m2 - | m3 - | finish -',
     'evidence m2: none',
-    'tasks: 1 green, 1 red (T-002), 1 started | notes 1 | denied 1',
+    'tasks: 1 done, 1 green, 1 red (T-002), 1 started | notes 1 | denied 1',
     'limits: none',
     'check: none',
     'next (claude): finish the open tasks, then forgectl verify --milestone',
@@ -342,7 +345,7 @@ test('nextLines: a damaged record prints the adopt line and no guide', () => {
   const lines = card.nextLines(ctx);
   assert.strictEqual(lines[0], 'forge: feat | record damaged | code locked');
   assert.match(lines[1], /^check: the record of "feat" is damaged/);
-  assert.deepStrictEqual(lines.slice(2), ['The user types: /forge:approve adopt', 'First run: forgectl propose adopt feat', 'Stop here. Do not edit code.']);
+  assert.deepStrictEqual(lines.slice(2), ['Run: forgectl propose adopt feat', 'Then the user types: /forge:approve adopt', 'Stop here. Do not edit code.']);
 });
 
 test('nextLines: an edited approved document stops with the check line, without a guide', () => {
@@ -605,4 +608,22 @@ test('shipped plugin: status, next and resume cards of every phase stay inside t
   assert.match(lines[0], /phase finish|phase build/);
   const program = realCtx({ kind: 'program', tier: 'L' });
   assert.match(walk(program)[0], /phase discover \| program$/);
+});
+
+test('nextLines: an open fix names the guide fix and its open findings before the guide of the phase', () => {
+  const { ctx } = inBuild({ tier: 'S' });
+  approveFixture(ctx, 'finish', {}, { tree: 't' });
+  store.setState(ctx, 'reopened', { reason: 'fix', n: 1 });
+  store.append(ctx, 'fix.opened', { n: 1, kind: 'bug', ref: null, tree: ctx.live.tree() });
+  const empty = card.nextLines(ctx);
+  assert.notStrictEqual(ctx.state().phase, 'done');
+  const at = empty.indexOf('fix F1 is open (bug): follow forgectl guide fix. Every finding of the fix is closed before forgectl propose finish.');
+  assert.ok(at > 0, empty.join('\n'));
+  assert.strictEqual(empty[at + 1], 'no finding of F1 is recorded yet: record each one first (forgectl guide fix)');
+  assert.deepStrictEqual(empty.slice(empty.indexOf('# Small'), empty.indexOf('# Small') + 4), ['# Small', 'small text', '# Fix', 'fix text']);
+  store.append(ctx, 'finding.added', { id: 'FD-001', round: 0, scope: 'fix', milestone: null, fix: 1, source: 'bug', severity: 'major', title: 'total is wrong', file: 'src/a.js', line: 1, refs: [], evidence: 'e', failing: null, fingerprint: 'abc', tree: ctx.live.tree() });
+  const lines = card.nextLines(ctx);
+  assert.strictEqual(lines[lines.indexOf(empty[at]) + 1], 'open finding FD-001 major: total is wrong');
+  store.append(ctx, 'fix.closed', { n: 1, findings: ['FD-001'], tree: ctx.live.tree() });
+  assert.ok(!card.nextLines(ctx).some((line) => line.startsWith('fix F1') || line === '# Fix'), 'a closed fix adds nothing');
 });

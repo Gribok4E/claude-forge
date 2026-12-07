@@ -241,6 +241,27 @@ test('feature.raised only raises: a higher tier, and the depth deep', () => {
   assert.strictEqual(lowered.tier, 'S', 'only the typed event lowers');
 });
 
+test('task.committed marks a task done; a refused green run is no failed run; a reopened test starts the task again', () => {
+  const events = base().concat([
+    ev(2, 'task.started', { task: 'T-001', milestone: 1 }),
+    ev(3, 'task.red', { task: 'T-001', milestone: 1, tests: { 'tests/A.cs': 'sha256:9c' } }),
+    ev(4, 'task.green', { task: 'T-001', verdict: 'fail', ok: false, refused: true, reason: 'scope' }),
+    ev(5, 'task.green', { task: 'T-001', verdict: 'pass', tree: 't1' }),
+    ev(6, 'task.committed', { task: 'T-001', commit: 'abc1234', tree: 't1' }),
+    ev(7, 'task.committed', { task: 'T-404', commit: 'abc1234' }),
+  ]);
+  const c = control.fold(events, 0, null);
+  assert.deepStrictEqual(c.tasks['T-001'], { m: 1, state: 'done', fails: 0, tests: {} });
+  assert.strictEqual(c.tasks['T-404'], undefined);
+  const held = control.fold(base().concat([
+    ev(2, 'task.started', { task: 'T-002', milestone: 1, tests: { 'tests/Held.cs': 'sha256:1a' } }),
+    ev(3, 'task.green', { task: 'T-002', verdict: 'pass', tree: 't1' }),
+    ev(4, 'task.committed', { task: 'T-002', commit: 'abc1234' }),
+    ev(5, 'test.reopened', { task: 'T-002', file: 'tests/Held.cs', reason: 'wrong' }),
+  ]), 0, null);
+  assert.strictEqual(held.tasks['T-002'].state, 'started');
+});
+
 test('task.started merges its held tests into the frozen tests of the task', () => {
   const c = control.fold(base().concat([
     ev(2, 'task.started', { task: 'T-001', milestone: 1, tests: { 'tests/Held.cs': 'sha256:aa' } }),

@@ -23,7 +23,7 @@ Code is written only inside a task. Every task ends with one commit, and every c
    5. `forgectl task green <T>`. On the second failed run read `forgectl guide debug`. On `STOP` stop and ask the user.
    6. Commit: one commit, the subject starts with the task ID, in the message format of the repo. Stage explicit paths. Then `forgectl next`.
 5. A frozen test looks wrong: do not edit it. Compare it with the spec.
-   - The spec supports you: `forgectl task reopen-test <file> --reason "<why>"`. It is listed at the gate. The third one in a milestone needs a decision of the user.
+   - The spec supports you: `forgectl task reopen-test <file> --reason "<why>"` (10 characters or more). It is listed at the gate. The third one in a milestone needs a decision of the user.
    - The spec is unclear: ask the user.
 <!-- forge:if tier=M,L -->
 6. A needed file is outside the card: add the path to the card in `plan.md`, below the line `<!-- forge:tasks -->`. Then run green again. Never edit the part above that line.

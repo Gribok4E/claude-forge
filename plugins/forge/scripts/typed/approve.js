@@ -7,7 +7,9 @@ const gates = require('../commands/propose').lib;
 
 const ALL_GATES = 'spec, ui-kit, ui-flows, design, plan, m<N>, finish, product, adopt';
 const EXAMPLE = '/forge:approve design';
-const DAMAGED = 'the forge record of this branch is damaged or not clear. Nothing changed. Run /forge:doctor, or adopt again with /forge:approve adopt.';
+const REGISTRY_DAMAGED = 'the forge registry of this repository is damaged. Nothing changed. Claude runs: forgectl doctor --repair';
+const AMBIGUOUS = 'more than one forge feature fits this branch. Nothing changed. Run /forge:doctor.';
+const damaged = (feature) => `the forge record of feature ${feature} is damaged. Nothing changed. Claude runs: forgectl propose adopt ${feature}, then you type /forge:approve adopt.`;
 const MAX_DOC_LINES = 5;
 
 function refusal(code, text, gate) {
@@ -39,8 +41,20 @@ function changedKey(top, recorded, current) {
   return Object.keys(recorded || {}).find((key) => (current ? current[key] : live.hashKey(top, key)) !== recorded[key]);
 }
 
-function stamp(date) {
-  return date.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+/** Minute of an ISO time or a Date, cut and not rounded, as verify.md prints it. */
+function stamp(when) {
+  const iso = when instanceof Date ? when.toISOString() : String(when);
+  return iso.slice(0, 16).replace('T', ' ') + ' UTC';
+}
+
+/** Time of the approval event in the ledger, so the typed line and verify.md show the same minute. */
+function eventTime(ctx, seq) {
+  try {
+    const event = require('../lib/store').lastEvent(ctx, 'gate.approved', (item) => item.seq === seq);
+    return event && typeof event.t === 'string' && event.t !== '' ? event.t : ctx.now();
+  } catch (err) {
+    return ctx.now();
+  }
 }
 
 function docLines(hashes) {
@@ -138,12 +152,14 @@ function stateRefusal(ctx, gate) {
 
 function featureRefusal(ctx, gate) {
   const branch = ctx.branch || '(detached)';
-  if (ctx.lookup && (ctx.lookup.error || ctx.lookup.ambiguous)) return refusal('T14', DAMAGED, gate.name);
+  if (ctx.lookup && ctx.lookup.error) return refusal('T14', REGISTRY_DAMAGED, gate.name);
+  if (ctx.lookup && ctx.lookup.ambiguous) return refusal('T14', AMBIGUOUS, gate.name);
   if (!ctx.feature) {
     return refusal('T02', `no forge feature on this branch (${branch}). Start one with /forge:start, or adopt with /forge:approve adopt.`, gate.name);
   }
   const control = ctx.feature.control;
-  if (control.damaged || (typeof control.v === 'number' && control.v > 1)) return refusal('T14', DAMAGED, gate.name);
+  if (control.damaged) return refusal('T14', damaged(ctx.feature.name), gate.name);
+  if (typeof control.v === 'number' && control.v > 1) return refusal('T14', 'the forge record of this branch was written by a newer forge. Nothing changed. Update the plugin.', gate.name);
   if (control.state === 'paused') return refusal('T08', 'the feature is paused. Type /forge:start to resume, then approve.', gate.name);
   if (gates.membership(control, gate) !== null) return refusal('T00', usage(gates.gatesOf(control).join(', ')), gate.name);
   return stateRefusal(ctx, gate);
@@ -178,11 +194,12 @@ async function approveGate(ctx, gate, info) {
   const notes = [];
   after(notes, 'the copy of the approved text', () => saveApproved(ctx, gate.name, data.hashes));
   after(notes, 'the removal of the presented copy', () => fs.rmSync(gates.presentedDir(ctx, gate.name), { recursive: true, force: true, maxRetries: 3 }));
-  const lines = docLines(data.hashes).concat(`Approved by a typed command at ${stamp(ctx.now())}. forge ${ctx.version}.`, lockedLine(ctx));
+  const approvedAt = eventTime(ctx, result.seq);
+  const lines = docLines(data.hashes).concat(`Approved by a typed command at ${stamp(approvedAt)}. forge ${ctx.version}.`, lockedLine(ctx));
   const verifymd = load.lib('verifymd');
   if (verifymd && typeof verifymd.write === 'function') after(notes, 'the update of verify.md', () => verifymd.write(ctx));
   if (typeof mod.onApproved === 'function') {
-    const approval = Object.assign({ seq: result.seq, feature: featureName, session: ctx.sessionId, t: ctx.now().toISOString() }, data);
+    const approval = Object.assign({ seq: result.seq, feature: featureName, session: ctx.sessionId, t: approvedAt instanceof Date ? approvedAt.toISOString() : approvedAt }, data);
     try {
       await mod.onApproved(ctx, approval);
     } catch (err) {
@@ -282,7 +299,7 @@ async function approveAdopt(ctx, info) {
   if (verifymd && typeof verifymd.write === 'function') after(notes, 'the update of verify.md', () => verifymd.write(ctx));
   const lines = [
     `Approvals taken over: ${taken.length > 0 ? taken.join(', ') : 'none'}`,
-    `Approved by a typed command at ${stamp(ctx.now())}. forge ${ctx.version}.`,
+    `Approved by a typed command at ${stamp(approval.t)}. forge ${ctx.version}.`,
     lockedLine(ctx),
   ];
   return { ok: true, head: `adopt  feature ${ctx.feature.name}`, lines: lines.concat(notes) };

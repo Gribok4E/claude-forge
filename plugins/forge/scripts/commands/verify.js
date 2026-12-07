@@ -8,6 +8,7 @@ const git = require('../lib/git');
 const hash = require('../lib/hash');
 const notverified = require('../lib/notverified');
 const plandoc = require('../lib/plandoc');
+const runner = require('../lib/runner');
 const steps = require('../lib/steps');
 const taskloop = require('../lib/taskloop');
 const verdict = require('../lib/verdict');
@@ -24,6 +25,7 @@ const MAX_NOT_VERIFIED_SHOWN = 12;
 const NAME_CHARS = 110;
 const LOCK_YOUNG_MS = 5000;
 const LOCK_GUARD_MS = 30000;
+const LOCK_MAX_MS = 6 * 3600 * 1000;
 
 function refusal(exit, text) {
   return Object.assign(new Error(text), { exit });
@@ -100,6 +102,7 @@ function runContract(ctx) {
     if (err.code !== 'EPLAN_NOFILE') throw err;
   }
   if (working !== contract.hash) throw refuse('the verify commands changed after the plan approval: the user types /forge:change');
+  runner.ignoreResults(ctx.repo, contract.verify);
   return contract;
 }
 
@@ -205,11 +208,14 @@ function ageMs(dir) {
   }
 }
 
-/** The holder of the lock folder, or null when it is free to take over. A young folder without a pid file is a taker that has not written it yet. */
+/**
+ * The holder of the lock folder, or null when it is free to take over. A young folder without a pid file is a taker that has not written it yet.
+ * @remarks A lock older than LOCK_MAX_MS is free even when its pid is alive: after a crash or a reboot the pid can belong to another process.
+ */
 function heldBy(dir, file) {
   const holder = holderOf(file);
-  if (holder) return isRunning(holder.pid) ? holder : null;
   const age = ageMs(dir);
+  if (holder) return holder.pid > 1 && isRunning(holder.pid) && !(age !== null && age > LOCK_MAX_MS) ? holder : null;
   return age !== null && age < LOCK_YOUNG_MS ? { pid: null, since: '' } : null;
 }
 
@@ -278,7 +284,15 @@ function stepLine(index, step, result) {
   return `${String(index).padStart(2)} ${step.id.padEnd(12)} ${word(result.status)}${detail ? '   ' + detail : ''}${time}`;
 }
 
+function hitDetails(result) {
+  const lines = result.hitLines.map((line) => `      lesson check: ${cut(line, NAME_CHARS)}`);
+  const total = result.data && Number.isInteger(result.data.hits) ? result.data.hits : lines.length;
+  if (total > lines.length) lines.push(`      ... and ${total - lines.length} more hits (forgectl lessons check)`);
+  return lines;
+}
+
 function stepDetails(result) {
+  if (result.hitLines && result.hitLines.length > 0) return hitDetails(result);
   if (result.status === 'green' || result.status === 'skipped') return [];
   const names = result.failed && result.failed.length > 0 ? result.failed : result.detail ? result.reasons : result.reasons.slice(1);
   const lines = names.slice(0, MAX_FAILED_SHOWN).map((name) => `      ${cut(name, NAME_CHARS)}`);
@@ -548,7 +562,8 @@ function statusLines(ctx) {
   const seen = new Set();
   const lines = [`verify status   tree ${String(tree).slice(0, 7)}`];
   for (const record of all) {
-    const key = record.scope === 'task' ? `task ${record.task}` : record.scope === 'final' ? 'final' : `M${record.milestone}`;
+    const held = record.kind === 'held-red' || (record.scope === 'task' && !record.task);
+    const key = held ? `held M${record.milestone}` : record.scope === 'task' ? `task ${record.task}` : record.scope === 'final' ? 'final' : `M${record.milestone}`;
     if (seen.has(key) || (record.scope === 'task' && seen.size >= 12)) continue;
     seen.add(key);
     const state = record.finished !== true ? 'not finished' : record.status;
@@ -605,4 +620,5 @@ module.exports = {
   runWith,
   parseArgs,
   takeLock,
+  LOCK_MAX_MS,
 };

@@ -52,7 +52,7 @@ async function exitOf(ctx, argv) {
 
 test('clean: the module has the command shape and needs no feature', () => {
   assert.strictEqual(clean.name, 'clean');
-  assert.deepStrictEqual(clean.needs, { repo: false, feature: false, alive: 'armed' });
+  assert.deepStrictEqual(clean.needs, { repo: false, feature: false, alive: 'never' });
   assert.ok(clean.summary.length > 10 && clean.usage.startsWith('forgectl clean'));
 });
 
@@ -189,6 +189,25 @@ test('clean: never git clean', { skip: !POSIX }, (t) => {
   assert.strictEqual(fs.existsSync(wt), false);
   const events = store.events(ctx, { type: ['clean.ran', 'cmd.run'] });
   assert.deepStrictEqual(events.map((event) => event.type), ['clean.ran']);
+});
+
+test('clean: --machine runs with hooks down and with a damaged ledger; the other modes are refused', (t) => {
+  const { repo, ctx, env } = setup(t, { arm: true });
+  const childEnv = Object.assign({}, process.env, env, { PATH: process.env.PATH });
+  const cli = (...args) => spawnSync(process.execPath, [path.join(SCRIPTS, 'cli.js'), 'clean', ...args], { cwd: repo.top, env: childEnv, encoding: 'utf8' });
+  fs.rmSync(touchAlive(repo), { force: true });
+  const machine = cli('--machine');
+  assert.strictEqual(machine.status, 0, machine.stdout + machine.stderr);
+  assert.match(machine.stdout, /^clean: \d+ repos? known on this machine/m);
+  const check = cli('--check');
+  assert.strictEqual(check.status, 3, check.stdout + check.stderr);
+  assert.match(check.stdout + check.stderr, /forgectl: forge hooks are not running: run \/forge:doctor/);
+  touchAlive(repo);
+  fs.writeFileSync(ctx.feature.paths.ledger, '{broken\n' + fs.readFileSync(ctx.feature.paths.ledger, 'utf8'));
+  assert.strictEqual(cli('--machine').status, 0);
+  const damaged = cli('--check');
+  assert.strictEqual(damaged.status, 1, damaged.stdout + damaged.stderr);
+  assert.match(damaged.stdout + damaged.stderr, /forgectl: .*(damaged|broken|ledger)/i);
 });
 
 test('no-push scan: the scripts of this group never start a push, a prune or gh', () => {

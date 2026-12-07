@@ -92,7 +92,7 @@
      "proof": [{"event": "rules.linted", "bind": "spec", "when": ["spec", "design"]}, {"event": "attack.passed", "when": ["finish", "milestone:new-routes"]}],
      "skipWhen": [], "notVerifiedWhen": [], "stage": 2},
     {"id": 23, "key": "authz-matrix", "title": "The authorization matrix holds, and each running route is in the matrix", "mechanical": true,
-     "tiers": {"S": "sensitive", "M": "has-matrix", "L": "has-matrix"}, "when": ["milestone", "finish"],
+     "tiers": {"S": "no", "M": "has-matrix", "L": "has-matrix"}, "when": ["milestone", "finish"],
      "proof": [{"event": "verify.recorded"}, {"event": "rules.routes-checked"}],
      "skipWhen": [], "notVerifiedWhen": ["no-route-base", "stack-not-started"], "stage": 2},
     {"id": 24, "key": "race-and-probes", "title": "Each critical operation keeps its invariant under parallel requests and survives the probe list", "mechanical": true,

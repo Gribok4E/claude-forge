@@ -164,6 +164,15 @@ test('finalreport: doneOpen is null without the module and drops the approval of
   assert.strictEqual(report.doneOpen(w.ctx), null);
 });
 
+test('finalreport: doneOpen leaves a weakened key to the finish approval, but not a missing diffcheck', () => {
+  const w = world();
+  report.deps.done = { verdict: () => ({ open: [{ id: 18, key: 'nothing-weakened', text: 'weakened without an approval: w:abc' }] }) };
+  assert.deepStrictEqual(report.doneOpen(w.ctx), []);
+  report.deps.done = { verdict: () => ({ open: [{ id: 18, key: 'nothing-weakened', text: 'no diffcheck.run' }] }) };
+  assert.deepStrictEqual(report.doneOpen(w.ctx), [{ id: 'nothing-weakened', text: 'no diffcheck.run' }]);
+  report.deps.done = null;
+});
+
 test('finalreport: doneOpen adds the cold start when the done list calls it proven and the record is not good', () => {
   const w = world();
   const row = { id: 6, key: 'cold-start', mode: 'yes', state: 'proven' };

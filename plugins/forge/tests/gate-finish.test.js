@@ -41,13 +41,13 @@ test('gate finish: the module has the gate shape and names the documents', () =>
     { path: 'docs/pay/test-guide.md' }, { path: 'docs/pay/decisions.md' },
   ]);
   assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name),
-    ['change', 'done', 'evidence', 'review', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'readme', 'retro', 'base']);
+    ['change', 'rework', 'done', 'evidence', 'review', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'readme', 'retro', 'base']);
 });
 
 test('gate finish: tier S has two documents and no readme or retro lint', () => {
   const w = world({ tier: 'S' });
   assert.deepStrictEqual(gate.documents(w.ctx), [{ path: 'docs/pay/spec.md' }, { path: 'docs/pay/test-guide.md' }]);
-  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'done', 'evidence', 'review', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'base']);
+  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'rework', 'done', 'evidence', 'review', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'base']);
 });
 
 test('gate finish: the full fixture is green in every lint and can be approved', async () => {
@@ -90,6 +90,31 @@ test('gate finish: lint review is red without a round, and red while the loop is
   assert.strictEqual(second.ok, false);
   assert.match(second.lines[0], /^review: round 1 of 3 says CONTINUE \(open 0 blocker, 1 major; final verify: fresh\)/);
   assert.match(gate.canApprove(open.ctx).reason, /the review loop is not READY \(CONTINUE\)/);
+});
+
+test('gate finish: an open rework of finish with no new commit is red and blocks the approval', async () => {
+  const w = world();
+  w.ctx.append('rework.started', { milestone: 'finish', reason: 'the refund button   does nothing', count: 1 });
+  const line = 'rework 1 of finish: no commit since the feedback of the user ("the refund button does nothing"). Fix it first. Run: forgectl next';
+  assert.deepStrictEqual((await runLints(w.ctx)).rework, { ok: false, lines: [line] });
+  const can = gate.canApprove(w.ctx);
+  assert.strictEqual(can.ok, false);
+  assert.ok(can.reason.startsWith(line), can.reason);
+  w.repo.write('src/fix.js', 'module.exports = 2;\n');
+  w.repo.commit('fix: refund button');
+  assert.deepStrictEqual((await runLints(w.ctx)).rework, OK);
+});
+
+test('gate finish: a rework of a milestone does not block finish', async () => {
+  const w = world();
+  w.ctx.append('rework.started', { milestone: 1, reason: 'wrong total', count: 1 });
+  assert.deepStrictEqual((await runLints(w.ctx)).rework, OK);
+});
+
+test('guide finish: tiers M and L run the sabotage plan after the last commit', () => {
+  const text = fs.readFileSync(path.join(__dirname, '..', 'guides', 'finish.md'), 'utf8');
+  const full = text.split('<!-- forge:if tier=M,L -->').slice(1).map((part) => part.split('<!-- forge:end -->')[0]).join('\n');
+  assert.match(full, /forgectl sabotage plan`\. `Start no saboteur`: run `forgectl sabotage run`\. Faults due: follow `forgectl guide sabotage`\./);
 });
 
 test('gate finish: lint findings is red for a finding without an end and for a missing practice row', async () => {
@@ -141,6 +166,11 @@ test('gate finish: lint committed is red for a change that was not dirty at inta
   const result = (await runLints(w.ctx)).committed;
   assert.strictEqual(result.ok, false);
   assert.match(result.lines[0], /^committed: 1 file is not committed \(first: docs\/pay\/notes\.md\)/);
+  assert.match(result.lines[0], /then run forgectl propose finish again\. Do not run verify again/, 'a dirty docs file asks for no verify run: verify writes verify.md again');
+  assert.doesNotMatch(result.lines[0], /verify --final/);
+  w.repo.write('src/extra.js', 'x\n');
+  const code = (await runLints(w.ctx)).committed;
+  assert.match(code.lines[0], /^committed: 2 files are not committed .*Commit with explicit paths, then run forgectl verify --final again\.$/);
 });
 
 test('gate finish: lint subjects is red for a wip commit', async () => {
@@ -308,7 +338,12 @@ test('gate finish: tier S with the real modules: propose, typed approval, the co
   assert.strictEqual(after.feature.control.state, 'done');
   const left = fs.readdirSync(after.feature.dir).sort();
   assert.ok(left.includes('control.json') && left.includes('ledger.jsonl'), left.join(','));
-  assert.ok(left.every((name) => ['control.json', 'ledger.jsonl', 'lock', 'pr.md'].includes(name)), left.join(','));
+  assert.ok(left.every((name) => ['acrows.json', 'approved', 'baseline.json', 'control.json', 'ledger.jsonl', 'lock', 'pr.md'].includes(name)), left.join(','));
+  assert.ok(left.includes('approved'), 'a later /forge:fix still needs the approved copies');
+  assert.ok(left.includes('acrows.json'), 'the requirement rows for the PR text survive the shrink');
+  assert.ok(!left.includes('evidence'));
+  const saved = JSON.parse(fs.readFileSync(path.join(after.feature.dir, 'acrows.json'), 'utf8'));
+  assert.strictEqual(saved.tree, w.tree);
 });
 
 test('gate finish: tier M with the real modules: every lint is green; the cold start needs its record, not only the event', async () => {

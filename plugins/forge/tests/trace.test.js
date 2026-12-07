@@ -174,7 +174,7 @@ test('rules/trace-rules.json: every row has the fields of a rule and a code of i
   assert.ok(codes.includes('T40'));
 });
 
-test('trace --ids: the definitions of IDs and prefixes; an ID that is not defined gives exit 1', () => {
+test('trace --ids: the definitions of IDs and prefixes; a full ID that is not defined gives exit 1, a prefix without IDs exit 0', () => {
   const w = world();
   const run = runCommand(w, 'trace', ['--ids', 'R', 'BR-015']);
   assert.strictEqual(run.code, 0);
@@ -183,6 +183,8 @@ test('trace --ids: the definitions of IDs and prefixes; an ID that is not define
   assert.ok(run.lines[6].startsWith('BR-015  docs/domain.md:'));
   const missing = runCommand(w, 'trace', ['--ids', 'R-001,R-077']);
   assert.deepStrictEqual([missing.code, missing.lines[0], missing.lines.length], [1, 'trace ids: 1 found, not defined: R-077', 2]);
+  const noPrefix = runCommand(w, 'trace', ['--ids', 'R', 'S', 'FL']);
+  assert.deepStrictEqual([noPrefix.code, noPrefix.lines[0]], [0, 'trace ids: 5 found, not defined: S, FL']);
   assert.ok(runCommand(w, 'trace', ['--ids', 'AC']).lines.every((line) => line.length <= 220));
 });
 

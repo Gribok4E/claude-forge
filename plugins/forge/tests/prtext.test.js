@@ -83,8 +83,8 @@ test('prtext: build gives the push command, the title, the six sections and the 
   const notVerified = built.body.slice(at('## Not verified') + 1, at('## Notes')).filter((line) => line !== '');
   assert.ok(notVerified.length > 1, 'the real final report gives its own lines');
   assert.ok(notVerified.every((line) => line.startsWith('- ')), notVerified.join('\n'));
-  assert.strictEqual(notVerified[notVerified.length - 1], '- CI was not run before this push.');
-  assert.strictEqual(notVerified.filter((line) => line === '- CI was not run before this push.').length, 1);
+  assert.strictEqual(notVerified[notVerified.length - 1], '- The CI run: forge does not push.');
+  assert.strictEqual(notVerified.filter((line) => /\bCI\b/.test(line)).length, 1, notVerified.join('\n'));
   assert.strictEqual(new Set(notVerified).size, notVerified.length);
   assert.strictEqual(built.body[at('## Notes') + 1], 'none');
   prtext.deps.finalreport = null;
@@ -108,7 +108,7 @@ test('prtext: the body has at most 40 lines for a feature with 60 ACs and long l
   assert.ok(built.body.length <= 40, 'lines: ' + built.body.length);
   assert.strictEqual(built.body.filter((line) => line.startsWith('## ')).length, 6);
   const text = built.body.join('\n');
-  assert.ok(text.includes('| AC-001.1 | RefundTests.AC_1_works / odd | src/Refund0.cs |'));
+  assert.ok(text.includes('| AC-001.1 | RefundTests.AC_1_works / odd |'));
   assert.match(text, /\n5\d more: `docs\/feat\/verify\.md`, section "Coverage"\./);
   assert.match(text, /- \d+ more: `docs\/feat\/verify\.md`, section "Not verified"\./);
   assert.match(text, /- \d+ more: `docs\/feat\/verify\.md`, section "Findings"\./);
@@ -199,4 +199,34 @@ test('prtext: reply gives one row per comment of a person in the newest fix', (t
     '| Null check (src/app.js:2) | Not fixed | still open | - |',
   ]);
   assert.deepStrictEqual(prtext.reply(ctx, 7), []);
+});
+
+test('prtext: a CI line of the not-verified list replaces the own CI line, so the body has one CI line', (t) => {
+  const { ctx } = setup(t);
+  prtext.deps.finalreport = { summary: () => ({ notVerified: ['The CI run: forge does not push.', 'Server-side push rules were not checked.'] }) };
+  const body = prtext.build(ctx).body;
+  const rows = body.slice(body.indexOf('## Not verified') + 1, body.indexOf('## Notes')).filter((line) => line !== '');
+  assert.deepStrictEqual(rows, ['- Server-side push rules were not checked.', '- The CI run: forge does not push.']);
+});
+
+test('prtext: the requirement rows saved at the finish approval stay after the evidence records are gone', (t) => {
+  const { repo, ctx } = setup(t);
+  const rows = [
+    { ac: 'AC-001.1', tests: [{ test: 'mul returns the product', status: 'passed' }], state: 'green' },
+    { ac: 'AC-001.2', tests: [], state: 'manual' },
+  ];
+  prtext.deps.evidence = { acStatus: () => rows };
+  const file = prtext.freeze(ctx);
+  assert.strictEqual(file, path.join(ctx.feature.dir, prtext.FROZEN));
+  prtext.deps.evidence = { acStatus: () => rows.map((row) => Object.assign({}, row, { tests: [] })) };
+  const body = prtext.build(ctx).body;
+  const at = body.indexOf('## Requirements and tests');
+  assert.deepStrictEqual(body.slice(at + 1, at + 5), ['| Requirement | Test |', '|---|---|', '| AC-001.1 | mul returns the product |', '| AC-001.2 | manual |']);
+  repo.write('src/app.js', 'changed after the approval\n');
+  repo.commit('fix: later change');
+  ctx.reload();
+  const later = prtext.build(ctx).body;
+  assert.ok(later.includes('| AC-001.1 | none |'), 'saved rows of another tree are not used: ' + later.join('\n'));
+  prtext.deps.evidence = null;
+  assert.strictEqual(prtext.freeze(ctx), null, 'no evidence module: nothing is saved');
 });

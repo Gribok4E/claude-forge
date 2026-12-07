@@ -191,6 +191,14 @@ test('P05: a document of the gate is missing', async () => {
   assert.deepStrictEqual(w.events('gate.proposed'), []);
 });
 
+test('P05: a missing part key names the part, not only the file', async () => {
+  const w = build();
+  const mods = world.modules();
+  mods.spec = world.gateModule([{ path: 'docs/feat/spec.md' }, { path: 'docs/feat/spec.md', key: 'docs/feat/spec.md#nohasher:BR-012' }]);
+  refused(await run(w, ['spec'], mods), 'P05', 'missing document: docs/feat/spec.md (part nohasher:BR-012)');
+  assert.deepStrictEqual(w.events('gate.proposed'), []);
+});
+
 test('P06: a red lint means no proposal; the log holds the lines', async () => {
   const w = build();
   const mods = world.modules();
@@ -287,6 +295,19 @@ test('P07: a milestone without green evidence, by the reason of the gate module'
   const small = build({ tier: 'S' });
   await pass(small, 'spec');
   refused(await run(small, ['finish'], mods), 'P07', 'open findings: FD-003');
+});
+
+test('P07: a gate module that gives lines: every reason gets its own line under the code', async () => {
+  const w = build({ tier: 'S' });
+  await pass(w, 'spec');
+  const mods = world.modules();
+  const long = 'open finding FD-004 ' + 'x'.repeat(200) + ' end';
+  mods.finish.canApprove = () => ({ ok: false, reason: 'short reason', lines: ['open findings: FD-003', long, ''] });
+  const r = await run(w, ['finish'], mods);
+  assert.strictEqual(r.code, 1, r.lines.join('\n'));
+  assert.deepStrictEqual(r.lines, ['REFUSED P07:', '  open findings: FD-003', '  ' + long]);
+  mods.finish.canApprove = () => ({ ok: false, reason: 'short reason', lines: [] });
+  refused(await run(w, ['finish'], mods), 'P07', 'short reason');
 });
 
 test('P00: the gate module is not built yet', async () => {

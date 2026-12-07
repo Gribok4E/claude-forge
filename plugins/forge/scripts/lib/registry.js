@@ -33,6 +33,16 @@ function compareForm(p) {
   return real.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 }
 
+/** The record of a branch, or undefined; never an inherited property (branch "constructor", "__proto__"). */
+function row(registry, name) {
+  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(registry.branches, name) ? registry.branches[name] : undefined;
+}
+
+/** Set the record of a branch as an own property, also for the name "__proto__". */
+function setRow(registry, name, value) {
+  Object.defineProperty(registry.branches, name, { value, enumerable: true, writable: true, configurable: true });
+}
+
 /** The registry object; { v: 1, branches: {} } when the file is missing; throws EDAMAGED. */
 function read(controlRoot) {
   const data = readJson(path.join(controlRoot, FILE));
@@ -85,12 +95,12 @@ function rowsFromLedgers(controlRoot, since) {
       continue;
     }
     const kind = c.kind || 'feature';
-    const row = { feature: name, kind, state: c.state || (kind === 'quick' ? 'quick' : 'armed'), home: c.home || null, since };
-    const taken = branches[c.branch];
-    if (taken && rank(taken) >= rank(row)) skipped.push(name);
+    const record = { feature: name, kind, state: c.state || (kind === 'quick' ? 'quick' : 'armed'), home: c.home || null, since };
+    const taken = Object.prototype.hasOwnProperty.call(branches, c.branch) ? branches[c.branch] : undefined;
+    if (taken && rank(taken) >= rank(record)) skipped.push(name);
     else {
       if (taken) skipped.push(taken.feature);
-      branches[c.branch] = row;
+      Object.defineProperty(branches, c.branch, { value: record, enumerable: true, writable: true, configurable: true });
     }
   }
   return { branches, skipped };
@@ -190,7 +200,7 @@ function resolve(registry, repo, branch) {
   if (branch !== null && Object.prototype.hasOwnProperty.call(registry.branches, branch)) {
     const record = registry.branches[branch];
     if (record.kind !== 'child') return found(registry, branch, 'branch', branch);
-    const parent = registry.branches[record.parent] && registry.branches[record.parent].kind !== 'child'
+    const parent = row(registry, record.parent) && row(registry, record.parent).kind !== 'child'
       ? record.parent
       : mainBranchOf(registry, record.feature);
     return found(registry, parent || branch, 'branch', branch);
@@ -224,4 +234,4 @@ function lookup(repo) {
   return resolve(registry, repo, branch);
 }
 
-module.exports = { read, write, rebuild, lookup, effectiveBranch, mainBranchOf };
+module.exports = { read, write, rebuild, lookup, effectiveBranch, mainBranchOf, row, setRow };

@@ -10,6 +10,7 @@ const markers = require('./markers');
 const stacklint = require('./stacklint');
 const lock = require('./lock');
 const jsonfile = require('./jsonfile');
+const { ALWAYS_EXCLUDED } = require('./treeid');
 
 const STEP_TIMEOUT_MS = 300000;
 const UP_TIMEOUT_MS = 600000;
@@ -207,7 +208,7 @@ function baseRecord(ctx, fields) {
 
 function dirtyOutsideDocs(ctx) {
   const control = ctx.feature.control;
-  const skip = [ctx.feature.docsRel || control.docsPath, control.domainPath].filter(Boolean).map((p) => String(p).replace(/\/+$/, ''));
+  const skip = [ctx.feature.docsRel || control.docsPath, control.domainPath, ...ALWAYS_EXCLUDED].filter(Boolean).map((p) => String(p).replace(/\/+$/, ''));
   const inDocs = (rel) => skip.some((p) => rel === p || rel.startsWith(p + '/'));
   return gitlib.statusPorcelain(ctx.repo.top).map((e) => e.path).filter((rel) => !inDocs(rel));
 }

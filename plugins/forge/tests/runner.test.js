@@ -212,3 +212,20 @@ test('runner: globToRegExp', () => {
   assert.ok(!hit('out/a?.xml', 'out/a.xml'));
   assert.ok(!hit('out/a.xml', 'out/aXxml'));
 });
+
+test('runner: ignoreResults adds one anchored line per results glob, once', () => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'forge-ignore-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'info'));
+    fs.writeFileSync(path.join(dir, 'info', 'exclude'), '# own line');
+    const repo = { commonDir: dir };
+    const verify = { cwd: './app', results: ['junit.xml junit', 'TestResults/**/*.trx trx', '../x.xml junit'] };
+    assert.deepStrictEqual(runner.ignoreResults(repo, verify), { added: ['/app/junit.xml', '/app/TestResults/**/*.trx'], ok: true });
+    assert.deepStrictEqual(runner.ignoreResults(repo, { verify }), { added: [], ok: true });
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'info', 'exclude'), 'utf8'), '# own line\n/app/junit.xml\n/app/TestResults/**/*.trx\n');
+    assert.deepStrictEqual(runner.ignoreResults(repo, { results: ['junit.xml junit'] }).added, ['/junit.xml']);
+    assert.deepStrictEqual(runner.ignoreResults(null, verify), { added: [], ok: true });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

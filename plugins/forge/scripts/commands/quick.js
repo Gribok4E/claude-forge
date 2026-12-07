@@ -20,6 +20,7 @@ function refusalOf(err) {
   if (err.code === 'EEXISTS') return refusal(1, `quick: ${err.message}. Use another branch.`);
   if (err.code === 'ENOCOMMIT') return refusal(1, 'quick: the repository has no commit. Make the first commit, then start again.');
   if (err.code === 'EBASE') return refusal(1, `quick: ${err.message}. The history was rewritten. Run: forgectl quick start`);
+  if (err.code === 'EPROTECTED') return refusal(1, `quick: ${err.message}. A commit there is refused. Switch to a branch first: git switch -c quick/<slug>`);
   if (err.code === 'EDETACHED') return refusal(3, 'quick: this checkout has no branch (detached HEAD). Switch to a branch first.');
   if (err.code === 'EREPO') return refusal(3, 'forgectl: not inside a git repository');
   if (err.code === 'ENOQUICK') return refusal(3, NO_QUICK);

@@ -155,7 +155,7 @@ function checkCode(job, item, entry, stored) {
   if (read.text === stored.text) return Object.assign({}, stored, { says: entry.says, state: 'ok', fresh: stored.state !== 'ok' || stored.says !== entry.says, at: job.at });
   const newLine = findNear(read.lines, read.lineNo, stored.text);
   if (newLine !== null) {
-    job.notes.push(`${item.id} moved: update decisions.md to ${rel}:${newLine}`);
+    job.notes.push(`${item.id} moved: update ${job.place} to ${rel}:${newLine}`);
     return Object.assign({}, stored, { says: entry.says, state: 'moved', newLine, at: job.at, fresh: stored.state !== 'moved' || stored.newLine !== newLine });
   }
   job.problems.push(fault('L26', item.id, `${item.id}: code cite ${entry.ref} is stale (the quoted line is gone). Read the code again, then cite the new line or run forgectl cite --renew ${item.id}.`));
@@ -197,7 +197,8 @@ function runAll(ctx, docs, options) {
   const stored = new Map(readSnapshots(ctx).map((snap) => [`${snap.d}|${keyOf(snap.source, snap.ref)}`, snap]));
   const job = {
     top: ctx.repo.top, at: ctx.now().toISOString(), commit: live.head(ctx.repo), renew: new Set(options.renew || []),
-    ruleIds: new Set(docs.domain.rules.map((rule) => rule.id)), problems: [], notes: [], modelRead: new Set(),
+    ruleIds: new Set(docs.domain.rules.map((rule) => rule.id)), problems: [],
+    place: docs.decisionsIn === 'spec' ? 'the part "Decisions" of spec.md' : 'decisions.md', notes: [], modelRead: new Set(),
   };
   const out = { computed: {}, reasons: {}, problems: job.problems, notes: job.notes, notChecked: [], modelRead: [], counts: { rules: 0, verified: 0, unverified: 0, conflict: 0, stale: 0 } };
   const notChecked = new Map();
@@ -222,7 +223,7 @@ function runAll(ctx, docs, options) {
     out.counts[check.state] += 1;
     for (const source of check.notChecked) notChecked.set(source, (notChecked.get(source) || 0) + 1);
     if (item.state === 'decided' && item.f.check !== check.state) {
-      job.problems.push(fault('C03', item.id, `${item.id}: decisions.md says "check: ${item.f.check || ''}", computed "${check.state}". Change the text.`));
+      job.problems.push(fault('C03', item.id, `${item.id}: ${job.place} says "check: ${item.f.check || ''}", computed "${check.state}". Change the text.`));
     }
   }
   out.notChecked = [...notChecked].map(([source, count]) => ({ source, count }));

@@ -19,7 +19,16 @@ const RUNNER = new RegExp('^(?:'
   + '|xargs(?:\\s+-[A-Za-z]*[nPILsEd]\\s+\\S+|\\s+-\\S+)*'
   + '|timeout(?:\\s+-\\S+)*\\s+\\S+'
   + '|nice(?:\\s+-n\\s+\\S+|\\s+-\\S+)*'
+  + '|stdbuf(?:\\s+-[ioe]\\s+\\S+|\\s+-\\S+)*'
+  + '|caffeinate(?:\\s+-[wt]\\s+\\S+|\\s+-\\S+)*'
+  + '|arch(?:\\s+-\\S+)*'
+  + '|watch(?:\\s+-[nd]\\s+\\S+|\\s+-\\S+)*'
+  + '|unbuffer(?:\\s+-\\S+)*'
+  + '|chronic(?:\\s+-\\S+)*'
+  + '|script(?:\\s+-[A-Za-z]*[tTEF]\\s+\\S+|\\s+-\\S+)*\\s+\\S+'
+  + '|parallel(?:\\s+-[jPSL]\\s+\\S+|\\s+-\\S+)*'
   + ')\\s+');
+const FIND_EXEC = /\s-(?:exec|execdir|ok|okdir)\s+(.+?)\s+(?:\\;|';'|";"|\+)(?=\s|$|[;&|)])/g;
 const QUOTED = '("(?:[^"\\\\]|\\\\.)*"|\'[^\']*\')';
 const INLINE = [
   new RegExp(`(?:^|[\\s;&|(/\\\\])(?:(?:ba|z|da|k)?sh|pwsh|powershell)(?:\\.exe)?\\s+(?:\\S+\\s+)*?-(?:[A-Za-z]*c|command)\\s+${QUOTED}`, 'gi'),
@@ -40,7 +49,10 @@ const COMMIT_VALUE_FLAGS = new Set([
 const messages = {
   'S-DENY': (v) => `forge: blocked: ${v.text} (${v.segment}). Do not try another command for the same effect. Tell the user.`,
   'S-ROLE': (v) => `forge: role ${v.role} may not run "forgectl ${v.cmd}". Allowed: ${v.list || 'none'}.`,
+  'S-NOWRITE': (v) => `forge: role ${v.role} writes no file (${v.segment}). Put what you found into your final message for the main thread.`,
   'S-NOSHELL': (v) => `forge: role ${v.role} runs no shell command here. Put what you need into your final message for the main thread.`,
+  'S-INSIDE': () => 'forge: this shell is inside a folder of forge (control folder, personal folder or plugin files). Only forgectl reads and writes it. First run only: cd <the repo top>',
+  'S-DYNAMIC': (v) => `forge: role ${v.role} runs a command only by its plain name, not by a variable or $( ) (${v.segment}). Allowed forgectl commands: ${v.list || 'none'}.`,
 };
 
 function fail(code, message) {
@@ -102,6 +114,7 @@ function nested(command) {
   for (const pattern of INLINE) {
     for (const match of command.matchAll(pattern)) found.push(unquote(match[1]));
   }
+  for (const match of command.matchAll(FIND_EXEC)) found.push(match[1].replace(/\s*\{\}/g, ''));
   return found;
 }
 
@@ -135,7 +148,7 @@ function pieces(command, depth) {
   const found = [];
   const inner = (list) => {
     if (level >= MAX_DEPTH) return;
-    for (const part of list) pieces(part, level + 1).forEach((item) => found.push(Object.assign(item, { top: false })));
+    for (const part of list) pieces(part, level + 1).forEach((item) => found.push(Object.assign(item, { top: false, nested: true })));
   };
   const add = (segment) => {
     let raw = clean(segment);
@@ -225,10 +238,14 @@ function under(dir, raw) {
   }).join(''));
 }
 
-/** What the "anywhere" rules read: every piece as typed, without path noise, and as seen from the folder of a cd before it. */
-function wide(command) {
-  const found = [];
-  let dir = null;
+/**
+ * What the "anywhere" rules read: the whole command, every piece as typed, without path noise, and as seen from the folder of a cd before it.
+ * startDir: the folder the command starts in, when it must be read as a cd prefix (a cwd inside the git folder).
+ */
+function wide(command, startDir) {
+  const whole = typeof command === 'string' ? command : '';
+  const found = [whole, ...canon(whole)];
+  let dir = typeof startDir === 'string' && startDir !== '' ? startDir.replace(/\\/g, '/').replace(/\/+$/, '') : null;
   for (const item of pieces(command)) {
     found.push(item.raw, item.text, ...canon(item.raw));
     if (!item.top) continue;
@@ -318,14 +335,14 @@ function listsOf(rules, ctx) {
 
 /**
  * The guard verdict for a command: { hit: null | { id, class, decision, text, segment } }.
- * ctx: { armed, commonDir, pluginRoot, personalDir, rules, only: 'always' | 'rules', projects }. A deny wins over a guard.
+ * ctx: { armed, commonDir, pluginRoot, personalDir, rules, only: 'always' | 'rules', projects, startDir }. A deny wins over a guard.
  * projects: Compose project names made by forge; a rule with "project" does not hit a command that names one of them.
  */
 function check(command, ctx) {
   const given = ctx || {};
   const rules = given.rules || loadRules(given.pluginRoot);
   const segments = split(command);
-  const all = wide(command);
+  const all = wide(command, given.startDir);
   let first = null;
   for (const list of listsOf(rules, given)) {
     for (const rule of list) {
@@ -344,13 +361,59 @@ function isPlainForgectl(command) {
   return typeof command === 'string' && /^forgectl(?: |$)/.test(command) && !NOT_PLAIN.test(command);
 }
 
-/** Every forgectl call of a command: [{ command, argv, segment }]. command is the first word that is not an option, or null. */
+const FORGECTL_WORD = /^(?:[^\s]*[/\\])?forgectl(?:\.cmd|\.exe|\.ps1)?$/i;
+const NODE_WORD = /^(?:[^\s]*[/\\])?(?:node|nodejs|bun|deno)(?:\.exe)?$/i;
+const CLI_FILE = /(?:^|[/\\])(?:scripts[/\\]cli\.js|bin[/\\]forgectl)$/i;
+const DYNAMIC_HEAD = /^["']?(?:\$|`)/;
+
+/** The text of a leading $( ) or backtick and what follows it: { inner, rest }, or null. */
+function leadingSub(segment) {
+  const text = segment.replace(/^["']/, '');
+  if (text.startsWith('$(')) {
+    const end = closing(text, 2);
+    return { inner: text.slice(2, end), rest: text.slice(end + 1).replace(/^["']/, '') };
+  }
+  if (text.startsWith('`')) {
+    const end = text.indexOf('`', 1);
+    return end === -1 ? null : { inner: text.slice(1, end), rest: text.slice(end + 1).replace(/^["']/, '') };
+  }
+  return null;
+}
+
+function forgectlArgv(segment) {
+  const sub = leadingSub(segment);
+  if (sub) return /\bforgectl\b/.test(sub.inner) ? words(sub.rest) : null;
+  const list = words(segment);
+  if (list.length === 0) return null;
+  if (FORGECTL_WORD.test(list[0])) return list.slice(1);
+  if (!NODE_WORD.test(list[0])) return null;
+  let i = 1;
+  while (i < list.length && list[i].startsWith('-')) i += 1;
+  const file = list[i];
+  if (typeof file !== 'string') return null;
+  const named = CLI_FILE.test(file) || (DYNAMIC_HEAD.test(file) && /\bforgectl\b/.test(file));
+  return named ? list.slice(i + 1) : null;
+}
+
+/**
+ * Every forgectl call of a command: [{ command, argv, segment }]. command is the first word that is not an option, or null.
+ * A call is the bare word, a path that ends in forgectl, $(command -v forgectl), or node with scripts/cli.js or bin/forgectl.
+ */
 function forgectlCalls(command) {
-  return split(command).filter((segment) => /^forgectl(?:\s|$)/.test(segment)).map((segment) => {
-    const argv = words(segment).slice(1);
+  const calls = [];
+  for (const segment of split(command)) {
+    const argv = forgectlArgv(segment);
+    if (argv === null) continue;
     const name = argv.find((word) => !word.startsWith('-'));
-    return { command: name === undefined ? null : name, argv, segment };
-  });
+    calls.push({ command: name === undefined ? null : name, argv, segment });
+  }
+  return calls;
+}
+
+/** The first piece of a command whose command word is a variable or a $( ), or null. */
+function dynamicHead(command) {
+  const found = split(command).find((segment) => DYNAMIC_HEAD.test(segment));
+  return found === undefined ? null : shown(found);
 }
 
 /** The top-level command word of the first forgectl call, or null. */
@@ -366,7 +429,7 @@ function isGitCommit(segments) {
   return Array.isArray(segments) && segments.some((segment) => COMMIT.test(segment));
 }
 
-/** What a git commit call takes besides the index: { all, paths }. Best effort. */
+/** What a git commit call takes besides the index: { all, paths }. Best effort. --pathspec-from-file sets all: the file list is not read. */
 function commitScope(segments) {
   const scope = { all: false, paths: [] };
   for (const segment of (segments || []).filter((item) => COMMIT.test(item))) {
@@ -378,6 +441,9 @@ function commitScope(segments) {
         if (!scope.paths.includes(word)) scope.paths.push(word);
       } else if (word === '--') {
         rest = true;
+      } else if (word === '--pathspec-nul' || word.startsWith('--pathspec-from-file')) {
+        scope.all = true;
+        if (word === '--pathspec-from-file') i += 1;
       } else if (word === '--all' || /^-[a-zA-Z]*a[a-zA-Z]*$/.test(word)) {
         scope.all = true;
         if (/[mFCct]$/.test(word)) i += 1;
@@ -389,4 +455,130 @@ function commitScope(segments) {
   return scope;
 }
 
-module.exports = { split, wide, check, isPlainForgectl, forgectlCommand, forgectlCalls, isGitCommit, commitScope, loadRules, messages, GIT };
+const MOVES = /^(?:cd|pushd|popd|chdir|Set-Location|sl|Push-Location|Pop-Location)(?:\s|$)/i;
+const GIT_FOLDER = /^--(?:git-dir|work-tree)(?:=|$)/;
+
+function knownDir(value) {
+  return typeof value === 'string' && value !== '' && value !== '-' && !/[$`]/.test(value);
+}
+
+function gitFolders(segment) {
+  const list = words(segment);
+  const dirs = [];
+  let unknown = false;
+  for (let i = 1; i < list.length && list[i] !== 'commit'; i += 1) {
+    if (list[i] === '-C') {
+      if (knownDir(list[i + 1])) dirs.push(list[i + 1]);
+      else unknown = true;
+      i += 1;
+    } else if (GIT_FOLDER.test(list[i])) {
+      unknown = true;
+      if (!list[i].includes('=')) i += 1;
+    } else if (/^-(?:c|-namespace|-exec-path|-super-prefix|-config-env|-attr-source)$/.test(list[i])) {
+      i += 1;
+    }
+  }
+  return { dirs, unknown };
+}
+
+/**
+ * Every git commit call of a command with the folder it runs in: [{ dirs, unknown, all, paths }].
+ * dirs: the folders of a cd before it and of git -C, in order, to resolve from the cwd of the hook.
+ * unknown: true when the folder cannot be known (a cd to a variable, cd -, popd, --work-tree, a nested call after a cd).
+ */
+function commitCalls(command) {
+  const list = pieces(command);
+  const movedAnywhere = list.some((item) => MOVES.test(item.raw));
+  const calls = [];
+  let dirs = [];
+  let lost = false;
+  for (const item of list) {
+    if (item.top && MOVES.test(item.raw)) {
+      const moved = CD.exec(item.raw);
+      const target = moved ? words(moved[1].trim())[0] : undefined;
+      if (moved && !/^(?:popd|Pop-Location)/i.test(item.raw) && knownDir(target)) dirs = dirs.concat([target]);
+      else lost = true;
+    }
+    if (!COMMIT.test(item.text)) continue;
+    const own = gitFolders(item.text);
+    const scope = commitScope([item.text]);
+    const unknown = own.unknown || (item.nested ? movedAnywhere : lost);
+    calls.push({ dirs: (item.nested ? [] : dirs).concat(own.dirs), unknown, all: scope.all, paths: scope.paths });
+  }
+  return calls;
+}
+
+function expandHome(dir, home) {
+  return /^~(?=[/\\]|$)/.test(dir) ? home + dir.slice(1) : dir;
+}
+
+function gitTargets(segment) {
+  const list = words(segment);
+  const found = { dirs: [], unknown: false };
+  for (let i = 1; i < list.length && list[i].startsWith('-'); i += 1) {
+    const flag = /^(-C|--git-dir|--work-tree)(?:=([\s\S]*))?$/.exec(list[i]);
+    if (!flag) {
+      if (/^-(?:c|-namespace|-exec-path|-super-prefix|-config-env|-attr-source)$/.test(list[i])) i += 1;
+      continue;
+    }
+    const value = flag[2] !== undefined ? flag[2].replace(/^(["'])([\s\S]*)\1$/, '$2') : list[(i += 1)];
+    if (knownDir(value)) found.dirs.push(value);
+    else found.unknown = true;
+  }
+  return found;
+}
+
+/**
+ * The folders a command works in besides the cwd: { dirs: [absolute], unknown }.
+ * dirs: cd and pushd targets (in order) and the values of git -C, --git-dir and --work-tree. unknown: a folder that is a variable or $( ).
+ */
+function movedDirs(command, cwd, home) {
+  const user = home || require('node:os').homedir();
+  const out = { dirs: [], unknown: false };
+  let current = path.resolve(cwd || process.cwd());
+  for (const item of pieces(command)) {
+    if (item.top && MOVES.test(item.raw) && !/^(?:popd|Pop-Location)/i.test(item.raw)) {
+      const moved = CD.exec(item.raw);
+      const target = moved ? words(moved[1].trim())[0] : undefined;
+      if (knownDir(target)) {
+        current = path.resolve(current, expandHome(target, user));
+        out.dirs.push(current);
+      } else if (moved) {
+        out.unknown = true;
+      }
+    }
+    if (!GIT_WORD.test(item.text)) continue;
+    const own = gitTargets(item.text);
+    out.unknown = out.unknown || own.unknown;
+    for (const dir of own.dirs) out.dirs.push(path.resolve(current, expandHome(dir, user)));
+  }
+  out.dirs = unique(out.dirs);
+  return out;
+}
+
+const WRITE_WORD = new RegExp('^(?:(?:tee|cp|mv|rm|rmdir|mkdir|touch|ln|truncate|install|patch|unlink|rsync|chmod|chown|sponge|unzip|wget|ex|ed)(?:\\s|$)'
+  + '|(?:sed|perl|ruby)\\s+(?:\\S+\\s+)*?-[a-zA-Z]*i|dd\\b.*\\bof=|(?:g?awk)\\s+(?:\\S+\\s+)*?-i\\s*inplace'
+  + '|(?:vi|vim|nvim)\\s+(?:\\S+\\s+)*?-[a-zA-Z]*[esc]|sort\\s+(?:\\S+\\s+)*?(?:-[a-zA-Z]*o|--output)'
+  + '|curl\\s+(?:\\S+\\s+)*?(?:-[a-zA-Z]*[oO]|--output|--remote-name)|tar\\s+(?:\\S+\\s+)*?(?:-?[a-zA-Z]*x[a-zA-Z]*|--extract|--get)(?:\\s|$)'
+  + `|${GIT}\\s+(?:apply|checkout|restore|reset|stash(?!\\s+(?:list|show)(?:\\s|$))|commit|add|rm|mv|clean|switch|merge|rebase|cherry-pick|revert|am|pull|update-index|init|worktree\\s+add)(?:\\s|$))`);
+const WRITE_API = /(?:writeFileSync|appendFileSync|writeFile|appendFile|createWriteStream|copyFileSync|renameSync|unlinkSync|rmSync|mkdirSync|write_text|write_bytes|\bopen\s*\([^)]*["'](?:w|a|r\+|wb|ab)["']|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Copy-Item|Move-Item|Rename-Item|\bshutil\.|\bos\.(?:rename|replace|remove|unlink|makedirs|mkdir|rmdir)\b|\.(?:touch|unlink|rename|write_text|mkdir)\s*\()/;
+const CLOBBER = /(?:^|[^<>&\d])\d*>\|/;
+const REDIRECT = /(?:^|[^<>&\d])\d*>>?(?!&)\s*(?!\/dev\/null(?:\s|$)|&)\S|&>>?\s*(?!\/dev\/null(?:\s|$))\S/;
+
+function bare(text) {
+  return String(text).replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
+}
+
+/** The first piece of a command that writes a file (redirect, tee, sed -i, cp, mv, rm, a git command that changes files, an inline write API), or null. */
+function writeForm(command) {
+  const text = typeof command === 'string' ? command : '';
+  for (const item of pieces(text)) {
+    if (WRITE_WORD.test(item.text) || REDIRECT.test(bare(item.raw))) return shown(item.raw);
+  }
+  if (CLOBBER.test(bare(text))) return shown(text);
+  return WRITE_API.test(text) ? shown(text) : null;
+}
+
+module.exports = {
+  writeForm, commitCalls, movedDirs, split, wide, check, isPlainForgectl, forgectlCommand, forgectlCalls, dynamicHead, isGitCommit, commitScope, loadRules, messages, GIT,
+};

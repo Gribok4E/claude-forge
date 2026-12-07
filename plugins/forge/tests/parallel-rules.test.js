@@ -43,8 +43,9 @@ test('parallel-rules: every key exists; every gate name is a gate of C7; every j
 
   const commands = cat.commands.map((row) => row.name);
   for (const row of allJobs()) {
-    assert.deepStrictEqual(Object.keys(row).filter((key) => !['needs', 'green'].includes(key)), ['gate', 'job', 'argv', 'when'], row.job);
+    assert.deepStrictEqual(Object.keys(row).filter((key) => !['needs', 'green', 'results'].includes(key)), ['gate', 'job', 'argv', 'when'], row.job);
     if (row.needs !== undefined) assert.ok(bg.NEEDS.includes(row.needs), `${row.job}: needs ${row.needs}`);
+    if (row.results !== undefined) assert.ok(Object.entries(row.results).every(([code, text]) => /^[1-9][0-9]{0,2}$/.test(code) && typeof text === 'string' && text !== ''), `${row.job}: results`);
     if (row.green !== undefined) assert.ok(require('../scripts/lib/events').isValidType(row.green), `${row.job}: green ${row.green}`);
     assert.match(row.job, /^[a-z][a-z0-9-]*$/);
     assert.ok(bg.WHENS.includes(row.when), `${row.job}: when ${row.when}`);
@@ -78,6 +79,7 @@ test('parallel-rules: the job table is the table of the spec', () => {
     product: ['facts (always)'],
   });
   assert.deepStrictEqual(allJobs().filter((row) => row.needs !== undefined || row.green !== undefined).map((row) => [row.gate, row.job, row.needs, row.green]), [['design', 'baseline', 'verifyBlock', 'baseline.recorded']]);
+  assert.deepStrictEqual(allJobs().filter((row) => row.results !== undefined).map((row) => [row.gate, row.job, row.results]), [['mN', 'clean', { 1: 'leftovers found' }], ['finish', 'clean', { 1: 'leftovers found' }]]);
   for (const glob of ['*.csproj', '**/Program.cs', '**/Migrations/**', 'package.json', 'dev', 'dev.cmd', '.github/**', 'CLAUDE.md']) assert.ok(rules.hot.includes(glob), glob);
   assert.deepStrictEqual(rules.protected, [
     '.husky/**', '.vscode/**', '.devcontainer/**', '.mcp.json', '.envrc', '.claude/**', '.idea/**', '.npmrc', '.pre-commit-config.yaml', '.gitattributes', '.gitignore',

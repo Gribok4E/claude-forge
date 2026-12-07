@@ -71,7 +71,7 @@ test('change open: prints the approved gates, the documents and the next command
       'change D-014: "Q: What changes? A: The customer filter also takes a list."',
       'approved gates: spec, design, plan',
       'you may edit now, from the top down: docs/inv-export/spec.md, docs/inv-export/design.md, docs/inv-export/plan.md',
-      'Change only what the request needs. Code stays locked until the gates are approved again.',
+      'Change only what the request needs. Edit the documents first: code locks as soon as an approved document differs from its approved text.',
       'next: forgectl change impact',
     ],
   });
@@ -223,4 +223,19 @@ test('cards/change: no line without an open change; the status and next lines na
   w.approve('spec', 'spec');
   w.run(['status']);
   assert.deepStrictEqual([changeCard.status(w.cli), changeCard.next(w.cli)], [[], []], 'a closed change gives no line');
+});
+
+test('guides/small.md: the docs and the domain file are committed with one docs commit before propose spec', () => {
+  const guide = require('node:fs').readFileSync(path.join(__dirname, '..', 'guides', 'small.md'), 'utf8');
+  const step = guide.split('\n').find((line) => line.startsWith('4. Commit `spec.md` and the domain file'));
+  assert.ok(step && step.includes('one docs commit'), step);
+  assert.ok(step.indexOf('one docs commit') < step.indexOf('forgectl propose spec'));
+  assert.ok(step.indexOf('forgectl propose spec') < step.indexOf('/forge:approve spec'));
+});
+
+test('guides/small.md: the finish step names test-guide.md and its section Final', () => {
+  const guide = require('node:fs').readFileSync(path.join(__dirname, '..', 'guides', 'small.md'), 'utf8');
+  const step = guide.split('\n').find((line) => line.startsWith('8. Finish'));
+  assert.ok(step.includes('`test-guide.md` from `templates/test-guide.md` (section `## Final`)'), step);
+  assert.ok(step.indexOf('test-guide.md') < step.indexOf('forgectl propose finish'));
 });

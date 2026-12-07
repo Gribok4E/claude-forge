@@ -396,7 +396,7 @@ function recipeHot(stack, root) {
 
 // #endregion
 
-/** Write the `dev-folder` entry to created.jsonl once, when `<top>/.dev` exists and git ignores it. */
+/** Write the `dev-folder` entry (meta.ignored, so forge may clean it) once, when `<top>/.dev` exists and git ignores it. */
 function noteDevFolder(ctx) {
   if (!ctx || !ctx.repo) return;
   const dir = path.join(ctx.repo.top, '.dev');
@@ -409,8 +409,10 @@ function noteDevFolder(ctx) {
     return;
   }
   try {
-    if (created.list(ctx).some((entry) => entry.ref === dir)) return;
-    created.add(ctx, { kind: 'dev-folder', path: dir, scope: 'feature' });
+    const same = created.list(ctx).filter((entry) => entry.ref === dir);
+    if (same.some((entry) => entry.meta && entry.meta.ignored === true)) return;
+    for (const entry of same) created.markRemoved(ctx, entry.id, { how: 'replaced by a flagged entry' });
+    created.add(ctx, { kind: 'dev-folder', path: dir, scope: 'feature', meta: { ignored: true } });
   } catch (err) {
     return;
   }

@@ -92,6 +92,7 @@ const FOLD = {
     if (c.state !== 'done') return;
     c.state = 'armed';
     c.pr = null;
+    c.counters.reopens = (c.counters.reopens || 0) + 1;
     if (c.gates.finish) Object.assign(c.gates.finish, { approved: null, proposed: null, proposals: 0 });
   },
   'feature.rebranched'(c, e, d) { if (typeof d.to === 'string') c.branch = d.to; },
@@ -136,6 +137,10 @@ const FOLD = {
       t.fails += 1;
     }
   },
+  'task.committed'(c, e, d) {
+    const t = c.tasks[d.task];
+    if (t) t.state = 'done';
+  },
   'task.retried'(c, e, d) {
     const t = c.tasks[d.task];
     if (t) t.fails = 0;
@@ -145,7 +150,7 @@ const FOLD = {
     if (t) {
       delete t.tests[d.file];
       if (t.held) t.held = t.held.filter((file) => file !== d.file);
-      if (t.state === 'green' || t.state === 'red') t.state = 'started';
+      if (['green', 'red', 'done'].includes(t.state)) t.state = 'started';
     }
     c.reopened.push({ file: d.file, task: d.task, reason: d.reason === undefined ? null : d.reason, seq: e.seq });
   },

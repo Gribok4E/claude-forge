@@ -405,9 +405,16 @@ test('cleaner: check and shrink', async (t) => {
   fs.writeFileSync(path.join(ctx.feature.dir, 'pr.md'), 'title\n\nbody\n');
   fs.mkdirSync(path.join(ctx.feature.dir, 'evidence'), { recursive: true });
   fs.writeFileSync(path.join(ctx.feature.dir, 'evidence', 'r-1.log'), 'x'.repeat(5000));
+  const copy = path.join(ctx.feature.paths.approved, 'spec', 'docs', 'feat', 'spec.md');
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  fs.writeFileSync(copy, '# Spec\n');
+  fs.writeFileSync(ctx.feature.paths.baseline, '{}\n');
+  fs.writeFileSync(path.join(ctx.feature.dir, 'acrows.json'), '{"v":1,"tree":"t","rows":[]}\n');
   const shrunk = cleaner.shrink(ctx);
   assert.ok(shrunk.bytes >= 5000, 'bytes ' + shrunk.bytes);
-  assert.deepStrictEqual(fs.readdirSync(ctx.feature.dir).filter((name) => name !== 'lock').sort(), ['control.json', 'ledger.jsonl', 'pr.md']);
+  assert.deepStrictEqual(fs.readdirSync(ctx.feature.dir).filter((name) => name !== 'lock').sort(), ['acrows.json', 'approved', 'baseline.json', 'control.json', 'ledger.jsonl', 'pr.md']);
+  assert.strictEqual(require('../scripts/lib/approved').text(ctx, 'spec', 'docs/feat/spec.md'), '# Spec\n', 'a later /forge:fix still reads the approved copies');
+  assert.deepStrictEqual(fs.readdirSync(ctx.controlRoot).filter((name) => name.startsWith('.kept-')), []);
   const carried = created.list(ctx);
   assert.deepStrictEqual(carried.map((entry) => [entry.ref, entry.kept, entry.meta.feature]), [[outside, true, 'feat']]);
   assert.strictEqual(cleaner.check(ctx).ok, true);

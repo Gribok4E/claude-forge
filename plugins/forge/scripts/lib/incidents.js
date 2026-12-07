@@ -242,7 +242,7 @@ function stepList(events) {
       valid.get(source).add(d.id);
     } else if (event.type === 'task.green' && d.verdict === 'pass') {
       green += 1;
-    } else if (CHECK_EVENTS[event.type] && !(event.type === 'coldstart.run' && d.mode === 'level')) {
+    } else if (CHECK_EVENTS[event.type] && !(event.type === 'coldstart.run' && (d.mode === 'level' || d.result === 'skipped'))) {
       const item = step('check:' + CHECK_EVENTS[event.type]);
       item.starts += 1;
       if (d.ok === false || d.survived >= 1) item.yield += 1;

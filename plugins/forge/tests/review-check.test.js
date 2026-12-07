@@ -99,7 +99,11 @@ test('review-check: pack prints the agents, their brief commands and paths outsi
   const result = await s.call('pack', '--scope', 'branch');
   assert.strictEqual(result.code, 0);
   assert.match(result.lines[0], /^review round 1 \(max 3\), scope branch, range [0-9a-f]{7,}\.\.[0-9a-f]{7,} \(1 code lines, 1 files\)$/);
-  assert.strictEqual(result.lines[1], 'agents to start in one message (each runs its brief command first):');
+  assert.strictEqual(result.lines[1], 'you run each brief command; then start all agents in one message, each with its printed "brief: <path>" prompt:');
+  assert.ok(!result.text.includes('runs its brief command'), 'a subagent may not run forgectl brief: the main session runs it');
+  const guide = fs.readFileSync(path.join(ROOT, 'guides', 'review.md'), 'utf8');
+  assert.ok(!guide.includes('Each one runs its brief command first'), 'the guide does not tell the agents to run forgectl brief');
+  assert.ok(guide.includes('Run each printed `forgectl brief ...` command yourself'));
   const agents = result.lines.filter((line) => line.startsWith('  forge:reviewer  forgectl brief reviewer --part '));
   assert.strictEqual(agents.length, 3);
   for (const line of agents) assert.ok(line.includes('-> write the answer to ' + s.ctx.tempRoot + path.sep), line);
@@ -243,17 +247,27 @@ test('review-check: the whole loop: verdict, close, round CONTINUE, then READY',
   const notProven = await s.call('round');
   assert.strictEqual(notProven.code, 1, 'a fixed major whose test is not green keeps the loop open');
   assert.strictEqual(notProven.lines[2], 'decision: CONTINUE');
+  assert.strictEqual(notProven.lines[3], 'next: FD-001: test "RefundTests.AC_004_2" was not green in this verify. Wrong name: close again with the exact name or --no-test "<reason>". Red test: fix it, then forgectl verify --final');
 
   s.passed.add('RefundTests.AC_004_2');
+  const again = await s.call('round');
+  assert.strictEqual(again.code, 1, 'a round with a new valid major is not READY: its fix is reviewed in the next round (C14)');
+  assert.strictEqual(again.lines[0], 'round 1 of 3: new 0 blocker, 2 major, 1 minor; open 0 blocker, 0 major');
+  assert.strictEqual(again.lines[1], 'final verify for this tree: fresh');
+  assert.strictEqual(again.lines[2], 'decision: CONTINUE');
+  assert.strictEqual(again.lines[3], 'next: the fixes of this round need one more round on the new diff: forgectl review-check pack --scope branch');
+
+  assert.strictEqual((await s.call('pack', '--scope', 'branch')).code, 0);
+  await reportRound(s, {});
   const ready = await s.call('round');
   assert.strictEqual(ready.code, 0, ready.text);
-  assert.strictEqual(ready.lines[0], 'round 1 of 3: new 0 blocker, 2 major, 1 minor; open 0 blocker, 0 major');
+  assert.strictEqual(ready.lines[0], 'round 2 of 3: new 0 blocker, 0 major, 0 minor; open 0 blocker, 0 major');
   assert.strictEqual(ready.lines[1], 'final verify for this tree: fresh');
   assert.strictEqual(ready.lines[2], 'decision: READY');
   const checked = s.events('review.checked');
-  assert.deepStrictEqual(checked.map((event) => event.data.decision), ['CONTINUE', 'CONTINUE', 'READY']);
-  assert.strictEqual(checked[2].data.status, 'pass');
-  assert.strictEqual(checked[2].data.ok, true);
+  assert.deepStrictEqual(checked.map((event) => event.data.decision), ['CONTINUE', 'CONTINUE', 'CONTINUE', 'READY']);
+  assert.strictEqual(checked[3].data.status, 'pass');
+  assert.strictEqual(checked[3].data.ok, true);
   assert.strictEqual((await s.call('list')).lines[0], 'findings: 3');
 });
 
@@ -500,5 +514,43 @@ test('no-push scan: the scripts of this group never run a push or the host CLI',
     assert.ok(!/['"`]push['"`]/.test(text), rel + ' names git push as an argument');
     assert.ok(!/['"`]gh['"`]/.test(text), rel + ' calls gh');
     assert.ok(!/child_process/.test(text), rel + ' starts processes by itself');
+  }
+});
+
+test('review-check: close warns when the test name is not in the last test run of this code', async (t) => {
+  const s = setup(t);
+  await s.call('pack', '--scope', 'milestone', '--milestone', 'M1');
+  await reportRound(s, { all: [good({ severity: 'blocker' })] });
+  const sha = s.repo.git(['rev-parse', 'HEAD']);
+  const run = path.join(s.ctx.feature.paths.evidence, 'r-0001');
+  fs.mkdirSync(run, { recursive: true });
+  fs.writeFileSync(path.join(run, 'results.xml'), 'x');
+  const records = [{ run: 'r-0001', finished: true }];
+  findings.deps.evidence = { testPassed: () => false, list: () => records };
+  findings.deps.verdict = { readRun: () => ({ result: { tests: [{ name: 'AC_004_2_refund_above_paid', className: 'RefundTests', outcome: 'passed' }] } }) };
+  assert.strictEqual(findings.testSeen(s.ctx, 'RefundTests.AC_004_2_refund_above_paid'), true);
+  assert.strictEqual(findings.testSeen(s.ctx, 'RefundTests :: AC_004_2_refund_above_paid'), true);
+  const typo = await s.call('close', 'FD-001', '--fixed', sha, '--test', 'node check.js');
+  assert.strictEqual(typo.code, 0);
+  assert.strictEqual(typo.lines[1], 'warning: test "node check.js" is not in the last test run of this code. Check the name, then close again with the exact name, or with --no-test "<reason>".');
+  const exact = await s.call('close', 'FD-001', '--fixed', sha, '--test', 'AC_004_2_refund_above_paid');
+  assert.ok(!exact.text.includes('warning:'), exact.text);
+  records.length = 0;
+  assert.strictEqual(findings.testSeen(s.ctx, 'node check.js'), null, 'no run of this tree: nothing to tell, no warning');
+  const unknown = await s.call('close', 'FD-001', '--fixed', sha, '--test', 'node check.js');
+  assert.ok(!unknown.text.includes('warning:'), unknown.text);
+  s.ctx.append('verify.recorded', { scope: 'milestone', milestone: 1, verdict: 'green', ok: true, tree: s.ctx.live.tree() });
+  const round = await s.call('round');
+  assert.match(round.lines[3], /^next: FD-001: test "node check\.js" was not green in this verify\. .*then forgectl verify --milestone M1$/);
+});
+
+test('review-check: add names the refute brief that the main session runs for a fresh reviewer', async (t) => {
+  const s = setup(t);
+  await s.call('pack', '--scope', 'branch');
+  const started = store.lastEvent(s.ctx, 'review.started');
+  let last = null;
+  for (const lens of started.data.lenses) {
+    last = await s.call('add', s.file({ lens, findings: lens === started.data.lenses[0] ? [good()] : [], practices: s.practices() }));
+    if (lens === started.data.lenses[0]) assert.strictEqual(last.lines[last.lines.length - 1], 'next: run forgectl brief reviewer --mode refute --part FD-001, then start a fresh forge:reviewer with the printed "brief: <path>" prompt');
   }
 });

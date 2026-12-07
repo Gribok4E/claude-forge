@@ -5,16 +5,16 @@ Exit: forgectl review-check round
 The loop. One round is steps 1 to 8. `<scope>` is `branch`, `milestone` (with `--milestone M<n>`), `fix` or `plain`.
 
 1. Run `forgectl review-check pack --scope <scope>`. It prints the agents, their brief commands and the output paths.
-2. Start the printed agents in one message. Each one runs its brief command first. They read; they do not edit.
+2. Run each printed `forgectl brief ...` command yourself: an agent may not run it. Then start the printed agents in one message, each with its printed `brief: <path>` prompt. They read; they do not edit.
 3. Write the JSON answer of each agent with the Write tool to its printed path (it is outside the repo). Run `forgectl review-check add <path>` for each file. Rejected items: send them back to the same reviewer once. Never repair them yourself.
-4. Verify each blocker and major. `add` prints the command, for example `forgectl brief reviewer --mode refute --part FD-007,FD-009`. Start a fresh `forge:reviewer` with that brief. It gets the findings and the code, not the reasoning of the first reviewer. Its job is to prove each finding wrong. When it cannot, it names a failing test or a second place in the code. Write its answer to the printed path and run `forgectl review-check verdict <path>`.
+4. Verify each blocker and major. `add` prints the command, for example `forgectl brief reviewer --mode refute --part FD-007,FD-009`. Run it, then start a fresh `forge:reviewer` with the printed `brief: <path>` prompt. It gets the findings and the code, not the reasoning of the first reviewer. Its job is to prove each finding wrong. When it cannot, it names a failing test or a second place in the code. Write its answer to the printed path and run `forgectl review-check verdict <path>`.
 5. Close refuted findings: `forgectl review-check close FD-nnn --rejected "<reason>"`. You may close a minor finding yourself, with a reason. A blocker or major with the verdict `unclear` goes to the user.
-6. Fix confirmed findings test-first. One task card for each blocker or major (`covers: FD-nnn`, milestone `finish`), one card for all minor findings of the round. Run `forgectl task start <T>`, `forgectl task red <T>`, `forgectl task green <T>`; one commit per task. Then run `forgectl review-check close FD-nnn --fixed <sha> --test <name>`. A wish for other behaviour is not a fix: the user types `/forge:change`.
+6. Fix confirmed findings test-first. One task card for each blocker or major (`covers: FD-nnn`, milestone `finish`), one card for all minor findings of the round. A card with `covers: FD-nnn` needs one failing test. A finding "missing test" on code that works: a card with `enabling: T-nnn` (the task that built the code) and no `covers`. Run `forgectl task start <T>`, `forgectl task red <T>`, `forgectl task green <T>`; one commit per task. Then run `forgectl review-check close FD-nnn --fixed <sha> --test <name>`. A wish for other behaviour is not a fix: the user types `/forge:change`.
 7. Run `forgectl verify --final` (scope milestone: `forgectl verify --milestone M<n>`).
 8. Run `forgectl review-check round`. It prints one decision:
    - `CONTINUE`: do what its `next:` line says, then step 1 again. The next brief holds only the new diff and the open findings.
    - `READY`: the review is done. Go back to the guide that sent you here.
-   - `ASK`: stop. Show the open findings to the user. The user accepts or defers each one (a decision `D-nnn` in `decisions.md`, then `forgectl review-check close FD-nnn --accepted D-nnn` or `--deferred D-nnn`), or grants one more round (`forgectl review-check round --more D-nnn`).
+   - `ASK`: stop. Show the open findings to the user. The user accepts or defers each one (a decision `D-nnn`: tiers M and L in `decisions.md`, tier S in the part "Decisions" of `spec.md`; then `forgectl review-check close FD-nnn --accepted D-nnn` or `--deferred D-nnn`), or grants one more round (`forgectl review-check round --more D-nnn`).
 
 Agents per round (`pack` prints exactly these; do not start more):
 

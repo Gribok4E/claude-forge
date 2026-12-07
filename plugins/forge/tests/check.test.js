@@ -132,6 +132,30 @@ test('K03 for a program: the line does not say that code is locked, and the lock
   assert.strictEqual(got.ctx.state().lock.code, 'free');
 });
 
+test('K03 while a change is open: the line names the change and the next commands', () => {
+  const repo = newRepo();
+  const ctx = open(repo);
+  fs.writeFileSync(path.join(ctx.feature.dir, 'change.json'), JSON.stringify({ id: 'C-001', state: 'open' }));
+  repo.write(SPEC, '# Spec\n\nnew rule\n');
+  const got = runCheck(repo);
+  assert.deepStrictEqual(codes(got.list), ['K03']);
+  assert.strictEqual(got.list[0].line,
+    `${SPEC} differs from the approved text of gate spec: change C-001 is open. Next: forgectl change impact, then forgectl propose spec`);
+  assert.strictEqual(got.list[0].action, 'forgectl change impact');
+  fs.writeFileSync(path.join(ctx.feature.dir, 'change.json'), JSON.stringify({ id: 'C-001', state: 'closed' }));
+  assert.match(runCheck(repo).list[0].line, /changed after the approval of gate spec\. Code is locked\./);
+});
+
+test('K03 and K04 are not reported in an agent worktree before wt sync', () => {
+  const repo = newRepo();
+  open(repo);
+  repo.write(SPEC, '# Spec\n\nnew rule\n');
+  const ctx = helper.ctxFor(repo, { origin: 'cli', command: 'wt' });
+  ctx.lookup = Object.assign({}, ctx.lookup, { via: 'agent-worktree' });
+  assert.deepStrictEqual(codes(check.run(ctx)), []);
+  assert.deepStrictEqual(codes(runCheck(repo).list), ['K03']);
+});
+
 test('K04: a proposed document changed after it was presented', () => {
   const repo = newRepo();
   const ctx = arm(repo);

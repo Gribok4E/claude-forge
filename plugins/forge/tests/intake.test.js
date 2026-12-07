@@ -12,6 +12,7 @@ const cache = require('../scripts/lib/cache');
 const drafts = require('../scripts/lib/drafts');
 const paths = require('../scripts/lib/paths');
 const intake = require('../scripts/commands/intake');
+const tierLib = require('../scripts/lib/tier');
 const { makeWorld, forgectl } = require('./fixtures/03-intake-discover-spec/world');
 
 isolateGit();
@@ -134,7 +135,7 @@ test('check: without a shape and a title it says what is missing; a doctor run f
   assert.strictEqual(result.lines[0], 'intake check: OK');
   assert.strictEqual(line(result, 'doctor'), 'doctor      ok (cached, 1 warning)');
   assert.match(line(result, 'proposal'), /^proposal    slug \d{8}-<words of the title>  branch feature\/\d{8}-<words of the title>$/);
-  assert.match(line(result, 'tier'), /^tier        not proposed: pass --shape features=/);
+  assert.match(line(result, 'tier'), /^tier        not proposed: pass --shape features=1,req=1,areas=1,data=none,contract=none,component=no,ui=none,routes=no,files=2,lines=20$/);
   assert.match(line(result, 'next'), /^next        forgectl intake check --title "<title>" --shape <shape>/);
 });
 
@@ -188,7 +189,8 @@ test('check: a bad shape is exit 2 with one line per error; unknown flags and su
   const repo = repoWith();
   const bad = run(repo, ['check', '--shape', 'features=1,req=0,areas=1,data=some,contract=add,component=no,ui=none']);
   assert.strictEqual(bad.code, 2);
-  assert.deepStrictEqual(bad.lines, ['intake check: bad --shape', 'req must be a whole number >= 1', 'data must be one of: none, additive, migrate']);
+  assert.deepStrictEqual(bad.lines, ['intake check: bad --shape', 'req must be a whole number >= 1', 'data must be one of: none, additive, migrate',
+    '<shape>: features=1,req=1,areas=1,data=none,contract=none,component=no,ui=none,routes=no,files=2,lines=20 (optional: routes, tags=money+state, files, lines)']);
   assert.strictEqual(run(repo, ['check', '--nope']).code, 2);
   assert.strictEqual(run(repo, ['check', '--ticket']).code, 2);
   assert.strictEqual(run(repo, ['check', '--ticket', 'A', '--ticket', 'B']).code, 2);
@@ -616,11 +618,14 @@ test('a quick record on the branch: check names it, arm replaces it, a new branc
   assert.deepStrictEqual([registryOf(kept).work.feature, registryOf(kept).work.kind], [before.feature, 'quick'], 'the quick record stays after a refused arm');
 
   const other = repoWith();
-  const onBase = quick.start(ctxFor(other, { command: 'quick', origin: 'cli' }), {});
+  assert.throws(() => quick.start(ctxFor(other, { command: 'quick', origin: 'cli' }), {}), (err) => err.code === 'EPROTECTED');
+  other.git(['switch', '-q', '-c', 'quick/side']);
+  const onSide = quick.start(ctxFor(other, { command: 'quick', origin: 'cli' }), {});
+  other.git(['switch', '-q', 'develop']);
   const moved = run(other, armArgs());
   assert.strictEqual(moved.code, 0, moved.err);
   assert.strictEqual(line(moved, 'quick'), null);
-  assert.deepStrictEqual([registryOf(other).develop.feature, registryOf(other)['feature/' + SLUG].feature], [onBase.feature, SLUG]);
+  assert.deepStrictEqual([registryOf(other)['quick/side'].feature, registryOf(other)['feature/' + SLUG].feature], [onSide.feature, SLUG]);
 });
 
 // #endregion
@@ -774,6 +779,9 @@ test('cli: intake needs live hooks before a feature exists; check and arm run th
   touchAlive(repo);
   const help = forgectl({ repo }, ['help', 'intake']);
   assert.match(help.out, /^usage: forgectl intake check /);
+  const example = /<shape>: (\S+) \(optional/.exec(help.out);
+  assert.ok(example, 'the help shows the shape format');
+  assert.strictEqual(tierLib.formatShape(tierLib.parseShape(example[1])), example[1], 'the shape example of the help parses');
 });
 
 // #endregion

@@ -184,7 +184,7 @@ async function run(ctx, options) {
   const env = sabotage.runEnv(ctx, info, guard);
   const cwdOf = (dir) => path.join(dir, ...String(info.cwd || '').split('/').filter(Boolean));
   const done = await sabotage.withWorktree(ctx, 'canary', rec.worktreeLinks, async (dir) => {
-    const prepare = Array.isArray(rec.worktreePrepare) && rec.worktreePrepare.length > 0 ? rec.worktreePrepare : null;
+    const prepare = sabotage.prepareCommand(rec, dir);
     const prepared = prepare ? await proc.runAsync(prepare[0], prepare.slice(1), { cwd: dir, env, timeoutMs: CONTROL_TIMEOUT_MS }) : null;
     if (prepared && prepared.code !== 0) {
       return { control: { state: 'prepare-failed', exit: prepared.code, ms: 0, command: prepare.join(' '), tail: tailOf(prepared) }, steps: [] };

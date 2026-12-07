@@ -186,6 +186,8 @@ test('idle-step: one step with zero yield, agents first; null when every step ha
   fresh();
   const level = [ev('coldstart.run', { ok: false, mode: 'level' }), ev('coldstart.run', { ok: true, mode: 'full' })];
   assert.deepStrictEqual(I.idleSteps(level), [{ step: 'check:coldstart', starts: 1, note: '1 run, 0 red' }], 'a level measurement is no check run');
+  const skipped = [ev('coldstart.run', { ok: false, mode: 'full', result: 'skipped' }), ev('coldstart.run', { ok: true, mode: 'full', result: 'green' })];
+  assert.deepStrictEqual(I.idleSteps(skipped), [{ step: 'check:coldstart', starts: 1, note: '1 run, 0 red' }], 'a skip is no check run');
   assert.deepStrictEqual(I.build(level, level), []);
 });
 

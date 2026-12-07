@@ -143,6 +143,23 @@ test('T01: no ticket, a ticket of another session, an old one, a used one, anoth
   assert.deepStrictEqual((await call(w, ['approve', 'spec'], { ticket: false })).lines, [NO_TICKET], 'the ticket was used');
 });
 
+test('approve OK: the printed minute is the minute of the ledger event, also when the clock moves on', async () => {
+  const w = build({ tier: 'S' });
+  await proposeGate(w, 'spec');
+  let tick = new Date('2026-12-06T15:37:59.000Z').getTime();
+  const clock = () => {
+    const at = new Date(tick);
+    tick += 61000;
+    return at;
+  };
+  ticketFor(w.repo, ['approve', '--session', SESSION, 'spec'], { time: tick });
+  const r = await call(w, ['approve', 'spec'], { ticket: false, now: clock });
+  assert.strictEqual(r.code, 0, r.lines.join('\n'));
+  const event = approvals(w).pop();
+  const line = r.lines.find((item) => item.startsWith('Approved by a typed command at '));
+  assert.strictEqual(line.slice(31, 51), event.t.slice(0, 16).replace('T', ' ') + ' UTC');
+});
+
 test('approve OK: ledger event by a typed command, approved copy, presented copy removed, the lock opens', async () => {
   const w = build({ tier: 'S' });
   await proposeGate(w, 'spec');
@@ -184,8 +201,14 @@ test('T02, T08, T14: no feature, a paused feature, a damaged record', async () =
   const damaged = build();
   fs.rmSync(path.join(damaged.top, '.git', 'forge', 'feat', 'ledger.jsonl'));
   fs.rmSync(path.join(damaged.top, '.git', 'forge', 'feat', 'control.json'), { force: true });
-  const text = 'the forge record of this branch is damaged or not clear. Nothing changed. Run /forge:doctor, or adopt again with /forge:approve adopt.';
+  const text = 'the forge record of feature feat is damaged. Nothing changed. Claude runs: forgectl propose adopt feat, then you type /forge:approve adopt.';
   refused(await call(damaged, ['approve', 'spec']), 'T14', text);
+  refused(await call(damaged, ['pause']), 'T14', text);
+  const broken = build();
+  fs.writeFileSync(path.join(broken.top, '.git', 'forge', 'registry.json'), '{ not json');
+  const repair = 'the forge registry of this repository is damaged. Nothing changed. Claude runs: forgectl doctor --repair';
+  refused(await call(broken, ['approve', 'spec']), 'T14', repair);
+  refused(await call(broken, ['pause']), 'T14', repair);
 });
 
 test('T03 and T09: nothing proposed; already approved for this text', async () => {

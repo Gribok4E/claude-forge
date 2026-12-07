@@ -7,9 +7,10 @@ A quick change is a rename, a text, a small fix. It has no `spec.md`, no plan an
 Limits (a script checks them):
 - at most 5 changed files and 150 changed lines (added plus deleted), tests included;
 - no manifest file (project file, package file, compose file), no migration, no contract file (OpenAPI, proto, GraphQL);
-- not on a branch that has a forge feature.
+- not on a branch that has a forge feature;
+- not on a protected branch (`main`, `master`, `develop`, `dev`, `trunk`, `release/*`, `hotfix/*`): a commit there is refused.
 
-1. Run `forgectl quick start`. It records the start commit of the change. Files that were changed before the start are not counted: do not touch them.
+1. On a protected branch, make a branch first: `git switch -c quick/<slug>`. Then run `forgectl quick start`. It records the start commit of the change. Files that were changed before the start are not counted: do not touch them.
 2. Write the failing test first, or change the test that covers the line. Run it and see it fail. A change with no behaviour (a comment, a text file) needs no new test: say so in the report.
 3. Write the smallest code that passes. Run the tests of the touched project with the test command of the repo.
 4. Run `forgectl quick check`. It prints `quick: ok` or `quick: STOP` with the reasons. It also runs the diff check on the work tree (secret, conflict marker, build output). `quick: RED` names what it found: fix it and run the check again.

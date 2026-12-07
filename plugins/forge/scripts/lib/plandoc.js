@@ -496,7 +496,7 @@ function parseTasks(text) {
 function cardProblems(task) {
   const out = [];
   if (!task) return ['the task does not exist'];
-  if (!/^M\d{1,2}$/.test(task.milestone || '')) out.push('no milestone (M<n>)');
+  if (!/^(M\d{1,2}|finish)$/.test(task.milestone || '')) out.push('no milestone (M<n> or finish)');
   if (task.covers.length === 0 && !task.enabling) out.push('no covers and no enabling: T-nnn');
   for (const id of task.covers) if (id.startsWith('?')) out.push(`covers holds "${id.slice(1)}", which is not an ID`);
   if (task.enabling && !/^T-\d{3}$/.test(task.enabling)) out.push('enabling needs one T-nnn');
@@ -637,7 +637,8 @@ function lintTaskRefs(w, tasks, milestones, add) {
   for (const item of tasks) {
     if (seen.has(item.id)) add('P10', `${item.id} is defined twice`);
     seen.add(item.id);
-    if (!order.includes(item.milestone)) add('P10', `${item.id}: milestone "${item.milestone || ''}" is not a milestone of the plan`);
+    const finish = item.milestone === 'finish';
+    if (!finish && !order.includes(item.milestone)) add('P10', `${item.id}: milestone "${item.milestone || ''}" is not a milestone of the plan`);
     if (item.covers.length === 0 && !item.enabling) add('P10', `${item.id}: needs "covers: <IDs>" or "enabling: T-nnn"`);
     for (const id of item.covers) {
       if (id.startsWith('?') || !known.has(id)) add('P10', `${item.id}: covers names ${id.replace(/^\?/, '')}, which does not exist`);
@@ -646,7 +647,7 @@ function lintTaskRefs(w, tasks, milestones, add) {
       const target = tasks.find((other) => other.id === item.enabling);
       const gap = target ? order.indexOf(target.milestone) - order.indexOf(item.milestone) : -1;
       if (!ids.has(item.enabling) || item.enabling === item.id) add('P10', `${item.id}: enabling names ${item.enabling}, which is not another task`);
-      else if (gap !== 0 && gap !== 1) add('P10', `${item.id}: ${item.enabling} must be in the same or the next milestone`);
+      else if (!finish && gap !== 0 && gap !== 1) add('P10', `${item.id}: ${item.enabling} must be in the same or the next milestone`);
     }
     for (const id of item.design) {
       if (w.sections && !w.sections.all.includes(id)) add('P10', `${item.id}: design names ${id}, which is not a section of design.md`);

@@ -93,6 +93,8 @@ test('donelist: conditions work', () => {
   const has = (tier, facts, key) => keysOf(donelist.itemsFor(LIST, { tier, facts })).includes(key);
   assert.strictEqual(has('S', { sensitive: true }, 'attacker'), true);
   assert.strictEqual(has('S', { sensitive: false }, 'attacker'), false);
+  assert.strictEqual(has('S', { sensitive: true, 'has-matrix': true }, 'authz-matrix'), false, 'tier S has no matrix, even when sensitive');
+  assert.strictEqual(has('M', { 'has-matrix': true }, 'authz-matrix'), true);
   assert.strictEqual(has('S', { 'startup-changed': true, 'has-launcher': false }, 'cold-start'), false);
   assert.strictEqual(has('S', { 'startup-changed': true, 'has-launcher': true }, 'cold-start'), true);
   assert.strictEqual(has('M', { service: false }, 'health-drill'), false);

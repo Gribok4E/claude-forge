@@ -74,7 +74,7 @@ const CATALOGUE = {
   '12': 'brief.written companions.recorded',
 };
 const FOLDED = 'feature.armed feature.adopted feature.updated feature.raised feature.retiered feature.paused feature.resumed feature.reopened feature.rebranched session.bound note.added pr.printed '
-  + 'playback.confirmed change.requested gate.proposed gate.approved gate.denied agent.started task.started task.red task.green task.retried test.reopened verify.recorded rework.started evidence.staled incident.recorded';
+  + 'playback.confirmed change.requested gate.proposed gate.approved gate.denied agent.started task.started task.red task.green task.committed task.retried test.reopened verify.recorded rework.started evidence.staled incident.recorded';
 
 test('the list is the event catalogue of the contracts: every type with its owner', () => {
   const want = {};

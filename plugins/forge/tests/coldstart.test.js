@@ -195,6 +195,15 @@ test('coldstart: a change under the docs folder is not dirty', async (t) => {
   assert.equal(record.level, 5);
 });
 
+test('coldstart: files under .claude/worktrees are not dirty', async (t) => {
+  const { repo, ctx } = makeToy();
+  t.after(() => repo.cleanup());
+  repo.write('.claude/worktrees/agent-1/note.txt', 'x\n');
+  const record = await coldstart.runColdstart(ctx, optionsFor(repo, { mode: 'level' }));
+  assert.equal(record.dirty, false);
+  assert.equal(record.level, 5);
+});
+
 test('coldstart: other refusals', async (t) => {
   const { repo, ctx } = makeToy();
   t.after(() => repo.cleanup());

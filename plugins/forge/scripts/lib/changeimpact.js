@@ -146,7 +146,7 @@ function deltaOf(ctx, doc) {
     const d = docdelta.delta(before, now);
     const keep = ruleFilter(doc.part);
     if (keep) for (const key of ['added', 'changed', 'removed']) d[key] = d[key].filter(keep);
-    return { delta: d, cards: [] };
+    return { delta: d, cards: [], sourceOnly: sourceOnly(before, now, d.changed) };
   }
   const cards = docdelta.delta(plandoc.split(before).tasks, plandoc.split(now).tasks);
   return { delta: docdelta.delta(plandoc.split(before).contract, plandoc.split(now).contract), cards: uniq(cards.changed.concat(cards.added, cards.removed)) };
@@ -161,13 +161,22 @@ function cardDelta(ctx) {
   return uniq(d.changed.concat(d.added, d.removed));
 }
 
-function hitter(ids) {
+/** The changed R- blocks whose only changed lines are "source:" lines: such a change does not reach the criteria of the R-. */
+function sourceOnly(before, now, changed) {
+  const strip = (text) => (text || '').split('\n').filter((line) => !/^\s*source:/i.test(line)).join('\n');
+  const old = docdelta.blocks(before).text;
+  const fresh = docdelta.blocks(now).text;
+  return changed.filter((id) => /^R-\d{3}$/.test(id) && strip(old.get(id)) === strip(fresh.get(id)));
+}
+
+function hitter(ids, quiet) {
   const set = new Set(ids);
+  const still = new Set(quiet || []);
   const rules = new Set(ids.map((id) => /^(BR-\d{3})\.\d+$/.exec(id)).filter(Boolean).map((m) => m[1]));
   return (id) => {
     if (set.has(id) || rules.has(id)) return true;
     const ac = /^AC-(\d{3})\./.exec(id);
-    return Boolean(ac) && set.has('R-' + ac[1]);
+    return Boolean(ac) && set.has('R-' + ac[1]) && !still.has('R-' + ac[1]);
   };
 }
 
@@ -247,16 +256,18 @@ function compute(ctx) {
   const ids = { changed: [], added: [], removed: [] };
   let editorial = 0;
   let cards = [];
+  let quiet = [];
   for (const doc of docs) {
     const found = deltaOf(ctx, doc);
     if (!found) continue;
     for (const key of Object.keys(ids)) ids[key].push(...found.delta[key]);
     editorial += found.delta.editorial.length + found.delta.blocks.length;
     cards = cards.concat(found.cards);
+    quiet = quiet.concat(found.sourceOnly || []);
   }
   if (control.tier !== 'S' && !docs.some((doc) => doc.part === 'contract')) cards = cardDelta(ctx);
   const affected = uniq(ids.changed.concat(ids.removed));
-  const hit = hitter(affected);
+  const hit = hitter(affected, quiet);
   const text = planText(ctx);
   const tasks = taskRows(ctx, text, hit, affected.length > 0);
   const covered = plandoc.coverage(text, [], { tier: control.tier === 'S' ? 'S' : 'M', known: [] }).map;

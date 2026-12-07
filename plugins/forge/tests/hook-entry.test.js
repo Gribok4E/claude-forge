@@ -210,7 +210,7 @@ test('skill events: other plugins exit at once; a forge command needs its handle
 
 test('the handler gets h with the fields of the contract; paused is not "none"', () => {
   const copy = copyWith({ 'pre-write': 'echo', 'pre-shell': 'echo', 'pre-skill': 'echo' });
-  const keys = 'keys=actor,armed,event,input,now,out,personalDir,pluginRoot';
+  const keys = 'keys=actor,armed,event,input,moved,now,out,personalDir,pluginRoot';
   const first = run('pre-write', inputFor('pre-write', armed.top), { entry: copy.entry });
   assert.strictEqual(first.stdout.trim(), `event=pre-write state=armed strict=false ${keys}`);
   const strict = run('pre-write', Object.assign(inputFor('pre-write', armed.top), { agent_id: 'a-1' }), { entry: copy.entry });

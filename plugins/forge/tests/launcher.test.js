@@ -233,7 +233,24 @@ test('launcher: noteDevFolder writes one entry for an ignored .dev folder', (t) 
   assert.equal(entries.length, 1);
   assert.equal(entries[0].kind, 'dir');
   assert.equal(entries[0].meta.purpose, 'dev-folder');
+  assert.equal(entries[0].meta.ignored, true);
   assert.doesNotThrow(() => launcher.noteDevFolder({ repo: null }));
+});
+
+test('launcher: the noted .dev folder can be removed by forge, an old entry without the flag is replaced', (t) => {
+  const repo = makeRepo({ files: { 'readme.txt': 'x\n', '.gitignore': '.dev/\n' } });
+  t.after(() => repo.cleanup());
+  const ctx = armFixture(repo);
+  const dir = path.join(repo.top, '.dev');
+  repo.write('.dev/run.json', '{}');
+  created.add(ctx, { kind: 'dev-folder', path: dir, scope: 'feature' });
+  launcher.noteDevFolder(ctx);
+  const entries = created.list(ctx).filter((e) => e.ref === dir);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].meta.ignored, true);
+  const result = created.remove(ctx, entries[0].id, { force: true });
+  assert.equal(result.removed, true, JSON.stringify(result));
+  assert.equal(fs.existsSync(dir), false);
 });
 
 test('launcher: isUp and baseUrl read .dev/run.json of the checkout', (t) => {

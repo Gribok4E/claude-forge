@@ -82,6 +82,10 @@ test('the MCP matcher equals the one built from write-tools.json and matches eve
     assert.match(entry.suffix, /^[a-z_]+$/);
   }
   assert.ok(!re.test('mcp__files__read_file'));
+  for (const tool of ['mcp__rider__rename_refactoring', 'mcp__rider__reformat_file', 'mcp__serena__replace_lines', 'mcp__serena__delete_lines',
+    'mcp__serena__insert_at_line', 'mcp__serena__rename_symbol', 'mcp__serena__replace_content']) {
+    assert.ok(re.test(tool), tool);
+  }
   assert.strictEqual(new Set(rules.mcp.map((entry) => entry.suffix)).size, rules.mcp.length);
   assert.deepStrictEqual([rules.v, rules.builtin], [1, ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']]);
   for (const field of ['file_path', 'notebook_path', 'path']) assert.ok(rules.pathFields.includes(field), field);

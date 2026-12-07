@@ -1,7 +1,7 @@
 'use strict';
 const taskloop = require('../lib/taskloop');
 
-const USAGE = 'forgectl task start <T> | red <T> | green <T> | hold <M> --from <dir> | reopen-test <file> --reason "<text>" [--decision D-nnn] | retry <T> --decision D-nnn';
+const USAGE = 'forgectl task start <T> | red <T> | green <T> | hold <M> --from <dir> | reopen-test <file> --reason "<text, 10+ characters>" [--decision D-nnn] | retry <T> --decision D-nnn';
 const TASK = /^T-\d{3}$/;
 const MILESTONE = /^[Mm]\d{1,2}$/;
 const DECISION = /^D-\d{3}$/;

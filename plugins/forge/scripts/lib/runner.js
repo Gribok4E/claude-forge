@@ -193,6 +193,36 @@ function collectResults(contract, options) {
   return [...found.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
+/**
+ * Make the result files of the "results" globs git-ignored: ignoreResults(repo, verify) -> { added: [pattern], ok }.
+ * @remarks A run writes these files. When git sees them, the code tree id and the scope check change with every run.
+ * It adds one anchored line per glob to the info/exclude file of the repo (local, never committed).
+ */
+function ignoreResults(repo, verify) {
+  const v = (verify && verify.verify) || verify || {};
+  if (!repo || !repo.commonDir) return { added: [], ok: true };
+  const cwdRel = String(v.cwd || '.').replace(/\\/g, '/').replace(/^\.\/?/, '').replace(/\/+$/, '');
+  const wanted = [];
+  for (const line of Array.isArray(v.results) ? v.results : []) {
+    const rule = parseResultsLine(line);
+    if (!rule || cwdRel.split('/').includes('..')) continue;
+    wanted.push('/' + (cwdRel ? cwdRel + '/' : '') + rule.glob.replace(/^\.\//, ''));
+  }
+  if (wanted.length === 0) return { added: [], ok: true };
+  const file = path.join(repo.commonDir, 'info', 'exclude');
+  try {
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    const have = new Set(text.split(/\r?\n/).map((item) => item.trim()));
+    const added = [...new Set(wanted)].filter((item) => !have.has(item));
+    if (added.length === 0) return { added, ok: true };
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, (text === '' || text.endsWith('\n') ? '' : '\n') + added.join('\n') + '\n');
+    return { added, ok: true };
+  } catch (err) {
+    return { added: [], ok: false };
+  }
+}
+
 // #endregion
 
-module.exports = { runLine, verbOf, collectResults, globToRegExp, DEFAULT_TIMEOUT_MS };
+module.exports = { runLine, verbOf, collectResults, globToRegExp, ignoreResults, DEFAULT_TIMEOUT_MS };

@@ -151,7 +151,7 @@ function runIds(ctx, args) {
   }
   ctx.out.line(`trace ids: ${rows.length} found${unknown.length > 0 ? `, not defined: ${unknown.join(', ')}` : ''}`);
   for (const row of rows) ctx.out.line(`${row.id}  ${row.where}  ${cut(row.text)}`);
-  return unknown.length > 0 ? 1 : 0;
+  return unknown.some((want) => !PREFIX.test(want)) ? 1 : 0;
 }
 
 function runImpact(ctx, args) {

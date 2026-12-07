@@ -62,8 +62,11 @@ test('adopt: readVerify reads the list form of the approvals and of the facts', 
 });
 
 test('adopt: parseArgs reads the feature and the three flags, and refuses the rest', () => {
-  assert.deepStrictEqual(adopt.parseArgs(['pay', '--base', 'main', '--tier=S', '--depth', 'deep']), { feature: 'pay', base: 'main', tier: 'S', depth: 'deep' });
-  assert.deepStrictEqual(adopt.parseArgs([]), { feature: null, base: null, tier: null, depth: null });
+  assert.deepStrictEqual(adopt.parseArgs(['pay', '--base', 'main', '--tier=S', '--depth', 'deep']), { feature: 'pay', base: 'main', tier: 'S', depth: 'deep', docs: null });
+  assert.deepStrictEqual(adopt.parseArgs([]), { feature: null, base: null, tier: null, depth: null, docs: null });
+  assert.deepStrictEqual(adopt.parseArgs(['--docs', 'specs/']).docs, 'specs');
+  assert.throws(() => adopt.parseArgs(['--docs', '../up']), { code: 'EUSAGE' });
+  assert.throws(() => adopt.parseArgs(['--docs', '.git/forge']), { code: 'EUSAGE' });
   assert.throws(() => adopt.parseArgs(['--force']), { code: 'EUSAGE' });
   assert.throws(() => adopt.parseArgs(['--tier']), { code: 'EUSAGE' });
 });
@@ -129,7 +132,7 @@ test('adopt: a milestone approval is taken over only with its own hashes and mat
 
 test('adopt: each refusal has its exact text', () => {
   const none = world({ features: [] });
-  assert.deepStrictEqual(adopt.plan(none.ctx(), {}).problems, ['adopt: no forge documents on this branch (looked for docs/*/spec.md).']);
+  assert.deepStrictEqual(adopt.plan(none.ctx(), {}).problems, ['adopt: no forge documents on this branch (looked for docs/*/spec.md). Another docs folder: forgectl propose adopt --docs <dir>.']);
 
   const two = world({ features: ['pay', 'ship'] });
   assert.deepStrictEqual(adopt.plan(two.ctx(), {}).problems, ['adopt: more than one candidate: pay, ship. Run forgectl propose adopt <feature>.']);
@@ -171,4 +174,24 @@ test('adopt: the proposal file is written, read and removed under the control fo
   adopt.removeProposal(ctx, 'pay');
   assert.strictEqual(adopt.readProposal(ctx, 'pay'), null);
   assert.throws(() => adopt.proposalFile(ctx, '../x'), { code: 'ENAME' });
+});
+
+test('adopt: a docs root other than docs: --docs <dir>, or the docsPath of a damaged record', () => {
+  const { verifyText } = require('./fixtures/07-finish-review-git-cleanup/adopt-world');
+  const w = world({ features: [] });
+  w.repo.write('specs/feat/spec.md', '# Spec: feat\n\n## Goals\n- R-001 one goal.\n');
+  w.repo.write('specs/feat/design.md', '# Design\n');
+  w.repo.write('specs/feat/verify.md', verifyText(w.repo.top, 'specs/feat'));
+  w.repo.commit('docs: forge documents in specs');
+  assert.match(adopt.plan(w.ctx(), {}).problems[0], /^adopt: no forge documents on this branch \(looked for docs\/\*\/spec\.md\)\. Another docs folder: forgectl propose adopt --docs <dir>\.$/);
+  const named = adopt.plan(w.ctx(), adopt.parseArgs(['--docs', 'specs']));
+  assert.deepStrictEqual(named.problems, []);
+  assert.deepStrictEqual([named.feature, named.docsRel], ['feat', 'specs/feat']);
+  assert.ok(named.approvals.every((row) => row.match), JSON.stringify(named.approvals));
+  const ctx = w.ctx();
+  ctx.feature = { name: 'feat', control: { damaged: { line: 2 }, docsPath: 'specs/feat', extra: {} } };
+  const damaged = adopt.plan(ctx, { feature: 'feat' });
+  assert.deepStrictEqual(damaged.problems, [], 'the damaged record names its docs root');
+  assert.strictEqual(damaged.docsRel, 'specs/feat');
+  assert.deepStrictEqual(adopt.plan(w.ctx(), { feature: 'other', docs: 'specs' }).problems, ['adopt: no forge documents for "other" on this branch (looked for specs/other/spec.md, docs/other/spec.md).']);
 });

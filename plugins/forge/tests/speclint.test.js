@@ -193,6 +193,13 @@ test('lintDecisions and lintDomain', () => {
   assert.deepStrictEqual(speclint.lintDomain(docs({ domain: dom })).problems.map((item) => [item.code, item.id]), [['L30', 'domain.md'], ['L30', 'BR-014'], ['L30', 'BR-016']]);
 });
 
+test('L22 names the real place of the decisions: decisions.md at tier M, the part "Decisions" of spec.md at tier S', () => {
+  const s = lint({ spec: specS, decisions: null }, { computed: { 'D-001': 'unverified' } }, 'S').problems.find((item) => item.code === 'L22');
+  assert.match(s.msg, /^D-001: the part "Decisions" of spec\.md says "verified"/);
+  const m = lint({}, { computed: Object.assign({}, mutations.OPTIONS.computed, { 'D-006': 'conflict' }) }).problems.find((item) => item.code === 'L22' && item.id === 'D-006');
+  assert.match(m.msg, /^D-006: decisions\.md says /);
+});
+
 test('nextId: the highest number over all texts plus one', () => {
   assert.strictEqual(speclint.nextId('BR', [base.domain, 'see BR-020 and BR-0199', null]), 'BR-021');
   assert.strictEqual(speclint.nextId('BR', []), 'BR-001');

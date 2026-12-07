@@ -112,6 +112,9 @@ test('steps: the adapters give the argument shapes and read the result shapes of
   assert.deepStrictEqual([diff.status, diff.reasons, diff.data.weakened], ['red', ['secret aws-key src/a.js:4', 'build-output bin/x.dll'], 1]);
   await run('diffcheck', { diffcheck: { run: (c, o) => { seen.final = o; return { ok: true, red: [] }; } } }, { scope: 'final', milestone: null });
   assert.deepStrictEqual(seen.final, { scope: 'final', task: undefined });
+  const itemLine = (item) => `${item.kind} ${item.rule}  ${item.file}  must hold the line: ${item.want}`;
+  const ci = await run('diffcheck', { diffcheck: { itemLine, run: () => ({ ok: false, red: [{ kind: 'readme', rule: 'ci-line-mismatch', file: 'README.md', want: 'dotnet test' }], weakened: [], warn: [] }) } });
+  assert.deepStrictEqual(ci.reasons, ['readme ci-line-mismatch README.md must hold the line: dotnet test']);
 
   const cover = await run('coverage', { coverage: { runFor: (c, o) => { seen.cover = o; return { ok: false, pass: false, measured: true, notVerified: null, pct: 50, total: 10, min: 90, mode: 'gate' }; }, headLine: () => '50% of 10 added lines (need 90%): RED' } });
   assert.deepStrictEqual(seen.cover, { scope: 'milestone', task: 'M2' });

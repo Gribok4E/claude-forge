@@ -118,6 +118,15 @@ test('traceDocs: T01 for an ID that is defined nowhere; an ID of a later documen
   assert.deepStrictEqual(tracelib.traceDocs(w.ctx, { gate: 'finish', rules: [] }).problems.map((item) => item.id).sort(), ['AC-003.7', 'D-044']);
 });
 
+test('traceDocs: a property line of a money rule defines its ID (no T01)', () => {
+  const w = world();
+  w.edit('spec', '| BR-017.3 | Manager | * | exported | normal |', '| BR-017.3 | Manager | * | exported | normal |\n\nproperty BR-017.90: an export never holds a row of another office');
+  w.edit('spec', 'check: count per month on the test data in M1.', 'check: count per month on the test data in M1, see BR-017.90.');
+  assert.deepStrictEqual(tracelib.traceDocs(w.ctx, { gate: 'spec', rules: [] }).problems, []);
+  assert.deepStrictEqual(tracelib.scanIds('property BR-001.90: x').defs.map((item) => [item.id, item.prefix]), [['BR-001.90', 'BR-row']]);
+  assert.deepStrictEqual(tracelib.scanIds('see property BR-001.90 here').defs, []);
+});
+
 test('traceDocs: T02 for an ID that is defined twice', () => {
   const w = world();
   w.repo.write(w.docPath('design'), '## DS-01 Data\n\n## DS-02 Contracts\n\n## DS-01 Again\n\n### R-001 Export copy\n\n| R-002 | a table row is a reference |\n');

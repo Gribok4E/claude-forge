@@ -125,7 +125,8 @@ const ADAPTERS = {
     call: (mod, ctx, env) => {
       const r = mod.run(ctx, { scope: env.scope, task: scopeTask(env) });
       const place = (item) => (item.line ? `${item.file}:${item.line}` : item.file);
-      const red = (r.red || []).map((item) => (typeof item === 'string' ? item : [item.kind, item.rule, place(item)].filter(Boolean).join(' ')));
+      const line = (item) => (typeof mod.itemLine === 'function' ? mod.itemLine(item) : [item.kind, item.rule, place(item)].filter(Boolean).join(' '));
+      const red = (r.red || []).map((item) => (typeof item === 'string' ? item : line(item)));
       return Object.assign({}, r, { red, weakened: (r.weakened || []).length, warn: (r.warn || []).length });
     },
   },
@@ -228,7 +229,7 @@ function frozenStep(ctx, env) {
   const reopened = st.reopened.map((item) => item.file).filter(Boolean);
   const detail = `${held} held ${held === 1 ? 'file' : 'files'}${total > held ? `, ${total - held} frozen` : ''}${reopened.length > 0 ? `, ${reopened.length} reopened` : ''}`;
   if (changed.length > 0) {
-    return { status: 'red', detail, reasons: changed.slice(0, MAX_REASONS).map((file) => `frozen test changed: ${file}. Restore it, or run: forgectl task reopen-test ${file} --reason "<why>"`), data: { reopened } };
+    return { status: 'red', detail, reasons: changed.slice(0, MAX_REASONS).map((file) => `frozen test changed: ${file}. Restore it, or run: forgectl task reopen-test ${file} --reason "<why, 10+ characters>"`), data: { reopened } };
   }
   return { status: 'green', detail, reasons: [], data: { held, frozen: total - held, reopened } };
 }

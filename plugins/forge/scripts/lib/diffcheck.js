@@ -9,6 +9,7 @@ const conventions = require('./conventions');
 const secretscan = require('./secretscan');
 const store = require('./store');
 const { git, statusPorcelain } = require('./git');
+const { ALWAYS_EXCLUDED } = require('./treeid');
 
 const SCOPES = ['task', 'milestone', 'final', 'staged', 'worktree'];
 const FAST_KINDS = ['secret', 'conflict-marker', 'build-output', 'forge-input-file'];
@@ -106,7 +107,10 @@ function inDocs(file, docsRel) {
 
 function needClean(ctx) {
   const docsRel = ctx.feature.docsRel;
-  const dirty = statusPorcelain(ctx.repo.top).filter((entry) => !inDocs(entry.path.replace(/\\/g, '/'), docsRel));
+  const dirty = statusPorcelain(ctx.repo.top).filter((entry) => {
+    const file = entry.path.replace(/\\/g, '/').replace(/\/+$/, '');
+    return !inDocs(file, docsRel) && !ALWAYS_EXCLUDED.some((rel) => file === rel || file.startsWith(rel + '/'));
+  });
   if (dirty.length > 0) {
     throw fail('EDIRTY', `diffcheck: uncommitted changes outside ${docsRel}/: commit the task first, or use --task T-nnn.`);
   }
@@ -160,7 +164,10 @@ function collect(top, range, docsRel, withUntracked) {
     if (lines === null) binary.push(file);
     else added.push(...lines);
   }
-  const code = (item) => !inDocs(item.file === undefined ? item.path : item.file, docsRel);
+  const code = (item) => {
+    const file = item.file === undefined ? item.path : item.file;
+    return !inDocs(file, docsRel) && !ALWAYS_EXCLUDED.some((rel) => file === rel || file.startsWith(rel + '/'));
+  };
   return { files, added, removed, plain, noSpace, binary, codeFiles: files.filter(code), codeAdded: added.filter(code), codeRemoved: removed.filter(code) };
 }
 
@@ -683,13 +690,33 @@ function where(item) {
   return item.line ? `${item.file}:${item.line}` : item.file;
 }
 
-/** The "Weakened" table for verify.md, as lines. */
+/** The weakened items that an approval covered: [{ key, kind, rule, file, line, reason, gate }], oldest approval first. */
+function weakenedApproved(ctx) {
+  if (!ctx.feature) return [];
+  const gateOf = new Map();
+  for (const event of store.events(ctx, { type: 'gate.approved' })) {
+    const keys = event.data && Array.isArray(event.data.weakenedKeys) ? event.data.weakenedKeys : [];
+    for (const key of keys) if (typeof key === 'string' && !gateOf.has(key)) gateOf.set(key, String(event.data.gate || '?'));
+  }
+  if (gateOf.size === 0) return [];
+  const known = new Map(itemsOf(ctx, latestRuns(ctx, 0)).filter((item) => item.kind !== 'unknown').map((item) => [item.key, item]));
+  const why = reasons(ctx);
+  return [...gateOf.keys()].map((key) => {
+    const item = known.get(key) || { key, kind: 'unknown', file: '-' };
+    return { key, kind: item.kind, rule: item.rule || '', file: item.file, line: item.line || 0, reason: why.get(key) || '', gate: gateOf.get(key) };
+  });
+}
+
+/** The "Weakened" table for verify.md, as lines: the open items and the items an approval covered. */
 function mdSection(ctx) {
-  const items = weakenedOpen(ctx);
+  const open = weakenedOpen(ctx);
+  const openKeys = new Set(open.map((item) => item.key));
+  const items = open.concat(weakenedApproved(ctx).filter((item) => !openKeys.has(item.key)));
   if (items.length === 0) return ['Weakened checks: none.'];
-  const lines = ['| key | kind | where | reason |', '|---|---|---|---|'];
+  const lines = ['| key | kind | where | reason | state |', '|---|---|---|---|---|'];
   for (const item of items) {
-    lines.push(`| ${item.key} | ${item.kind}${item.rule ? ' ' + item.rule : ''} | ${where(item)} | ${item.reason ? item.reason.replace(/\|/g, '/') : '(no reason)'} |`);
+    const state = item.gate ? `approved at ${item.gate}` : 'open';
+    lines.push(`| ${item.key} | ${item.kind}${item.rule ? ' ' + item.rule : ''} | ${where(item)} | ${item.reason ? item.reason.replace(/\|/g, '/') : '(no reason)'} | ${state} |`);
   }
   return lines;
 }
@@ -710,6 +737,6 @@ function protectedHash(ctx) {
 // #endregion
 
 module.exports = {
-  SCOPES, FAST_KINDS, MAX_DIFF_BYTES, run, rangeOf, weakenedOpen, explain, mdSection, protectedHash, newWarnings, localHost, keyOf, where, itemLine,
+  SCOPES, FAST_KINDS, MAX_DIFF_BYTES, run, rangeOf, weakenedOpen, weakenedApproved, explain, mdSection, protectedHash, newWarnings, localHost, keyOf, where, itemLine,
   messageFormat: conventions.messageFormat,
 };

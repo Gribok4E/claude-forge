@@ -125,35 +125,57 @@ function addedOnBranch(ctx, docsRel) {
   return holders.every((name) => own.has(name) || /^\(.*\)$/.test(name) || /\/HEAD$/.test(name));
 }
 
-/** Folders that hold forge documents and could be adopted: [{ feature, docsRel, addedOnBranch }]. */
-function candidates(ctx) {
-  if (!ctx || !ctx.repo) throw fail('EREPO', 'not inside a git repository');
-  const root = path.join(ctx.repo.top, DOCS_ROOT);
-  let names = [];
-  try {
-    names = fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
-  } catch (err) {
-    return [];
-  }
-  return names
-    .filter((name) => paths.validFeatureName(name) && fs.existsSync(path.join(root, name, 'spec.md')))
-    .map((name) => ({ feature: name, docsRel: `${DOCS_ROOT}/${name}`, addedOnBranch: addedOnBranch(ctx, `${DOCS_ROOT}/${name}`) }));
+function cleanRoot(value) {
+  if (typeof value !== 'string') return null;
+  const root = value.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  if (root === '' || root.startsWith('/') || /^[a-z]:/i.test(root) || root.split('/').includes('..') || /^\.git(\/|$)/i.test(root)) return null;
+  return root;
 }
 
-/** The arguments of "propose adopt": { feature, base, tier, depth }. Throws EUSAGE. */
+/** The docs roots to search: the --docs value, "docs", and the root of a damaged record (its docsPath and extra.docsRoot). */
+function rootsOf(ctx, docs) {
+  const control = ctx && ctx.feature && ctx.feature.control ? ctx.feature.control : {};
+  const extra = control.extra && typeof control.extra === 'object' ? control.extra : {};
+  const docsPath = cleanRoot(control.docsPath);
+  const list = [cleanRoot(docs), DOCS_ROOT, docsPath && docsPath.includes('/') ? path.posix.dirname(docsPath) : null, cleanRoot(extra.docsRoot)];
+  return list.filter((root, i) => root !== null && list.indexOf(root) === i);
+}
+
+/** Folders that hold forge documents and could be adopted: [{ feature, docsRel, addedOnBranch }]. roots: the docs roots (default "docs"). */
+function candidates(ctx, roots) {
+  if (!ctx || !ctx.repo) throw fail('EREPO', 'not inside a git repository');
+  const out = [];
+  for (const rootRel of Array.isArray(roots) && roots.length > 0 ? roots : [DOCS_ROOT]) {
+    const root = path.join(ctx.repo.top, ...rootRel.split('/'));
+    let names = [];
+    try {
+      names = fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+    } catch (err) {
+      continue;
+    }
+    for (const name of names) {
+      if (!paths.validFeatureName(name) || !fs.existsSync(path.join(root, name, 'spec.md'))) continue;
+      out.push({ feature: name, docsRel: `${rootRel}/${name}`, addedOnBranch: addedOnBranch(ctx, `${rootRel}/${name}`) });
+    }
+  }
+  return out;
+}
+
+/** The arguments of "propose adopt": { feature, base, tier, depth, docs }. Throws EUSAGE. */
 function parseArgs(argv) {
   const args = Array.isArray(argv) ? argv.map(String) : [];
-  const found = { feature: null, base: null, tier: null, depth: null };
+  const found = { feature: null, base: null, tier: null, depth: null, docs: null };
   for (let i = 0; i < args.length; i += 1) {
-    const flag = /^--(base|tier|depth)(?:=(.*))?$/.exec(args[i]);
+    const flag = /^--(base|tier|depth|docs)(?:=(.*))?$/.exec(args[i]);
     if (flag) {
       const value = flag[2] !== undefined ? flag[2] : args[i += 1];
       if (value === undefined || value === '') throw fail('EUSAGE', `adopt: --${flag[1]} needs a value.`);
-      found[flag[1]] = value;
+      if (flag[1] === 'docs' && cleanRoot(value) === null) throw fail('EUSAGE', 'adopt: --docs must be a folder inside the repository, for example specs.');
+      found[flag[1]] = flag[1] === 'docs' ? cleanRoot(value) : value;
     } else if (!args[i].startsWith('-') && found.feature === null) {
       found.feature = args[i];
     } else {
-      throw fail('EUSAGE', `adopt: unknown argument "${args[i]}". Use: forgectl propose adopt [<feature>] [--base <branch>] [--tier <S|M|L>] [--depth <standard|deep>].`);
+      throw fail('EUSAGE', `adopt: unknown argument "${args[i]}". Use: forgectl propose adopt [<feature>] [--base <branch>] [--tier <S|M|L>] [--depth <standard|deep>] [--docs <dir>].`);
     }
   }
   return found;
@@ -206,13 +228,14 @@ function plan(ctx, options) {
     result.problems.push(text);
     return result;
   };
-  if (ctx.feature) return stop(`adopt: this branch already has a forge feature (${ctx.feature.name}).`);
+  if (ctx.feature && !ctx.feature.control.damaged) return stop(`adopt: this branch already has a forge feature (${ctx.feature.name}).`);
   if (!ctx.branch) return stop('adopt: this checkout has no branch. Switch to the feature branch first.');
-  const all = candidates(ctx);
-  if (all.length === 0) return stop(`adopt: no forge documents on this branch (looked for ${DOCS_ROOT}/*/spec.md).`);
+  const roots = rootsOf(ctx, o.docs);
+  const all = candidates(ctx, roots);
+  if (all.length === 0) return stop(`adopt: no forge documents on this branch (looked for ${roots.map((root) => `${root}/*/spec.md`).join(', ')}). Another docs folder: forgectl propose adopt --docs <dir>.`);
   const chosen = pick(all, o.feature);
   if (chosen.many.length > 0) return stop(`adopt: more than one candidate: ${chosen.many.map((item) => item.feature).join(', ')}. Run forgectl propose adopt <feature>.`);
-  if (!chosen.one) return stop(`adopt: no forge documents for "${o.feature}" on this branch (looked for ${DOCS_ROOT}/${o.feature}/spec.md).`);
+  if (!chosen.one) return stop(`adopt: no forge documents for "${o.feature}" on this branch (looked for ${roots.map((root) => `${root}/${o.feature}/spec.md`).join(', ')}).`);
   const top = ctx.repo.top;
   const docsRel = chosen.one.docsRel;
   result.feature = chosen.one.feature;

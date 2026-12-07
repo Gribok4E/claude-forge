@@ -54,7 +54,7 @@ function runPhase(phase) {
 test('hook, phase locked: every case of the truth table, stdout always empty', () => runPhase('locked'));
 
 test('tool samples while locked', () => {
-  for (const name of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'McpRelative', 'McpMove']) {
+  for (const name of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'McpRelative', 'McpMove', 'McpLines', 'McpRename']) {
     const result = hook(input(name));
     assert.deepStrictEqual([name, result.status, result.stdout], [name, 2, '']);
     assert.ok(result.stderr.startsWith(STARTS['G-LOCKED']), name + ': ' + result.stderr);
@@ -293,4 +293,31 @@ test('the gate never prints permissionDecision: allow, in every case of the trut
     }
     assert.ok(contexts > 0, 'the lesson module was reached');
   });
+});
+
+test('round 3: a subagent writes nothing in the git folder; a dangling symlink is judged by the path it points to', () => {
+  const item = harness.armedRepo({ branch: 'feature/feat' });
+  const run = (file, more) => harness.runHook('pre-write', Object.assign({
+    session_id: 's-9', prompt_id: 'p-r3', cwd: item.top, hook_event_name: 'PreToolUse', permission_mode: 'default', tool_name: 'Write', tool_input: { file_path: file, content: 'x' },
+  }, more), { env: item.env });
+  try {
+    fs.symlinkSync('../../src/new.cs', path.join(item.top, 'docs', 'feat', 'n.md'));
+    fs.mkdirSync(path.join(item.top, '.git', 'forge', 'tickets'), { recursive: true });
+    fs.symlinkSync('../../.git/forge/tickets/z.json', path.join(item.top, 'docs', 'feat', 't.json'));
+    const locked = run(path.join(item.top, 'docs', 'feat', 'n.md'));
+    assert.strictEqual(locked.status, 2);
+    assert.ok(locked.stderr.startsWith('forge: code is locked.'), locked.stderr);
+    const ticket = run(path.join(item.top, 'docs', 'feat', 't.json'));
+    assert.ok(ticket.stderr.startsWith(gate.messages['G-PROTECTED']()), ticket.stderr);
+    item.approveAll();
+    const builder = { agent_id: 'a-1', agent_type: 'forge:builder' };
+    for (const rel of ['.git/config', '.git/hooks/pre-commit', '.git/info/attributes']) {
+      const result = run(path.join(item.top, ...rel.split('/')), builder);
+      assert.strictEqual(result.status, 2, rel);
+      assert.ok(result.stderr.startsWith(`forge: role builder may not write ${rel}.`), result.stderr);
+    }
+    assert.strictEqual(run(path.join(item.top, 'src', 'app.cs'), builder).status, 0);
+  } finally {
+    item.cleanup();
+  }
 });

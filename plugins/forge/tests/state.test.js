@@ -80,6 +80,9 @@ const rows = [
     { phase: 'done', evidence: 'fresh', awaited: null, next: { who: 'user', cmd: 'push and open the pull request' } }],
   ['22c', 'as 22b + feature.reopened: the pull request text is asked again after the next finish', finished().concat([ev('pr.printed', { mode: 'command' }), ev('feature.reopened', {})]), liveM({ tree: null }),
     { phase: 'finish', next: FINISH_STEPS }],
+  ['22d', 'as 22c + finish approved again: the fix asks pr --update for the reply table',
+    finished().concat([ev('pr.printed', { mode: 'command' }), ev('feature.reopened', {}), prop('finish', {}, { tree: 't1' }), appr('finish', {}, { tree: 't1' })]), liveM(),
+    { phase: 'done', evidence: 'fresh', awaited: null, next: { who: 'claude', cmd: 'commit verify.md, then forgectl pr --update and forgectl pr --body' } }],
   [23, 'as 22, code changed', finished(), liveM({ tree: 't5' }), { phase: 'done', evidence: 'stale', lock: 'free', awaited: null, next: { who: 'user', cmd: '/forge:fix' } }],
   [24, 'as 22 + feature.reopened', finished().concat([ev('feature.reopened', { reason: 'review comment' })]), liveM({ tree: null }),
     { phase: 'finish', state: 'armed', lock: 'open', awaited: null, next: FINISH_STEPS }],
@@ -115,7 +118,8 @@ test('row 29: a damaged ledger keeps the code locked, with any live facts', () =
   const record = control.fold(number(docsM()), 0, { line: 3, why: 'line 3 cannot be read' });
   for (const live of [liveM(), {}, liveM({ tree: 't9' })]) {
     const got = state.compute(record, live);
-    assertRow(got, { phase: 'damaged', lock: 'locked', why: 'damaged', awaited: null, next: { who: 'user', cmd: '/forge:approve adopt' } });
+    assertRow(got, { phase: 'damaged', lock: 'locked', why: 'damaged', awaited: null, next: { who: 'claude', cmd: `forgectl propose adopt ${record.feature || '<feature>'}, then the user types /forge:approve adopt` } });
+    assert.match(got.next.cmd, /^forgectl propose adopt \S+, then the user types \/forge:approve adopt$/);
     assert.strictEqual(state.lock(record, live.hashes).code, 'locked');
   }
 });
@@ -282,4 +286,8 @@ test('limits: task.started resets the failed runs, and a refused check is no fai
   assert.strictEqual(fold(scope).tasks['T-001'].fails, 1);
   assert.deepStrictEqual(run(scope, liveM()).limits, []);
   assert.deepStrictEqual(run(scope.concat([fail, fail]), liveM()).limits, ['task T-001: 3 failed green runs. Stop and ask the user.']);
+  const pass = ev('task.green', { task: 'T-001', verdict: 'pass', tree: 't1' });
+  const committed = scope.concat([fail, fail, pass, ev('task.committed', { task: 'T-001', commit: 'abc1234', tree: 't1' })]);
+  assert.strictEqual(fold(committed).tasks['T-001'].state, 'done');
+  assert.deepStrictEqual(run(committed, liveM()).limits, [], 'a committed task is no stop');
 });

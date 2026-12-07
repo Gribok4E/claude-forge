@@ -57,6 +57,14 @@
       "hit": ["node \"{{root}}/scripts/typed.js\" approve --session x spec", "node scripts\\typed.js approve", "cat x | node ./scripts/typed.js pause"],
       "miss": ["node scripts/typed-check.js", "cat typed.js", "echo typed"]
     },
+    "typed-dynamic": {
+      "hit": ["T=typed; node scripts/$T.js approve --session s spec", "node scripts/typ?d.js approve", "node \"$(ls scripts | grep typ)\"", "node -e \"require('./scripts/ty'+'ped.js')\"", "node \"$(dirname \"$(command -v forgectl)\")/../scripts/$T.js\" pause"],
+      "miss": ["node scripts/build.js", "ls src/*types*.ts", "node -e \"require('./scripts/setup')\"", "tsc -p types/*.json"]
+    },
+    "forgectl-lookup": {
+      "hit": ["$(which forgectl) propose spec", "node \"$(command -v forgectl)\" propose spec", "`which forgectl` status"],
+      "miss": ["forgectl status", "which forgectl", "echo \"$(forgectl next)\""]
+    },
     "control-folder": {
       "hit": [
         "cat .git/forge/registry.json", "ls .git/forge", "rm -rf .git\\forge\\feat", "ls \"{{common}}/forge\"", "echo x > {{common}}/forge/alive", "cat \".git/forge\"",
@@ -73,13 +81,18 @@
         "cd .git; cd ..; ls forge", "ls .git/hooks/*.sample", "cd /tmp; ls forge"
       ]
     },
+    "control-folder-built": {
+      "hit": ["echo x >> \"$(git rev-parse --git-common-dir)\"/forge/feat/ledger.jsonl", "echo x >> $(git rev-parse --git-dir)/forge/feat/ledger.jsonl", "D=.git; echo x >> $D/forge/feat/ledger.jsonl", "F=forge; echo x >> .git/$F/feat/ledger.jsonl", "ln -s .git g", "python3 -c \"open('.git/'+'forge/feat/ledger.jsonl','a').write('x')\"", "node -e \"require('fs').appendFileSync(['.git','forge','feat','ledger.jsonl'].join('/'),'x')\"", "cp -r /tmp/evil .git", "tar -xf /tmp/evil.tar -C .git", "printf -v p '%s/%s' .git forge; echo x >> $p/feat/ledger.jsonl"],
+      "miss": ["git rev-parse --git-dir", "git rev-parse --git-dir > /dev/null 2>&1 && echo repo", "cat .gitignore > out.txt", "ls .git/refs", "cp .gitignore x", "echo $HOME/forge-notes"]
+    },
     "personal-folder": {
       "hit": [
         "cat ~/.claude/forge/config.json", "ls ~\\.claude\\forge\\", "echo x >> \"{{personal}}/lessons.md\"", "ls {{personal}}",
         "echo x >> .claude/./forge/lessons.json", "echo x >> .claude//forge/lessons.json", "echo x >> ~/.claude/for\"\"ge/lessons.json",
-        "cd ~/.claude && cat forge/config.json", "cat ~/.claude/f*/config.json", "cd {{personal}}/.. && ls forge/"
+        "cd ~/.claude && cat forge/config.json", "cat ~/.claude/f*/config.json", "cd {{personal}}/.. && ls forge/",
+        "echo x > $CLAUDE_CONFIG_DIR/forge/config.json", "cat \"${CLAUDE_CONFIG_DIR}/forge\""
       ],
-      "miss": ["ls ~/.claude/plans", "cat ~/.claude/forge-notes.txt", "ls .claude/settings.json", "cd ~/.claude && ls plans", "cat ~/.claude/./settings.json"]
+      "miss": ["echo $CLAUDE_CONFIG_DIR/forgery", "ls ~/.claude/plans","cat ~/.claude/forge-notes.txt", "ls .claude/settings.json", "cd ~/.claude && ls plans", "cat ~/.claude/./settings.json"]
     },
     "plugin-folder": {
       "hit": ["cat \"{{root}}/rules/danger.json\"", "sed -i s/a/b/ {{root}}/scripts/lib/gate.js", "\"{{root}}/bin/forgectl\" status"],
@@ -132,28 +145,57 @@
         "timeout 30 git push", "nice git push", "bash -c \"git push\"", "sh -c 'git push origin main'", "/bin/zsh -lc \"cd x && git push\"",
         "pwsh -Command \"git push\"", "eval \"git push\"", "eval git push", "git -p push", "git -P push", "git --work-tree . push",
         "git --git-dir .git push", "git --namespace x push", "GIT.EXE PUSH", "\"git\" push", "git 'push'", "git \"push\" origin",
-        "git pu\"\"sh", "g\\it push", "g\"\"it push", "\\git push", "git -c alias.p=push p", "git -c \"alias.p=push --force\" p origin", "git -c alias.p='!git push' p"
+        "git pu\"\"sh", "g\\it push", "g\"\"it push", "\\git push", "git -c alias.p=push p", "git -c \"alias.p=push --force\" p origin", "git -c alias.p='!git push' p",
+        "stdbuf -o0 git push", "caffeinate git push", "watch git push", "watch -n 5 git push", "arch -arm64 git push", "unbuffer git push",
+        "chronic git push", "script -q /dev/null git push", "find . -maxdepth 0 -exec git push \\;", "find . -execdir git push origin x +"
       ],
       "miss": [
         "git pushd", "git status", "echo git push", "git log --pushed", "git commit -m \"git push comes later\"", "git log --grep push",
-        "git -c alias.p=status p", "env git status", "sudo ls", "bash -c \"git status\"", "grep -r \"git push\" docs"
+        "git -c alias.p=status p", "env git status", "sudo ls", "bash -c \"git status\"", "grep -r \"git push\" docs",
+        "arch", "watch git status", "find . -exec git status \\;"
       ]
     },
     "git-push-other": {
       "hit": ["git subtree push --prefix=web origin main", "git subtree --prefix web push origin main", "git lfs push origin main", "git send-pack origin main", "env git lfs push --all origin"],
       "miss": ["git subtree pull --prefix=web origin main", "git lfs pull", "git lfs status", "git subtree add --prefix=web x main"]
     },
+    "git-push-var": {
+      "hit": ["g=git; $g push", "${G} push origin x", "$g lfs push origin"],
+      "miss": ["$g status", "echo push", "$EDITOR a.cs"]
+    },
+    "git-push-inline": {
+      "hit": ["python3 -c \"import subprocess;subprocess.run(['git','push'])\"", "node -e \"require('child_process').execSync('git push')\"", "perl -e 'system(\"git push\")'", "python3 -c \"import os;os.system('git push')\"", "python3 -c \"import subprocess; subprocess.run('git push', shell=True)\""],
+      "miss": ["node -e \"a.push(1)\"", "python3 -c \"print('git')\"", "node scripts/push.js"]
+    },
+    "git-push-xargs": {
+      "hit": ["echo push | xargs git", "printf push | xargs -n1 git"],
+      "miss": ["echo a | xargs git add", "git push-sub; ls | xargs echo"]
+    },
+    "git-alias": {
+      "hit": ["git config alias.x push", "git config --global alias.p '!git push'", "git config --local alias.st status"],
+      "miss": ["git config --get alias.x", "git config user.name x", "git config --list"]
+    },
+    "git-dynamic": {
+      "hit": ["git $(echo push)", "git `echo push`", "git $CMD origin", "git \"$SUB\""],
+      "miss": ["git status", "git commit -m \"$MSG\"", "git -C \"$(pwd)\" status"]
+    },
     "git-no-verify": {
-      "hit": ["git commit --no-verify -m x", "git config core.hooksPath /dev/null", "git -c core.hooksPath=x commit", "echo a && git merge --no-verify b"],
-      "miss": ["git commit -m x", "git config core.autocrlf false", "git commit --no-verify-signatures"]
+      "hit": ["HUSKY=0 git commit -m x", "SKIP=lint git commit -m x", "export HUSKY=0; git commit -m x", "git commit --no-verify -m x", "git config core.hooksPath /dev/null", "git -c core.hooksPath=x commit", "echo a && git merge --no-verify b"],
+      "miss": ["git commit -m x", "git config core.autocrlf false", "git commit --no-verify-signatures", "HUSKY=1 git commit -m x", "SKIP=1 npm test"]
+    },
+    "git-internals": {
+      "hit": ["printf \"[core]\\nhooksPath=h\\n\" >> .git/config", "cp x .git/hooks/pre-commit", "ln -sf ../../h .git/hooks/pre-commit", "echo \"* -diff\" > .git/info/attributes"],
+      "miss": ["cat .git/config", "ls .git/hooks", "git config user.name x > /dev/null"]
     },
     "git-branch-escape": {
       "hit": ["git checkout -b new", "git checkout -B new", "git switch -c new", "git switch -C new", "git branch -m other", "git branch -M main"],
       "miss": ["git checkout main", "git switch main", "git branch --merged", "git branch -a"]
     },
     "git-add-all": {
-      "hit": ["git add -A", "git add --all", "git add -u", "git add .", "git add src -A", "git commit -am x", "git commit -a", "git commit --all -m x", "git -C x add ."],
-      "miss": ["git add src/a.cs", "git add .gitignore", "git commit --amend", "git commit -m x", "git add a.cs b.cs", "git add ./src/a.cs"]
+      "hit": ["git add -A", "git add --all", "git add -u", "git add .", "git add src -A", "git commit -am x", "git commit -a", "git commit --all -m x", "git -C x add .",
+        "git add -Av", "git add -vA", "git add ./", "git add :/", "git add *", "git add src/..", "git add \".\""],
+      "miss": ["git add src/a.cs", "git add .gitignore", "git commit --amend", "git commit -m x", "git add a.cs b.cs", "git add ./src/a.cs",
+        "git add src/../a.cs", "git add -N a.cs", "git add -p src/a.cs"]
     },
     "git-add-commit": {
       "hit": ["git add a.cs && git commit -m x", "git add a.cs; git commit", "git -C x add a.cs\ngit -C x commit -m y"],
@@ -192,7 +234,7 @@
       "miss": ["az account show", "aws s3 ls", "aws sts get-caller-identity", "gcloud config list", "az --version", "aws ec2 describe-instances", "az vm list -o table", "gcloud compute instances list", "awsome x", "az"]
     },
     "publish": {
-      "hit": ["npm publish", "pnpm publish --access public", "yarn publish", "dotnet nuget push a.nupkg", "nuget push a.nupkg", "docker push a/b", "gh pr create --fill", "gh pr merge 1", "gh release create v1", "gh repo delete x", "gh workflow run ci", "gh api repos/a/b -X POST", "gh api x --method DELETE"],
+      "hit": ["npm publish", "pnpm publish --access public", "yarn publish", "dotnet nuget push a.nupkg", "nuget push a.nupkg", "docker push a/b", "gh pr create --fill", "gh pr merge 1", "gh release create v1", "gh repo delete x", "gh workflow run ci", "gh api repos/a/b -X POST", "gh api x --method DELETE", "gh api --method=POST repos/a/b/git/refs", "gh api repos/a/b -X=PUT"],
       "miss": ["npm run publish-docs", "npm pack", "gh pr view 1", "gh pr list", "gh api repos/a/b", "docker pull a/b", "gh repo view"]
     },
     "install": {

@@ -81,8 +81,8 @@ test('briefs-ui: every mode of the reviewer', (t) => {
   const w = makeWorld(t);
   w.repo.write('docs/inv/decisions.md', '| D-001 | ui | the user picked look b because it is calm |\n');
   assert.strictEqual(reviewer.role, 'ui-reviewer');
-  assert.deepStrictEqual(reviewer.MODES, ['review', 'rank', 'walk', 'refute', 'compare', 'final']);
-  for (const mode of reviewer.MODES.filter((name) => name !== 'final')) {
+  assert.deepStrictEqual(reviewer.MODES, ['review', 'rank', 'walk', 'refute', 'compare', 'final', 'rtl']);
+  for (const mode of reviewer.MODES.filter((name) => name !== 'final' && name !== 'rtl')) {
     const brief = reviewer.build(w.ctx, { mode, part: '2' });
     checkShape(brief, mode);
     const text = linesOf(brief).join('\n');
@@ -105,7 +105,8 @@ test('briefs-ui: every mode of the reviewer', (t) => {
 
 test('briefs-ui: walk per role, right-to-left run and refute of the whole round', (t) => {
   const w = makeWorld(t);
-  assert.deepStrictEqual(reviewer.DEEP_MODES, ['rtl']);
+  assert.strictEqual(reviewer.DEEP_MODES, undefined);
+  assert.ok(reviewer.MODES.includes('rtl'));
   assert.deepStrictEqual(reviewer.partOf('2 role:clerk'), { k: 2, all: false, role: 'clerk', second: false, round: null });
   assert.deepStrictEqual(reviewer.partOf('role:Back.Office packet-3'), { k: 3, all: false, role: 'Back.Office', second: false, round: null });
   assert.deepStrictEqual(reviewer.partOf('all'), { k: 1, all: true, role: null, second: false, round: null });

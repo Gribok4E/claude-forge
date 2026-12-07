@@ -74,7 +74,22 @@ function record(state, type, data) {
 
 function guardCtx(h, rules, only, projects) {
   const repo = h.armed.repo || null;
-  return { armed: true, only, rules, commonDir: repo ? repo.commonDir : null, pluginRoot: h.pluginRoot, personalDir: h.personalDir, projects };
+  const cwd = h.input.cwd || process.cwd();
+  const startDir = repo && require('../lib/paths').isInside(cwd, repo.commonDir) ? cwd : null;
+  return { armed: true, only, rules, commonDir: repo ? repo.commonDir : null, pluginRoot: h.pluginRoot, personalDir: h.personalDir, projects, startDir };
+}
+
+function forgeDeps(h) {
+  return { pluginRoot: h.pluginRoot, personalDir: h.personalDir, check: require('../lib/armed').check };
+}
+
+/** Deny every command while the shell is inside a folder of forge, except one plain cd out of it. */
+function insideForge(h, command, cwd) {
+  if (!gate.isForgePath(cwd, cwd, forgeDeps(h))) return null;
+  const segments = shellguard.split(command);
+  const moved = segments.length === 1 && /^(?:cd|pushd)\s/i.test(segments[0]) ? shellguard.movedDirs(command, cwd) : null;
+  if (moved && !moved.unknown && moved.dirs.length === 1 && !gate.isForgePath(moved.dirs[0], cwd, forgeDeps(h))) return verdict('pass');
+  return verdict('deny', shellguard.messages['S-INSIDE']());
 }
 
 /** Compose project names that forge made for this feature (created.jsonl of area 07). A failure gives none. */
@@ -101,12 +116,16 @@ function roleCheck(h, command, load) {
   const role = roles.roleOf(h.actor.agentType, config);
   const allowed = role ? roles.cliAllowed(role) : null;
   if (allowed === null) return null;
+  const dynamic = shellguard.dynamicHead(command);
+  if (dynamic) return verdict('deny', shellguard.messages['S-DYNAMIC']({ role, segment: dynamic, list: allowedList(roles, role) }));
   if (NO_SHELL_ROLES.has(role)) {
     const attack = load('attack');
     if (!attack || typeof attack.checkCommand !== 'function') return verdict('deny', shellguard.messages['S-NOSHELL']({ role }));
     const result = attack.checkCommand(command, { role, agentType: h.actor.agentType, cwd: h.input.cwd || process.cwd() });
     if (!result || result.ok !== true) return verdict('deny', String((result && result.reason) || shellguard.messages['S-NOSHELL']({ role })));
   }
+  const writes = roles.ROLES[role] && roles.ROLES[role].write === 'none' ? shellguard.writeForm(command) : null;
+  if (writes) return verdict('deny', shellguard.messages['S-NOWRITE']({ role, segment: writes }));
   const uiRole = load('ui-role');
   for (const call of shellguard.forgectlCalls(command)) {
     if (call.command === null) continue;
@@ -149,7 +168,8 @@ function commitRules(h, command, state, load) {
   const gitrules = load('gitrules');
   if (!gitrules || typeof gitrules.checkCommitCommand !== 'function') return null;
   const ctx = state.ctx();
-  const base = ctx.feature && ctx.feature.control ? ctx.feature.control.base || null : null;
+  const control = ctx.feature && ctx.feature.control ? ctx.feature.control : null;
+  const base = control && control.kind !== 'quick' ? control.base || null : null;
   const found = gitrules.checkCommitCommand(command, { branch: ctx.branch, base, headPublished: headPublished(h.armed.repo.top) });
   return found ? verdict('deny', String(found.message || `forge: this commit breaks the git rule ${found.rule}.`)) : null;
 }
@@ -162,12 +182,41 @@ function taskCheck(state, files, load) {
   return verdict('deny', String(result.message || 'forge: the open task is not green. Only green code is committed.'));
 }
 
+function real(dir) {
+  try {
+    return fs.realpathSync(dir);
+  } catch (err) {
+    return path.resolve(dir);
+  }
+}
+
+/** What the commit takes besides the index, with each path made relative to the repo top. null: the folder of the commit is not known. */
+function topScope(h, command) {
+  const top = real(h.armed.repo.top);
+  const scope = { all: false, paths: [] };
+  for (const call of shellguard.commitCalls(command)) {
+    scope.all = scope.all || call.all;
+    if (call.paths.length === 0) continue;
+    if (call.unknown) return null;
+    const steps = call.dirs.map((dir) => (/^~(?=[/\\]|$)/.test(dir) ? require('node:os').homedir() + dir.slice(1) : dir));
+    const folder = real(steps.reduce((dir, step) => path.resolve(dir, step), h.input.cwd || process.cwd()));
+    for (const item of call.paths) {
+      if (/[$`]|^~[+-]/.test(item)) return null;
+      const rel = item.startsWith(':') ? item : path.relative(top, path.resolve(folder, item)).split(path.sep).join('/') || '.';
+      if (!scope.paths.includes(rel)) scope.paths.push(rel);
+    }
+  }
+  return scope;
+}
+
 function commitCheck(h, command, segments, state, load) {
   const early = commitRules(h, command, state, load);
   if (early) return early;
   const secretscan = load('secretscan');
   if (!secretscan) return gateError('the secret scan is not installed');
-  const scan = secretscan.scanStaged(h.armed.repo.top, shellguard.commitScope(segments));
+  const scope = topScope(h, command);
+  if (scope === null) return gateError('the folder of this commit is not known (a cd, git -C or path with a variable). Commit from the repo top and name plain paths from the top');
+  const scan = secretscan.scanStaged(h.armed.repo.top, scope);
   const task = scan.ok && Array.isArray(scan.files) ? taskCheck(state, scan.files, load) : null;
   if (task) return task;
   if (scan.tooLarge) return gateError('the staged changes are too large for the secret scan. Commit them in smaller parts, or the user commits by hand');
@@ -202,17 +251,34 @@ function isGated(found) {
   return Boolean(found) && Boolean(found.repo) && (found.state === 'armed' || found.state === 'unregistered');
 }
 
-/** The decision for one shell command: { kind: 'pass' | 'deny' | 'ask' | 'allow', text }. load(name) gives an optional lib module or null. */
+/** A rule hit of a command that moves to a folder that is not known (a variable): the folder may be an armed repo. Ask, or deny in strict mode. */
+function unknownFolder(h, command, rules) {
+  if (!h.moved || !h.moved.unknown) return null;
+  const hit = shellguard.check(command, guardCtx(h, rules, 'rules')).hit;
+  if (hit === null) return null;
+  const values = { text: `${hit.text}; the folder of this command is not known, it can be a forge feature`, segment: hit.segment };
+  return h.actor.strict ? verdict('deny', gate.messages['S-STRICT'](values)) : verdict('ask', gate.messages['S-ASK'](values));
+}
+
+/**
+ * The decision for one shell command: { kind: 'pass' | 'deny' | 'ask' | 'allow', text }. load(name) gives an optional lib module or null.
+ * h.armed is the armed result of the cwd, else of a folder the command moves to (h.moved: shellguard.movedDirs).
+ */
 function decide(h, load) {
   const get = load || optional;
   const command = commandOf(h.input);
   const cwd = h.input.cwd || process.cwd();
   if (/\bforgectl\b/.test(command)) touch(h, cwd);
   if (command.trim() === '') return verdict('pass');
+  const inside = insideForge(h, command, cwd);
+  if (inside) return inside;
   const rules = shellguard.loadRules(h.pluginRoot);
   const always = shellguard.check(command, guardCtx(h, rules, 'always')).hit;
   if (always) return verdict('deny', always.text);
-  if (isGated(h.armed)) {
+  if (!isGated(h.armed)) {
+    const unknown = unknownFolder(h, command, rules);
+    if (unknown) return unknown;
+  } else {
     let ctx = null;
     const state = { ctx: () => (ctx = ctx || ctxFor(h)) };
     const segments = shellguard.split(command);

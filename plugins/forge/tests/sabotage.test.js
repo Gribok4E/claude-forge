@@ -206,6 +206,9 @@ test('sabotage: refusals before the worktree is made', async () => {
   await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, { ...SIGN, suite: 'attack' }] }), 'EFAULT', /suite attack needs the attack line/);
   await rejects(sabotage.run(w.ctx, { faults: [BOUND, TIER, HANG, ZERO] }), 'EFAULT', /3 logic faults in src\/calc\.js: at most 2 per file/);
   await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, SIGN], retry: true }), 'ERETRY');
+  w.repo.write('.claude/worktrees/agent-ta1/src/calc.js', 'left by the test author\n');
+  await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO] }), 'ECOUNT', null);
+  fs.rmSync(path.join(w.repo.top, '.claude', 'worktrees'), { recursive: true, force: true });
   w.repo.write('src/calc.js', w.repo.read('src/calc.js') + '\n');
   await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, SIGN] }), 'EDIRTY', /^sabotage: uncommitted changes outside docs\/feat\/\. Commit first: the worktree is made from HEAD\.$/);
   assert.strictEqual(created.list(w.ctx, { live: false }).filter((item) => item.kind === 'worktree').length, 0, 'no worktree was made');
@@ -364,9 +367,34 @@ test('sabotage: the recipe is found from the stack tags that intake stores', () 
   const root = path.join(__dirname, '..');
   const of = (extra) => sabotage.recipe({ pluginRoot: root, feature: { control: { extra } } });
   assert.deepStrictEqual(of({ stack: ['dotnet', 'docker'] }).worktreePrepare, ['dotnet', 'restore', '--locked-mode']);
-  assert.deepStrictEqual(of({ stack: ['typescript', 'node'] }).worktreePrepare, ['npm', 'ci', '--ignore-scripts']);
+  assert.deepStrictEqual(of({ stack: ['typescript', 'node'] }).worktreePrepare[0], { ifFile: 'package-lock.json', command: ['npm', 'ci', '--ignore-scripts'] });
   assert.deepStrictEqual(of({ stack: 'ts-node-react' }).canaries.map((c) => c.step), ['format', 'lint', 'unit-tests']);
   assert.deepStrictEqual(of({ recipe: 'generic', stack: ['dotnet'] }).canaries, []);
   assert.deepStrictEqual(of({ stack: ['go'] }).canaries, []);
   assert.deepStrictEqual(of(undefined).steps.map((step) => step.check), ['secrets']);
+});
+
+test('sabotage: the prepare command of the ts recipe follows the lock file; no lock and no dependencies skips it', () => {
+  const rec = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'recipes', 'ts-node-react', 'quality.json'), 'utf8'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-prepare-'));
+  try {
+    const pick = (files) => {
+      for (const name of fs.readdirSync(dir)) fs.rmSync(path.join(dir, name));
+      for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
+      const argv = sabotage.prepareCommand(rec, dir);
+      return argv ? argv.join(' ') : null;
+    };
+    assert.strictEqual(pick({ 'package.json': '{"name":"toy"}' }), null);
+    assert.strictEqual(pick({ 'package.json': '{"name":"toy","devDependencies":{}}' }), null);
+    assert.strictEqual(pick({}), null);
+    assert.strictEqual(pick({ 'package.json': '{}', 'package-lock.json': '{}' }), 'npm ci --ignore-scripts');
+    assert.strictEqual(pick({ 'package.json': '{}', 'pnpm-lock.yaml': '' }), 'pnpm install --frozen-lockfile --ignore-scripts');
+    assert.strictEqual(pick({ 'package.json': '{}', 'yarn.lock': '' }), 'yarn install --frozen-lockfile');
+    assert.strictEqual(pick({ 'package.json': '{"dependencies":{"left-pad":"1.3.0"}}' }), 'npm install --ignore-scripts --no-audit --no-fund');
+    assert.deepStrictEqual(sabotage.prepareCommand({ worktreePrepare: ['dotnet', 'restore', '--locked-mode'] }, dir), ['dotnet', 'restore', '--locked-mode']);
+    assert.strictEqual(sabotage.prepareCommand({ worktreePrepare: [] }, dir), null);
+    assert.strictEqual(sabotage.prepareCommand({ worktreePrepare: null }, dir), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

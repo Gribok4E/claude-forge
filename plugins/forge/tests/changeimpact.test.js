@@ -147,6 +147,16 @@ test('changeimpact: a changed requirement reaches the tasks of its criteria; a c
   assert.deepStrictEqual(impact.milestones, ['M1']);
 });
 
+test('changeimpact: a new criterion under a requirement with only a new source does not reopen the tasks of its sibling criteria', () => {
+  const w = opened();
+  w.edit('spec', '### R-002 Filter by customer\nsource: D-001', '### R-002 Filter by customer\nsource: D-001, D-014');
+  w.edit('spec', AC, AC + '\n- AC-002.3: Given two filters, when the accountant exports, then both count.');
+  const impact = changeimpact.compute(w.ctx);
+  assert.deepStrictEqual([impact.changed, impact.added, impact.tasks], [['R-002'], ['AC-002.3'], []]);
+  w.edit('spec', '### R-002 Filter by customer\n', '### R-002 Filter by customers\n');
+  assert.deepStrictEqual(changeimpact.compute(w.ctx).tasks.map((task) => task.id), ['T-003'], 'a changed title still reaches the criteria');
+});
+
 test('changeimpact: a change of the task cards only is empty and is closed', () => {
   const w = opened();
   w.edit('plan', '### T-003 Customer filter', '### T-003 Customer filter list');

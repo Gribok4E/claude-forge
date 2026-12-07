@@ -322,6 +322,22 @@ test('commit: clean staged changes pass; a path of the commit command is scanned
   plain.git(['reset', '-q', 'HEAD', '--', 'a.txt']);
 });
 
+test('commit: a path of the commit is read from the folder the commit runs in (cwd, cd, git -C)', () => {
+  world.repo.write('src/app.cs', 'class App { /* ' + SECRET.parts.join('') + ' */ }\n');
+  const deny = 'forge: commit blocked. Possible secret in the staged changes: src/app.cs:1 (connection-password).';
+  try {
+    denied(hook('git commit -m x app.cs', { cwd: path.join(world.top, 'src') }), deny, 'hook cwd is a subfolder');
+    denied(hook('cd src && git commit -m x app.cs'), deny, 'cd before the commit');
+    denied(hook('git -C src commit -m x app.cs'), deny, 'git -C');
+    denied(hook('cd src; git commit -m x ./app.cs'), deny, 'cd with ;');
+    denied(hook('cd "$D" && git commit -m x app.cs'), 'forge gate internal error: the folder of this commit is not known', 'a cd to a variable');
+    silent(hook('cd src && git commit -m x'), 'no path: only the index is scanned');
+    denied(hook('sh -c "cd src && git commit -m x app.cs"'), 'forge gate internal error: the folder of this commit is not known', 'nested cd');
+  } finally {
+    world.repo.write('src/app.cs', 'class App {}\n');
+  }
+});
+
 test('commit: a feature armed on a protected branch gets no commit', () => {
   const s = samples();
   const onMain = harness.armedRepo();
@@ -479,6 +495,17 @@ test('roles: a subagent runs only the forgectl commands of its role', () => {
   silent(hook(s.role.reviewerBad, Object.assign(as('reviewer'), { cwd: plain.top })), 'not armed');
 });
 
+test('roles: a role that writes no file gets no shell write; reading commands pass', () => {
+  const as = (role) => ({ agent_id: 'a-9', agent_type: 'forge:' + role });
+  for (const role of ['reviewer', 'scout', 'spec-checker']) {
+    denied(hook("sed -i '' s/1/2/ app.js", as(role)), `forge: role ${role} writes no file (sed -i '' s/1/2/ app.js).`, role + ' sed -i');
+    denied(hook('echo x > app.js', as(role)), `forge: role ${role} writes no file (echo x > app.js).`, role + ' redirect');
+  }
+  silent(hook('git diff HEAD~1 2>/dev/null | head', as('reviewer')), 'reviewer reads');
+  silent(hook('echo x > app.js', as('builder')), 'builder writes code');
+  silent(hook('echo x > app.js'), 'main thread');
+});
+
 test('roles: a mapped agent type gets the limits of its role', () => {
   const s = samples();
   setConfig({ v: 1, roles: { reviewer: 'my-reviewer' } });
@@ -543,4 +570,71 @@ test('a broken rules file: deny with G-ERROR while armed, silent when not armed'
 test('time: the guard answers in under 400 ms (median of 5)', () => {
   const times = [1, 2, 3, 4, 5].map(() => hook('git status').ms).sort((a, b) => a - b);
   assert.ok(times[2] < 400, `median ${times[2]} ms`);
+});
+
+test('round 3: a shell inside a folder of forge is denied, except one plain cd out of it', () => {
+  const control = path.join(world.top, '.git', 'forge');
+  const inside = 'forge: this shell is inside a folder of forge';
+  denied(hook('echo x >> feat/ledger.jsonl', { cwd: control }), inside, 'write in the control folder');
+  denied(hook('ls', { cwd: path.join(control, 'feat') }), inside, 'any command');
+  denied(hook('cd .. && echo x >> forge/feat/ledger.jsonl', { cwd: control }), inside, 'cd plus more');
+  silent(hook(`cd "${world.top}"`, { cwd: control }), 'cd out');
+  denied(hook('ls', { cwd: world.personal }), inside, 'personal folder');
+  denied(hook('echo x >> forge/feat/ledger.jsonl', { cwd: path.join(world.top, '.git') }), CONTROL, 'cwd .git reads as a cd prefix');
+  denied(hook('cd forge', { cwd: path.join(world.top, '.git') }), CONTROL, 'cd forge from .git');
+});
+
+test('round 3: a command that moves into an armed repo from another cwd gets the rules of that repo', () => {
+  const p = 'pu' + 'sh';
+  denied(hook(`git -C "${world.top}" ${p}`, { cwd: outside }), 'forge: blocked: ' + PUBLISH, 'git -C');
+  denied(hook(`cd "${world.top}" && git ${p}`, { cwd: outside }), 'forge: blocked: ' + PUBLISH, 'cd');
+  denied(hook(`git --git-dir="${world.top}/.git" ${p}`, { cwd: outside }), 'forge: blocked: ' + PUBLISH, '--git-dir');
+  silent(hook(`git -C "${plain.top}" ${p}`, { cwd: outside }), 'a repo that is not armed');
+  const unknown = decisionOf(hook(`cd "$D" && git ${p}`, { cwd: outside }), 'a folder in a variable');
+  assert.strictEqual(unknown.permissionDecision, 'ask');
+  assert.ok(unknown.permissionDecisionReason.includes('the folder of this command is not known'));
+  denied(hook(`cd "$D" && git ${p}`, { cwd: outside, agent_id: 'a-1', agent_type: 'helper' }), 'forge: blocked here:', 'strict inside a subagent');
+  silent(hook('cd "$D" && ls', { cwd: outside }), 'no rule hit');
+});
+
+test('round 3: a subagent may not run a command by a variable or $( ), nor forgectl by a path', () => {
+  const builder = { agent_id: 'a-1', agent_type: 'forge:builder' };
+  denied(hook('$CMD propose spec', builder), 'forge: role builder runs a command only by its plain name', 'variable');
+  denied(hook('bin/forgectl propose spec', builder), 'forge: role builder may not run "forgectl propose"', 'path');
+  denied(hook('node /p/scripts/cli.js propose spec', builder), 'forge: role builder may not run "forgectl propose"', 'node cli.js');
+  denied(hook('$(which forgectl) propose spec', builder), 'forge: run forgectl by its plain name', 'lookup');
+  silent(hook('forgectl note "hi"', builder), 'allowed call');
+});
+
+test('round 3: a commit path with a variable is not known; --pathspec-from-file scans the whole work tree', () => {
+  world.repo.write('src/app.cs', 'class App { /* ' + SECRET.parts.join('') + ' */ }\n');
+  fs.writeFileSync(path.join(world.top, 'list.txt'), 'src/app.cs\n');
+  try {
+    denied(hook('git commit -m x $PWD/src/app.cs'), 'forge gate internal error: the folder of this commit is not known', '$PWD');
+    denied(hook('git commit -m x ~+/src/app.cs'), 'forge gate internal error: the folder of this commit is not known', '~+');
+    const deny = 'forge: commit blocked. Possible secret in the staged changes: src/app.cs:1 (connection-password).';
+    denied(hook('git commit -m x --pathspec-from-file=list.txt'), deny, 'pathspec-from-file=');
+    denied(hook('git commit -m x --pathspec-from-file list.txt'), deny, 'pathspec-from-file');
+  } finally {
+    world.repo.write('src/app.cs', 'class App {}\n');
+    fs.rmSync(path.join(world.top, 'list.txt'), { force: true });
+  }
+});
+
+test('round 3: a quick record gives the git rules no base (its base ref is the quick branch)', () => {
+  const quick = harness.armedRepo({ branch: 'quick/x', feature: 'q', kind: 'quick' });
+  try {
+    const data = input('git commit -m x', { cwd: quick.top });
+    const hq = { event: 'pre-shell', input: data, actor: hookio.actor(data), armed: armed.check(quick.top), pluginRoot: harness.PLUGIN_ROOT, personalDir: quick.personal, out: hookio.out, now: Date.now(), env: { PATH: emptyBin } };
+    const seen = [];
+    const gitrules = { checkCommitCommand: (command, facts) => { seen.push(facts.base); return null; } };
+    const clean = { scanStaged: () => ({ ok: true, hits: [], allowed: [], files: [], tooLarge: false }) };
+    const load = (name) => ({ gitrules, secretscan: clean })[name] || null;
+    preShell.decide(hq, load);
+    preShell.decide(h('git commit -m x'), load);
+    assert.strictEqual(seen[0], null);
+    assert.ok(seen[1] && typeof seen[1].sha === 'string', 'a feature keeps its base');
+  } finally {
+    quick.cleanup();
+  }
 });

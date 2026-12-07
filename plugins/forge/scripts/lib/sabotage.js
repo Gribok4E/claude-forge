@@ -12,6 +12,7 @@ const quality = require('./quality');
 const results = require('./results');
 const store = require('./store');
 const targets = require('./targets');
+const { ALWAYS_EXCLUDED } = require('./treeid');
 
 const KINDS = ['logic', 'authz', 'concurrency', 'validation', 'telemetry'];
 const GUARD_KINDS = KINDS.slice(1);
@@ -90,6 +91,32 @@ function recipe(ctx) {
   if (!/^[a-z0-9][a-z0-9-]*$/i.test(stack)) return { ...EMPTY_RECIPE };
   const data = readJsonOrNull(path.join(ctx.pluginRoot, 'recipes', stack, 'quality.json'));
   return Object.assign({}, EMPTY_RECIPE, data && typeof data === 'object' ? data : null);
+}
+
+function isArgv(list) {
+  return Array.isArray(list) && list.length > 0 && list.every((item) => typeof item === 'string' && item !== '');
+}
+
+function hasDependencies(file) {
+  const data = readJsonOrNull(file);
+  if (!data || typeof data !== 'object') return false;
+  return ['dependencies', 'devDependencies', 'optionalDependencies'].some((key) => data[key] && typeof data[key] === 'object' && Object.keys(data[key]).length > 0);
+}
+
+/**
+ * The prepare argv for a throwaway worktree, or null when there is nothing to prepare.
+ * @remarks worktreePrepare is one argv, or a list of { ifFile | ifDependencies, command }: the first entry whose file is in dir wins.
+ */
+function prepareCommand(rec, dir) {
+  const list = rec && rec.worktreePrepare;
+  if (!Array.isArray(list) || list.length === 0) return null;
+  if (isArgv(list)) return list;
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object' || !isArgv(entry.command)) continue;
+    if (typeof entry.ifFile === 'string' && fs.existsSync(path.join(dir, entry.ifFile))) return entry.command;
+    if (typeof entry.ifDependencies === 'string' && hasDependencies(path.join(dir, entry.ifDependencies))) return entry.command;
+  }
+  return null;
 }
 
 function argvOf(line) {
@@ -367,7 +394,7 @@ function mainState(top) {
 }
 
 function dirtyOutsideDocs(ctx) {
-  const r = gitlib.git(ctx.repo.top, ['status', '--porcelain=v1', '-z', '-uall', '--', ':(top)', `:(top,exclude)${ctx.feature.docsRel}`]);
+  const r = gitlib.git(ctx.repo.top, ['status', '--porcelain=v1', '-z', '-uall', '--', ':(top)', `:(top,exclude)${ctx.feature.docsRel}`, ...ALWAYS_EXCLUDED.map((rel) => `:(top,exclude)${rel}`)]);
   if (r.code !== 0) throw fail('EGIT', 'git could not read the state of the main tree');
   return r.stdout !== '';
 }
@@ -636,7 +663,7 @@ async function run(ctx, options) {
   const minTimeout = opts.minTimeoutMs || MIN_TIMEOUT_MS;
   const rec = recipe(ctx);
   const done = await withWorktree(ctx, 'sabotage', rec.worktreeLinks, async (dir) => {
-    const prepare = Array.isArray(rec.worktreePrepare) && rec.worktreePrepare.length > 0 ? rec.worktreePrepare : null;
+    const prepare = prepareCommand(rec, dir);
     if (prepare) {
       const r = await proc.runAsync(prepare[0], prepare.slice(1), { cwd: dir, env, timeoutMs: PREPARE_TIMEOUT_MS });
       if (r.code !== 0) return { control: { state: 'prepare-failed', total: 0, ms: r.durationMs }, faults: [] };
@@ -734,6 +761,6 @@ function mdSection(ctx) {
 
 module.exports = {
   plan, planLines, validate, run, resultLines, mdSection, balance,
-  withWorktree, runSuite, suiteInfo, recipe, qualityRules, matcher, runEnv, evidenceFile,
+  withWorktree, runSuite, suiteInfo, recipe, prepareCommand, qualityRules, matcher, runEnv, evidenceFile,
   KINDS, GUARD_KINDS, MAX_ATTACK,
 };

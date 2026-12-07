@@ -102,7 +102,7 @@ function card(ctx, options) {
 
 function currentTask(control) {
   const tasks = control.tasks || {};
-  const open = Object.keys(tasks).filter((id) => tasks[id] && tasks[id].state !== 'green');
+  const open = Object.keys(tasks).filter((id) => tasks[id] && tasks[id].state !== 'green' && tasks[id].state !== 'done');
   return open.length > 0 ? open[open.length - 1] : null;
 }
 
@@ -129,7 +129,10 @@ function compactText(ctx) {
   const phase = s.phase + (s.milestone !== null && s.milestone !== undefined ? ' M' + s.milestone : '');
   const task = currentTask(control);
   const since = lastEventTime(ctx);
-  const decisions = ctx.feature.docsRel ? `${ctx.feature.docsRel}/decisions.md` : 'the decisions file of the feature';
+  const small = control.tier === 'S';
+  const decisions = ctx.feature.docsRel
+    ? (small ? `the part "Decisions" of ${ctx.feature.docsRel}/spec.md` : `${ctx.feature.docsRel}/decisions.md`)
+    : (small ? 'the part "Decisions" of the spec of the feature' : 'the decisions file of the feature');
   return [
     `forge is active: feature ${ctx.feature.name}, phase ${phase}${task ? ', task ' + task : ''}.`,
     `Keep in the summary, word for word: every answer and decision of the user since ${since || 'the start of the feature'} that is not yet in ${decisions}; the current task id and its step; open findings and questions by ID; results of subagents that are not yet in a file.`,

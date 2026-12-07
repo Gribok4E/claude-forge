@@ -158,3 +158,31 @@ test('gate adopt: the dirty set of now is stored, so old local files do not coun
   assert.strictEqual((await runApprove(w)).ok, true);
   assert.deepStrictEqual(w.ctx().feature.control.dirtyAtIntake, ['notes.txt']);
 });
+
+test('gate adopt: a damaged ledger of the same feature is replaced by propose and the typed approval', async () => {
+  const w = world();
+  assert.strictEqual((await runPropose(w, [])).code, 0);
+  assert.strictEqual((await runApprove(w)).ok, true);
+  const armed = w.ctx();
+  fs.writeFileSync(armed.feature.paths.ledger, 'garbage line\n' + fs.readFileSync(armed.feature.paths.ledger, 'utf8'));
+  assert.ok(w.ctx().feature.control.damaged, 'the record is damaged');
+  w.out.length = 0;
+  const shown = await runPropose(w, ['pay']);
+  assert.strictEqual(shown.code, 0, shown.message || shown.text);
+  assert.doesNotMatch(shown.text, /already has a forge feature/);
+  const result = await runApprove(w);
+  assert.strictEqual(result.ok, true, JSON.stringify(result));
+  const ctx = w.ctx();
+  assert.strictEqual(ctx.feature.name, 'pay');
+  assert.strictEqual(ctx.feature.control.damaged, null);
+  assert.ok(ctx.feature.control.gates.spec.approved);
+});
+
+test('gate adopt: a healthy feature on the branch still refuses', async () => {
+  const w = world();
+  assert.strictEqual((await runPropose(w, [])).code, 0);
+  assert.strictEqual((await runApprove(w)).ok, true);
+  const again = await runPropose(w, ['pay']);
+  assert.strictEqual(again.code, 1);
+  assert.strictEqual(again.message, 'adopt: this branch already has a forge feature (pay).');
+});

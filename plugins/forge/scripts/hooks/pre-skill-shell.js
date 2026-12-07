@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const alive = require('../lib/alive');
 const tickets = require('../lib/tickets');
+const { DELIMITER } = require('../lib/catalogue');
 
 const NAME = /^[A-Za-z0-9:_-]{1,60}$/;
 
@@ -10,6 +11,7 @@ const EXAMPLES = { 'forge:approve': '/forge:approve design', 'forge:lessons': '/
 
 const messages = {
   'K-NOTUSER': (name) => `forge: /${name} counts only when the user types it. Nothing changed. Do not try another way. Tell the user to type it alone on one line.`,
+  'K-MARKER': () => 'forge: the text holds a forge marker line; remove it and type again.',
   'K-ARGS': (name) => `forge: /${name} takes only names and IDs (letters, digits, "-", ".", "_"). Nothing changed. Type it again on one line, for example: ${EXAMPLES[name.startsWith('forge:') ? name : 'forge:' + name] || EXAMPLES['forge:approve']}`,
 };
 
@@ -45,12 +47,23 @@ function touch(h, cwd) {
   });
 }
 
+/** True when the user text of a heredoc skill block would end the heredoc early and run as shell. */
+function markerBreak(command) {
+  const lines = command.split('\n');
+  if (!/scripts\/cli\.js"? entry \S+ .*--stdin <<'/.test(lines[0]) || !lines[0].endsWith(`<<'${DELIMITER}'`)) return false;
+  const rest = lines.slice(1);
+  const first = rest.indexOf(DELIMITER);
+  if (first === -1) return false;
+  return rest.slice(first + 1).some((line) => line.trim() !== '');
+}
+
 /** PreSkillShellCommand: liveness, then the proof that the user typed the command (one ticket). */
 function run(h) {
   const input = h.input || {};
   const cwd = text(input.cwd) || process.cwd();
   touch(h, cwd);
   const command = commandOf(input);
+  if (markerBreak(command)) return h.out.deny(messages['K-MARKER']());
   const parsed = tickets.parseInjection(command, h.pluginRoot);
   if (!parsed.isTyped) return h.out.pass();
   const name = nameOf(input, parsed.argv);
@@ -71,4 +84,4 @@ function run(h) {
   return h.out.pass();
 }
 
-module.exports = { blocking: true, scope: 'always', run, messages };
+module.exports = { blocking: true, scope: 'always', run, messages, markerBreak };

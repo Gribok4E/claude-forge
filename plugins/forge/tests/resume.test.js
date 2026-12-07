@@ -84,6 +84,17 @@ test('compactText: three exact lines with feature, phase, task and the time of t
   assert.strictEqual(resume.compactText(item.ctx).split('\n')[0], 'forge is active: feature feat, phase build M1, task T-012.');
 });
 
+test('compactText: a committed task (state done) is not the current task', () => {
+  const item = armed();
+  item.approveAll();
+  store.append(item.ctx, 'gate.approved', { gate: 'plan', hashes: { 'docs/feat/plan.md': store.hashKey(item.top, 'docs/feat/plan.md') }, tree: null, lintSet: '1', milestones: 3 });
+  store.append(item.ctx, 'task.started', { task: 'T-011', milestone: 1 });
+  store.append(item.ctx, 'task.green', { task: 'T-011', verdict: 'pass', tree: 'x' });
+  store.append(item.ctx, 'task.committed', { task: 'T-011', sha: 'abc' });
+  item.ctx.reload();
+  assert.strictEqual(resume.compactText(item.ctx).split('\n')[0], 'forge is active: feature feat, phase build M1.');
+});
+
 test('compactText: the time is the last event that is not a hook or a quiet event', () => {
   const item = armed();
   const at = (iso) => helper.ctxFor(item.repo, { now: () => new Date(iso), env: helper.envFor(item.repo) });

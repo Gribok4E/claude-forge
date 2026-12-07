@@ -10,7 +10,7 @@ Words for the user: "size" for tier. An ID always goes with its title, for examp
 4. There is no free list of edge cases. An edge case is a criterion, a rule row, a non-goal or an `N-`.
 5. "Rule changes": one line per `BR-` that is new, changed or relied on. Each new or changed rule has a table in "Rules by example" (at most 16 rows; split the rule if it needs more). Each status field the feature touches has a state table. `forgectl lint spec --draft` prints each table gap as a question for the user.
 6. "Abuse cases": for each sensitive tag of a touched rule (and for a new route) at least one row, or `n/a (reason)`. Each row ends as an `R-`, a rule row, or `risk D-nnn`.
-7. "Personal data and secrets": one line per field, `- <field>: pii|secret (<note>)`, or `none`.
+7. Size M and L: "Personal data and secrets" holds one line per field, `- <field>: pii|secret (<note>)`, or `none`. Size S has no such section.
 8. Never renumber. A removed item stays, for example `### R-003 (withdrawn)`. An empty section holds `none`.
 9. Size S: fill the part "## Plan" as `forgectl guide small` says (coverage rows, verify commands, tasks). Size M and L: commit the documents (`spec.md`, `decisions.md`, the domain file) with one docs commit. The gate refuses documents that are not committed.
 10. Run `forgectl lint all` and `forgectl rules lint`. Fix until both are green, except the checker lines of step 11. The gate runs both again. Over budget (`B01`, `B02`): do not shorten. Tell the user and run `forgectl intake retier --shape <shape>`.

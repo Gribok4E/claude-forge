@@ -216,7 +216,9 @@ test('plandoc: parseTasks reads full cards, stubs and tier S list items; cardPro
   const enabling = plandoc.parseTasks(`${M}\n### T-004 Seed\n- milestone: M1\n- enabling: T-001\n- files: seed/**\n- tests: seed loads\n- size: S\n- risk: low\n- parallel-safe: no\n- kit: yes\n`)[0];
   assert.deepStrictEqual([enabling.enabling, enabling.kit, enabling.parallelSafe, plandoc.cardProblems(enabling)], ['T-001', true, false, []]);
   assert.deepStrictEqual(plandoc.cardProblems(plandoc.parseTasks(`${M}\n### T-005 Bad\n- covers: export\n- size: XL\n`)[0]).slice(0, 3),
-    ['no milestone (M<n>)', 'covers holds "export", which is not an ID', 'no files']);
+    ['no milestone (M<n> or finish)', 'covers holds "export", which is not an ID', 'no files']);
+  const fixCard = plandoc.parseTasks(`${M}\n### T-007 Fix total\n- milestone: finish\n- enabling: T-002\n- files: test/x.test.js\n- tests: total is never below 0\n- size: S\n- risk: low\n- parallel-safe: no\n`)[0];
+  assert.deepStrictEqual([fixCard.milestone, plandoc.cardProblems(fixCard)], ['finish', []], 'a fix card of the finish phase is a full card');
   assert.deepStrictEqual(plandoc.cardProblems(null), ['the task does not exist']);
   const small = plandoc.parseTasks(docs.SPEC_S);
   assert.deepStrictEqual(small.map((item) => [item.id, item.title, item.files, item.done]), [['T-001', 'Round per line', ['src/Reports/**', 'tests/Reports.Tests/**'], false]]);
@@ -333,6 +335,7 @@ test('plandoc: P10 task references and P11 covered IDs', () => {
   assert.deepStrictEqual(msgs((w) => w.write('plan', w.read('plan') + '\n### T-004 Helper\n- milestone: M2\n')), ['P10 T-004: needs "covers: <IDs>" or "enabling: T-nnn"']);
   assert.deepStrictEqual(msgs((w) => w.write('plan', w.read('plan') + '\n### T-004 Helper\n- milestone: M2\n- enabling: T-009\n')), ['P10 T-004: enabling names T-009, which is not another task']);
   assert.deepStrictEqual(msgs((w) => w.write('plan', w.read('plan') + '\n### T-004 Helper\n- milestone: M2\n- enabling: T-001\n')), ['P10 T-004: T-001 must be in the same or the next milestone']);
+  assert.deepStrictEqual(msgs((w) => w.write('plan', w.read('plan') + '\n### T-007 Fix\n- milestone: finish\n- enabling: T-001\n')), [], 'a finish card needs no plan milestone');
   assert.deepStrictEqual(msgs((w) => w.write('plan', w.read('plan') + '\n### T-003 Again\n- milestone: M2\n- enabling: T-003\n'))[0], 'P10 T-003 is defined twice');
   assert.deepStrictEqual(msgs((w) => w.edit('plan', '- covers: AC-002.1, AC-002.2', '- covers: AC-002.1')), ['P11 AC-002.2 is in a coverage row of M2 but in the covers of no task of M2']);
 });

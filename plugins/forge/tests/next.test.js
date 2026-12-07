@@ -194,7 +194,7 @@ test('next: a damaged record prints the adopt line and exits 0', () => {
   assert.strictEqual(r.code, 0, r.err);
   assert.strictEqual(r.lines[0], 'forge: inv-export | record damaged | code locked');
   assert.match(r.lines[1], /^check: the record of "inv-export" is damaged/);
-  assert.deepStrictEqual(r.lines.slice(2), ['The user types: /forge:approve adopt', 'First run: forgectl propose adopt inv-export', 'Stop here. Do not edit code.']);
+  assert.deepStrictEqual(r.lines.slice(2), ['Run: forgectl propose adopt inv-export', 'Then the user types: /forge:approve adopt', 'Stop here. Do not edit code.']);
 });
 
 test('next: limits are the first lines', () => {
@@ -249,4 +249,35 @@ test('next: a done feature gets the guide fix; a quick record gets the guide qui
   const quick = newRepo();
   const quickCtx = armFixture(quick, { feature: 'tiny', kind: 'quick', ctx: { pluginRoot: plugin } });
   assert.deepStrictEqual(card.nextLines(quickCtx).slice(-2), ['# Quick', 'quick text']);
+});
+
+test('next: after a fix (feature reopened, finish approved again) the step is pr --update and the guide fix, step 9', () => {
+  const { ctx } = inBuild({ tier: 'S' });
+  approveFixture(ctx, 'finish', {}, { tree: 't' });
+  store.append(ctx, 'pr.printed', { mode: 'command' });
+  store.append(ctx, 'feature.reopened', {});
+  approveFixture(ctx, 'finish', {}, { tree: 't' });
+  ctx.reload();
+  const lines = card.nextLines(ctx);
+  assert.strictEqual(lines[2], 'next (claude): commit verify.md, then forgectl pr --update and forgectl pr --body');
+  assert.strictEqual(lines[lines.length - 1], 'The full step: forgectl guide fix, step 9.');
+  assert.match(lines[lines.length - 2], /reply table/);
+});
+
+test('next: a quick record after a green quick check on a committed tree points to the reviewer brief', () => {
+  const quick = newRepo();
+  const ctx = armFixture(quick, { feature: 'tiny', kind: 'quick', ctx: { pluginRoot: plugin } });
+  const base = ctx.feature.control.base.sha;
+  const make = 'next (claude): make the change, then forgectl quick check';
+  quick.write('src/a.js', 'let a = 2;\n');
+  store.append(ctx, 'quick.checked', { ok: true, files: 1, lines: 1, round: 1, stops: [] });
+  ctx.reload();
+  assert.strictEqual(card.nextLines(ctx)[2], make, 'uncommitted change');
+  quick.commit('change');
+  ctx.reload();
+  assert.strictEqual(card.nextLines(ctx)[2], `next (claude): forgectl brief reviewer --range ${base.slice(0, 12)}..HEAD, then report`);
+  assert.strictEqual(card.statusLines(ctx).find((line) => line.startsWith('next')), `next (claude): forgectl brief reviewer --range ${base.slice(0, 12)}..HEAD, then report`);
+  store.append(ctx, 'quick.checked', { ok: false, files: 9, lines: 1, round: 1, stops: ['files'] });
+  ctx.reload();
+  assert.strictEqual(card.nextLines(ctx)[2], make, 'the last check is red');
 });

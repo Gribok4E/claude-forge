@@ -186,7 +186,8 @@ test('findRule: the first rule that fits wins; events that are no incident give 
   assert.strictEqual(name('finding.closed', { id: 'FD-009', end: 'fixed', source: 'human' }), null, 'a close without missedBy is no incident');
   assert.strictEqual(name('finding.closed', { id: 'FD-010', end: 'fixed', missedBy: 'review', source: 'review' }), null);
   assert.strictEqual(name('agent.stopped', { role: 'builder', status: 'ok' }), null);
-  assert.strictEqual(name('coldstart.run', { ok: false, mode: 'full' }), 'coldstart-red');
+  assert.strictEqual(name('coldstart.run', { ok: false, mode: 'full', result: 'red' }), 'coldstart-red');
+  assert.strictEqual(name('coldstart.run', { ok: false, mode: 'full', result: 'skipped' }), null, 'a --if-needed skip is no incident');
   assert.strictEqual(name('coldstart.run', { ok: false, mode: 'level' }), null, 'a level measurement is no incident');
   assert.strictEqual(name('coldstart.run', { ok: true, mode: 'full' }), null);
   assert.strictEqual(causes.matchRule({ match: { type: 'x.y', a: '*' } }, ev('x.y', { a: '' })), false);

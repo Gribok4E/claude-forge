@@ -54,7 +54,7 @@ function openLines(ctx, record) {
     headLine(record),
     `approved gates: ${listText(record.approvedAtOpen)}`,
     docsLine(ctx, record.approvedAtOpen),
-    'Change only what the request needs. Code stays locked until the gates are approved again.',
+    'Change only what the request needs. Edit the documents first: code locks as soon as an approved document differs from its approved text.',
     'next: forgectl change impact',
   ];
 }

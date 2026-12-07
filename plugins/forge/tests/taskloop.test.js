@@ -274,7 +274,7 @@ test('taskloop: held tests are copied and frozen at start', async () => {
   assert.deepStrictEqual(view.frozen, { 'tests/held/accept.cases': index.files[0].hash });
   const denied = taskloop.isFrozen(view.control, copy, toy.top);
   assert.strictEqual(denied.task, 'T-002');
-  assert.strictEqual(denied.message, 'forge: tests/held/accept.cases is a frozen test of T-002. Change the code, not the test. If the test is wrong: forgectl task reopen-test tests/held/accept.cases --reason "<why>"');
+  assert.strictEqual(denied.message, 'forge: tests/held/accept.cases is a frozen test of T-002. Change the code, not the test. If the test is wrong: forgectl task reopen-test tests/held/accept.cases --reason "<why, 10+ characters>"');
   assert.strictEqual(taskloop.isFrozen(view.control, path.join(toy.top, 'src', 'value.txt'), toy.top), null);
 
   const red = await taskloop.red(ctx, 'T-002');
@@ -399,7 +399,7 @@ test('taskloop: frozen test edited, file outside the card, tree change during th
   fs.appendFileSync(path.join(toy.top, 'tests', 'value.cases'), 'One more | src/base.txt | ok\n');
   assert.strictEqual(
     await message(() => taskloop.green(ctx, 'T-002')),
-    'frozen test changed: tests/value.cases. Restore it, or run: forgectl task reopen-test tests/value.cases --reason "<why>"',
+    'frozen test changed: tests/value.cases. Restore it, or run: forgectl task reopen-test tests/value.cases --reason "<why, 10+ characters>"',
   );
   toy.write('tests/value.cases', CASES_2);
 
@@ -529,7 +529,8 @@ test('taskloop: uncommitted code and a commit with other code are refused at the
   assert.deepStrictEqual(taskloop.settleCommit(ctx), { settled: 'T-002', problem: null });
 
   toy.write('src/read/later.txt', 'not committed\n');
-  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-003')), 'uncommitted code: src/read/later.txt. Commit the green task first.');
+  toy.write('docs/domain.md', '# Domain\n');
+  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-003')), 'uncommitted changes outside the task: src/read/later.txt. Commit them first.');
   assert.strictEqual(taskloop.state(ctx).tasks['T-003'], undefined);
 });
 
@@ -786,4 +787,31 @@ test('taskloop: a task of a linked worktree has its own open task and is settled
   const after = taskloop.state(ctx);
   assert.strictEqual(after.tasks['T-002'].state, 'done', 'the merged task is done by its commit subject');
   assert.strictEqual(store.lastEvent(ctx, 'task.committed').data.merged, true);
+});
+
+test('isFrozen: the tests of a green or committed task are of kind held', () => {
+  const top = path.join(path.sep, 'repo');
+  const control = { tasks: { 'T-001': { state: 'done', tests: { 'tests/a.cases': 'x' } }, 'T-002': { state: 'green', tests: { 'tests/b.cases': 'y' } }, 'T-003': { state: 'red', tests: { 'tests/c.cases': 'z' } } } };
+  const kinds = ['a', 'b', 'c'].map((name) => taskloop.isFrozen(control, path.join(top, 'tests', name + '.cases'), top).kind);
+  assert.deepStrictEqual(kinds, ['held', 'held', 'task']);
+});
+
+test('taskloop: a result file that the run writes in the repo is git-ignored; the domain file is no code', async () => {
+  const run = 'process.env.FORGE_RESULTS_DIR = "";\nrequire("./dev");\n';
+  const toy = make({ taskLine: 'node run.js', files: { 'run.js': run, '.gitignore': '.dev/\n' } });
+  const { ctx } = toy;
+  toy.commit('runner');
+  const exclude = path.join(toy.repo.git(['rev-parse', '--git-common-dir']).trim(), 'info', 'exclude');
+  const excludeFile = path.isAbsolute(exclude) ? exclude : path.join(toy.top, exclude);
+  const started = taskloop.start(ctx, 'T-001');
+  assert.ok(started.lines.includes('result files git-ignored (.git/info/exclude): /out/**/*.xml'), started.lines.join('\n'));
+  assert.ok(fs.readFileSync(excludeFile, 'utf8').split('\n').includes('/out/**/*.xml'));
+  toy.write('src/contracts/store.txt', 'contract\n');
+  toy.write('docs/domain.md', '# Domain\n');
+  const green = await taskloop.green(ctx, 'T-001');
+  assert.ok(fs.existsSync(path.join(toy.top, 'out', 'toy.xml')), 'the run wrote its result file in the repo');
+  assert.ok(green.lines.includes('scope: 1 file, all in the card'), green.lines.join('\n'));
+  assert.deepStrictEqual(taskloop.commitCheck(ctx, ['docs/domain.md']), { ok: true, message: null });
+  toy.commit('T-001 contracts');
+  assert.strictEqual(taskloop.settleCommit(ctx).settled, 'T-001');
 });

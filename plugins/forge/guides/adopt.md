@@ -17,7 +17,7 @@ Refusals of `forgectl propose adopt` and what to do:
 | Line | Do |
 |---|---|
 | `adopt: this branch already has a forge feature (<name>).` | Nothing to adopt. Run `forgectl status`. |
-| `adopt: no forge documents on this branch (looked for docs/*/spec.md).` | Wrong branch, or the feature was never started with forge. Ask the user. |
+| `adopt: no forge documents on this branch (looked for docs/*/spec.md).` | The documents may be in another folder (for example `specs/<feature>/`): ask the user for it, then run `forgectl propose adopt --docs <dir>`. Else: wrong branch, or the feature was never started with forge. Ask the user. |
 | `adopt: more than one candidate: <a>, <b>.` | Ask the user which one. Run `forgectl propose adopt <feature>`. |
 | `adopt: <branch> is a protected branch.` | Ask the user to switch to the feature branch. |
 | `adopt: docs/<feature>/ has uncommitted changes.` | Ask the user: commit them or discard them. Do not discard them yourself. |

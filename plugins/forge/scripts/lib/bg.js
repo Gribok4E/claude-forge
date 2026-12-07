@@ -81,8 +81,23 @@ function pidAlive(pid) {
   }
 }
 
+function resultOf(record) {
+  const results = record.results && typeof record.results === 'object' && !Array.isArray(record.results) ? record.results : {};
+  const text = results[String(record.code)];
+  return typeof text === 'string' && text.trim() !== '' ? oneLine(text).slice(0, 80) : null;
+}
+
+function cleanResults(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const [code, text] of Object.entries(value)) {
+    if (/^[1-9][0-9]{0,2}$/.test(code) && typeof text === 'string' && text.trim() !== '') out[code] = oneLine(text).slice(0, 80);
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 function stateOf(record) {
-  if (record.endedAt) return record.code === 0 ? 'ok' : 'failed';
+  if (record.endedAt) return record.code === 0 || resultOf(record) !== null ? 'ok' : 'failed';
   return pidAlive(record.pid) ? 'running' : 'lost';
 }
 
@@ -144,8 +159,8 @@ function isOff(ctx) {
 }
 
 /**
- * Start one detached forgectl call: startJob(ctx, { job, argv, gate, green }) -> { pid, logRel, already }.
- * @remarks A job that still runs is not started again. green is the event type that a later green run of the same command appends with data.ok true. Nothing waits for the job. Codes: EBG_NO_FEATURE, EBG_NAME, EBG_ARGV, ESTART.
+ * Start one detached forgectl call: startJob(ctx, { job, argv, gate, green, results }) -> { pid, logRel, already }.
+ * @remarks A job that still runs is not started again. green is the event type that a later green run of the same command appends with data.ok true. results maps a non-zero exit code to a short text: that exit is a result, not a failure. Nothing waits for the job. Codes: EBG_NO_FEATURE, EBG_NAME, EBG_ARGV, ESTART.
  */
 function startJob(ctx, spec) {
   needFeature(ctx);
@@ -158,7 +173,8 @@ function startJob(ctx, spec) {
 
   const gate = typeof spec.gate === 'string' ? spec.gate : null;
   const green = typeof spec.green === 'string' && EVENT_TYPE.test(spec.green) ? spec.green : null;
-  const record = { v: VERSION, job, argv, pid: null, gate, green, startedAt: nowDate(ctx).toISOString(), endedAt: null, code: null, logRel };
+  const results = cleanResults(spec.results);
+  const record = { v: VERSION, job, argv, pid: null, gate, green, results, startedAt: nowDate(ctx).toISOString(), endedAt: null, code: null, logRel };
   writeRecord(ctx, record);
   const log = logFile(ctx, job);
   fs.rmSync(log, { force: true });
@@ -205,12 +221,13 @@ function viewOf(record, now, events) {
   return {
     job: record.job, state, code: record.endedAt ? record.code : null, ms, logRel: record.logRel || logRelOf(record.job),
     gate: record.gate || null, pid: Number.isInteger(record.pid) ? record.pid : null, startedAt: record.startedAt || null,
+    result: record.endedAt && record.code !== 0 ? resultOf(record) : null,
   };
 }
 
 /**
- * The jobs of the feature, by name: listJobs(ctx) -> [{ job, state: 'running'|'ok'|'failed'|'lost'|'replaced', code, ms, logRel, gate, pid, startedAt }].
- * @remarks 'lost' means: no end record and the process is gone. 'replaced' means: the job failed and a later run of the same command was green. No feature gives an empty list.
+ * The jobs of the feature, by name: listJobs(ctx) -> [{ job, state: 'running'|'ok'|'failed'|'lost'|'replaced', code, ms, logRel, gate, pid, startedAt, result }].
+ * @remarks 'lost' means: no end record and the process is gone. 'replaced' means: the job failed and a later run of the same command was green. result is the text of a non-zero exit named in the results of the job row; that job is 'ok'. No feature gives an empty list.
  */
 function listJobs(ctx) {
   if (!ctx || !ctx.feature) return [];
@@ -308,7 +325,7 @@ function factsOf(ctx, facts) {
 }
 
 /**
- * The job table of one gate: pickGateJobs(ctx, gate, { rules, facts }) -> [{ job, argv, when, needs, green, skip }].
+ * The job table of one gate: pickGateJobs(ctx, gate, { rules, facts }) -> [{ job, argv, when, needs, green, results, skip }].
  * @remarks skip is null, 'when' (the condition does not hold), 'needs' (the input of the job is not there yet) or 'no-command' (the command is not in this plugin copy). facts: { targetsConfirmed, hasStack, verifyBlock } replaces the checks.
  */
 function pickGateJobs(ctx, gate, options) {
@@ -323,7 +340,7 @@ function pickGateJobs(ctx, gate, options) {
     if (!commandExists(ctx, argv[0])) skip = 'no-command';
     else if (!WHENS.includes(row.when) || !holds(row.when)) skip = 'when';
     else if (row.needs !== undefined && (!NEEDS.includes(row.needs) || !holds(row.needs))) skip = 'needs';
-    return { job: row.job, argv, when: row.when, needs: row.needs === undefined ? null : row.needs, green: typeof row.green === 'string' ? row.green : null, skip };
+    return { job: row.job, argv, when: row.when, needs: row.needs === undefined ? null : row.needs, green: typeof row.green === 'string' ? row.green : null, results: cleanResults(row.results), skip };
   });
 }
 
@@ -343,7 +360,7 @@ function startGateJobs(ctx, gate, options) {
   const started = [];
   for (const row of pickGateJobs(ctx, gate, opts).filter((item) => item.skip === null)) {
     try {
-      const res = startJob(ctx, { job: row.job, argv: row.argv, gate: String(gate), green: row.green });
+      const res = startJob(ctx, { job: row.job, argv: row.argv, gate: String(gate), green: row.green, results: row.results });
       started.push({ job: row.job, pid: res.pid, already: res.already, gone: false, argv: row.argv });
     } catch (err) {
       started.push({ job: row.job, pid: null, already: false, gone: true, argv: row.argv });

@@ -34,6 +34,15 @@ test('armed: three lines of plain text, no JSON', () => {
   assert.throws(() => JSON.parse(result.stdout));
 });
 
+test('tier S: the decisions place is the part "Decisions" of spec.md, not decisions.md', () => {
+  const item = armed({ tier: 'S' });
+  const result = hook(item);
+  assert.strictEqual(result.status, 0, result.stderr);
+  const line = result.stdout.split('\n')[1];
+  assert.ok(line.includes(' that is not yet in the part "Decisions" of docs/feat/spec.md; '), line);
+  assert.ok(!line.includes('decisions.md'), line);
+});
+
 test('the task and the milestone are named in the build phase', () => {
   const item = armed();
   item.approveAll();

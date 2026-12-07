@@ -100,7 +100,7 @@ function packLines(ctx, pack) {
     lines.push('depth deep: the workflow "review" runs the reviewers and the verifiers');
     lines.push(`  ${workflow.command}   -> write its result file to ${workflow.outPath}`);
   } else {
-    lines.push('agents to start in one message (each runs its brief command first):');
+    lines.push('you run each brief command; then start all agents in one message, each with its printed "brief: <path>" prompt:');
     for (const item of pack.agents) lines.push(`  ${item.agent}  ${item.command}   -> write the answer to ${item.outPath}`);
   }
   if (pack.reopen.length > 0) lines.push('open findings to re-check: ' + pack.reopen.slice(0, 12).join(' ') + (pack.reopen.length > 12 ? ' ...' : ''));
@@ -281,7 +281,7 @@ function addNext(ctx, started, added) {
   if (heavy.length === 0) return started ? 'next: forgectl review-check round   (after every lens of the round was added)' : 'next: judge each item, then fix it with a task card (forgectl guide fix)';
   if (!started) return 'next: judge each item (valid or not), then fix the valid ones with task cards (forgectl guide fix)';
   if (reviewpack.verifier({ scope, tier: control.tier, depth: control.depth }) === 'agent') {
-    return `next: a fresh forge:reviewer rules on them: forgectl brief reviewer --mode refute --part ${heavy.join(',')}`;
+    return `next: run forgectl brief reviewer --mode refute --part ${heavy.join(',')}, then start a fresh forge:reviewer with the printed "brief: <path>" prompt`;
   }
   return `next: write the failing test for ${heavy.join(', ')} (forgectl task start <T>), fix, then forgectl review-check close <FD> --fixed <sha> --test <name>`;
 }
@@ -441,6 +441,9 @@ function close(ctx, argv) {
   const finding = findings.list(ctx).find((item) => item.id === id);
   const waits = finding && finding.open ? ' It counts as open until its test is passed in a green verify of this tree.' : '';
   ctx.out.line(`${id} closed: ${c.end}.${waits}`);
+  if (c.end === 'fixed' && typeof c.test === 'string' && findings.testSeen(ctx, c.test) === false) {
+    ctx.out.line(`warning: test "${c.test}" is not in the last test run of this code. Check the name, then close again with the exact name, or with --no-test "<reason>".`);
+  }
   const left = findings.open(ctx).length;
   ctx.out.line(left > 0 ? `open blocker and major: ${left}` : 'no open blocker or major');
   ctx.out.line(closeNext(ctx, left));
@@ -463,11 +466,20 @@ function roundNext(ctx, state) {
   const verify = state.scope === 'milestone' ? `forgectl verify --milestone M${state.milestone}` : 'forgectl verify --final';
   const again = `forgectl review-check pack --scope ${state.scope}` + (state.scope === 'milestone' ? ` --milestone M${state.milestone}` : '');
   if (state.decision === 'READY') return 'next: the review is done: back to the guide that called it (forgectl next)';
-  const heavy = findings.open(ctx, state.scope === 'milestone' ? { scope: 'milestone', milestone: state.milestone } : {}).map((item) => item.id);
+  const open = findings.open(ctx, state.scope === 'milestone' ? { scope: 'milestone', milestone: state.milestone } : {});
+  const heavy = open.map((item) => item.id);
   if (state.decision === 'ASK') {
     return `next: stop and ask the user about ${heavy.slice(0, 6).join(' ')}: close each with --accepted <D-nnn> or --deferred <D-nnn>, or one more round: forgectl review-check round --more <D-nnn>`;
   }
+  if (heavy.length === 0 && state.evidence === 'fresh' && state.next) return `next: the fixes of this round need one more round on the new diff: ${again}`;
   if (heavy.length === 0) return `next: ${verify}, then forgectl review-check round`;
+  const waiting = open.filter((item) => item.end === 'fixed');
+  if (waiting.length === open.length && state.evidence !== 'fresh') return `next: ${verify}, then forgectl review-check round`;
+  if (waiting.length === open.length) {
+    const first = waiting[0];
+    const more = waiting.length > 1 ? ` (and ${waiting.length - 1} more)` : '';
+    return `next: ${first.id}${more}: test "${String((first.closed && first.closed.test) || '').slice(0, 40)}" was not green in this verify. Wrong name: close again with the exact name or --no-test "<reason>". Red test: fix it, then ${verify}`;
+  }
   return `next: fix ${heavy.slice(0, 6).join(' ')} with a task card (forgectl task start <T>), then ${verify}, then ${again}`;
 }
 

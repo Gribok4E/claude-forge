@@ -227,6 +227,26 @@ test('a file that the checkout leaves out (skip-worktree) stays in the id', () =
   assert.strictEqual(id(repo), before);
 });
 
+test('an edit under assume-unchanged or skip-worktree changes the id; the real index keeps its bits', () => {
+  const repo = makeRepo();
+  repo.write('cfg.json', '{"a":1}\n');
+  repo.commit('cfg');
+  const before = id(repo);
+  repo.raw('update-index', '--assume-unchanged', 'cfg.json');
+  repo.write('cfg.json', '{"a":2}\n');
+  const assumed = id(repo);
+  assert.notStrictEqual(assumed, before);
+  repo.raw('update-index', '--skip-worktree', 'src/A.cs');
+  repo.write('src/A.cs', 'class A { int y; }\n');
+  const skipped = id(repo);
+  assert.notStrictEqual(skipped, assumed);
+  const tags = repo.raw('ls-files', '-v', 'cfg.json', 'src/A.cs').trim().split('\n').map((line) => line[0]);
+  assert.deepStrictEqual(tags, ['h', 'S']);
+  repo.write('cfg.json', '{"a":1}\n');
+  repo.write('src/A.cs', 'class A {}\n');
+  assert.strictEqual(id(repo), before);
+});
+
 test('an ignored file does not change the id (known limit)', () => {
   const repo = makeRepo();
   const before = id(repo);

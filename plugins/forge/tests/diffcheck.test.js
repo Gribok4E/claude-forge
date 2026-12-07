@@ -122,6 +122,7 @@ test('diffcheck: task scope', () => {
     repo.write('tests/PriceTests.cs', '[Fact]\npublic void Price_is_rounded() {}\n');
     repo.write('tests/OtherTests.cs', '[Fact]\npublic void Other() {}\n');
     repo.write('docs/feat/.forge-in/input.json', '{}\n');
+    repo.write('.claude/worktrees/agent-a1/src/Other.cs', 'class Other\n{\n}\n');
     const result = diffcheck.run(fresh(), { scope: 'task', task: 'T-001' });
     assert.deepStrictEqual(result.red.map((item) => `${item.kind} ${item.file}`).sort(), ['out-of-scope src/Billing/Tax.cs', 'out-of-scope tests/OtherTests.cs']);
     assert.strictEqual(result.task, 'T-001');
@@ -177,9 +178,22 @@ test('diffcheck: weakened keys are stable, a reason sticks, the list is open unt
     const second = diffcheck.run(fresh(), { scope: 'milestone' });
     assert.deepStrictEqual(second.weakened.map((item) => [item.key, item.reason]), [[key, 'vendor code, D-021']]);
     assert.deepStrictEqual(diffcheck.weakenedOpen(fresh()), [{ key, kind: 'suppression', rule: 'eslint-disable', file: 'src/Orders/Price.cs', line: 3, reason: 'vendor code, D-021' }]);
-    assert.deepStrictEqual(diffcheck.mdSection(fresh()).slice(2), [`| ${key} | suppression eslint-disable | src/Orders/Price.cs:3 | vendor code, D-021 |`]);
-    require('./helpers/store').approveFixture(fresh(), 'm1', {});
+    assert.deepStrictEqual(diffcheck.mdSection(fresh()).slice(2), [`| ${key} | suppression eslint-disable | src/Orders/Price.cs:3 | vendor code, D-021 | open |`]);
+    require('./helpers/store').approveFixture(fresh(), 'm1', {}, { weakenedKeys: [key] });
     assert.deepStrictEqual(diffcheck.weakenedOpen(fresh()), []);
+    assert.deepStrictEqual(diffcheck.mdSection(fresh()).slice(2), [`| ${key} | suppression eslint-disable | src/Orders/Price.cs:3 | vendor code, D-021 | approved at m1 |`]);
+    require('fs').rmSync(fresh().feature.paths.evidence, { recursive: true, force: true });
+    assert.deepStrictEqual(diffcheck.mdSection(fresh()).slice(2), [`| ${key} | unknown | - | vendor code, D-021 | approved at m1 |`]);
+  });
+});
+
+test('diffcheck: an approval without weakened keys covers nothing in verify.md', () => {
+  withFeature({}, ({ repo, fresh }) => {
+    repo.write('src/Orders/Price.cs', 'class Price\n{\n    int a; // eslint-disable-line\n}\n');
+    repo.commit('feat: marker');
+    diffcheck.run(fresh(), { scope: 'milestone' });
+    require('./helpers/store').approveFixture(fresh(), 'm1', {});
+    assert.deepStrictEqual(diffcheck.weakenedApproved(fresh()), []);
     assert.deepStrictEqual(diffcheck.mdSection(fresh()), ['Weakened checks: none.']);
   });
 });
@@ -196,6 +210,7 @@ test('diffcheck: dirty tree refused in milestone scope, unknown scope, final sco
     repo.commit('feat: a secret');
     repo.git(['rm', '-q', 'src/Api/appsettings.json']);
     repo.commit('fix: take it out');
+    repo.write('.claude/worktrees/agent-ta1/src/Orders/Price.cs', 'class Price\n{\n    int left;\n}\n');
     const result = diffcheck.run(fresh(), { scope: 'final' });
     assert.deepStrictEqual(result.red.map((item) => `${item.kind} ${item.rule}`), ['secret connection-password'], 'a secret of an older commit of the branch is found');
     assert.strictEqual(result.milestone, null);

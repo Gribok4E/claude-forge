@@ -78,6 +78,22 @@ function evidenceLint(ctx) {
   });
 }
 
+/** The open rework of finish when no commit came after the feedback of the user, else null. */
+function openRework(ctx) {
+  const taskloop = report.lib(ctx, 'taskloop');
+  if (!taskloop || typeof taskloop.state !== 'function') return null;
+  const rework = taskloop.state(ctx).openRework.finish;
+  if (!rework || !rework.head || rework.head !== gitlib.headSha(ctx.repo.top)) return null;
+  return `rework ${rework.count} of finish: no commit since the feedback of the user ("${oneLine(rework.reason).slice(0, 80)}"). Fix it first. Run: forgectl next`;
+}
+
+function reworkLint(ctx) {
+  return lint('rework', () => {
+    const line = openRework(ctx);
+    return line ? red([line]) : green();
+  });
+}
+
 function reviewLint(ctx) {
   return lint('review', () => {
     const scope = scopeOf(ctx);
@@ -151,7 +167,10 @@ function committedLint(ctx) {
   return lint('committed', () => {
     const names = newDirt(ctx);
     if (names.length === 0) return green();
-    return red([`committed: ${names.length} file${names.length === 1 ? ' is' : 's are'} not committed (first: ${names[0]}). Commit with explicit paths, then run forgectl verify --final again.`]);
+    const head = `committed: ${names.length} file${names.length === 1 ? ' is' : 's are'} not committed (first: ${names[0]}).`;
+    const docs = ctx.feature.docsRel ? ctx.feature.docsRel.replace(/\/+$/, '') + '/' : null;
+    if (docs && names.every((name) => name.startsWith(docs))) return red([`${head} Commit them with explicit paths in one docs commit, then run forgectl propose finish again. Do not run verify again: it writes verify.md again.`]);
+    return red([`${head} Commit with explicit paths, then run forgectl verify --final again.`]);
   });
 }
 
@@ -241,7 +260,7 @@ module.exports = {
   lints(ctx) {
     const small = isSmall(ctx);
     const list = [
-      parts.changeLint(ctx), doneLint(ctx), evidenceLint(ctx), reviewLint(ctx), findingsLint(ctx), fixLint(ctx), cleanLint(ctx), committedLint(ctx),
+      parts.changeLint(ctx), reworkLint(ctx), doneLint(ctx), evidenceLint(ctx), reviewLint(ctx), findingsLint(ctx), fixLint(ctx), cleanLint(ctx), committedLint(ctx),
       subjectsLint(ctx), testGuideLint(ctx),
     ];
     if (!small) list.push(readmeLint(ctx), retroLint(ctx));
@@ -256,6 +275,13 @@ module.exports = {
 
   canApprove(ctx) {
     const reasons = [];
+    let rework = null;
+    try {
+      rework = openRework(ctx);
+    } catch (err) {
+      rework = null;
+    }
+    if (rework) reasons.push(rework);
     let evidence = 'none';
     try {
       evidence = report.finalEvidence(ctx);
@@ -280,13 +306,15 @@ module.exports = {
     return { ok: reasons.length === 0, reason: reasons.join('; ') };
   },
 
-  /** Closes an open fix, then removes what the feature created and shrinks its control folder. */
+  /** Closes an open fix, saves the requirement rows for the PR text, then removes what the feature created and shrinks its control folder. */
   onApproved(ctx) {
     const fix = report.openFix(ctx);
     if (fix) {
       const ids = findings.list(ctx, { fix: fix.n }).map((f) => f.id);
       ctx.append('fix.closed', { n: fix.n, findings: ids, tree: ctx.live.tree() });
     }
+    const prtext = report.lib(ctx, 'prtext');
+    if (prtext && typeof prtext.freeze === 'function') prtext.freeze(ctx);
     const cleaner = report.lib(ctx, 'cleaner');
     if (cleaner && typeof cleaner.shrink === 'function') return cleaner.shrink(ctx);
     return { bytes: 0 };

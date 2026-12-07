@@ -47,10 +47,21 @@ function recordChecks(ctx, list) {
   return true;
 }
 
+function openChange(ctx) {
+  try {
+    const changeimpact = require('./changeimpact');
+    return changeimpact.isOpen(ctx) ? changeimpact.current(ctx) : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+/** @remarks Skipped in an agent worktree before 'wt sync': its documents are those of an older commit. */
 function documentChecks(ctx, list) {
   const c = ctx.feature.control;
-  if (c.state !== 'armed') return;
+  if (c.state !== 'armed' || (ctx.lookup && ctx.lookup.via === 'agent-worktree')) return;
   const hashes = ctx.live.hashes();
+  let change;
   for (const name of state.gatesFor(c)) {
     const gate = c.gates[name];
     const own = state.own(gate, hashes[name]);
@@ -58,6 +69,13 @@ function documentChecks(ctx, list) {
       const doc = pathOfKey(firstDiff(gate.approved.hashes, hashes[name]));
       const dir = path.join(ctx.feature.paths.approved, name);
       const copy = paths.toRel(ctx.repo.top, dir) || dir.replace(/\\/g, '/');
+      if (change === undefined) change = openChange(ctx);
+      if (change) {
+        list.push(item('K03', 'warn',
+          `${doc} differs from the approved text of gate ${name}: change ${change.id || '(no id)'} is open. Next: forgectl change impact, then forgectl propose ${name}`,
+          'forgectl change impact', { gate: name, path: doc, approvedDir: dir, change: change.id || null }));
+        continue;
+      }
       const locked = c.kind === 'program' ? '' : ' Code is locked.';
       list.push(item('K03', 'warn',
         `${doc} changed after the approval of gate ${name}.${locked} Undo the edit (approved copy: ${copy}/) or the user types /forge:change <text>`,

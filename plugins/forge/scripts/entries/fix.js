@@ -4,7 +4,7 @@ const lib = require('../lib/entrylib');
 const KINDS = ['ci', 'comments', 'bug'];
 
 function kindOf(text) {
-  const first = text.split(/\s+/)[0].toLowerCase();
+  const first = text.trim().split(/\s+/)[0].toLowerCase().replace(/[:,.;!]+$/, '');
   return KINDS.includes(first) ? first : null;
 }
 

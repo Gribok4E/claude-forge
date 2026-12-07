@@ -7,6 +7,8 @@
   "McpRelative": { "tool_name": "mcp__files__write_file", "tool_input": { "path": "src/app.cs", "content": "x" } },
   "McpRelativeDoc": { "tool_name": "mcp__files__write_file", "tool_input": { "path": "docs/feat/design.md", "content": "x" } },
   "McpNoPath": { "tool_name": "mcp__serena__replace_symbol_body", "tool_input": { "name_path": "App/Run", "body": "return 1;" } },
+  "McpLines": { "tool_name": "mcp__serena__replace_lines", "tool_input": { "relative_path": "src/app.cs", "start_line": 1, "end_line": 1, "content": "x" } },
+  "McpRename": { "tool_name": "mcp__rider__rename_refactoring", "tool_input": { "pathInProject": "src/app.cs", "symbolName": "App", "newName": "Main" } },
   "McpMove": { "tool_name": "mcp__files__move_file", "tool_input": { "source": "docs/feat/spec.md", "destination": "src/spec.cs" } },
   "McpRemote": { "tool_name": "mcp__github__create_or_update_file", "tool_input": { "owner": "o", "repo": "r", "path": "src/app.cs", "content": "x" } },
   "McpPush": { "tool_name": "mcp__github__push_files", "tool_input": { "owner": "o", "repo": "r", "branch": "main", "files": [] } },

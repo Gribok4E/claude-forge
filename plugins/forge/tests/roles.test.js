@@ -176,10 +176,10 @@ test('writeLimit: no role means no limit', () => {
 });
 
 test('isProtected: task and tool settings, relative to the repo top', () => {
-  for (const rel of ['.husky/pre-commit', '.vscode/settings.json', '.VSCode\\tasks.json', '.devcontainer/devcontainer.json', '.mcp.json', '.envrc', '.claude/settings.json', '.claude', '.husky']) {
+  for (const rel of ['.husky/pre-commit', '.vscode/settings.json', '.VSCode\\tasks.json', '.devcontainer/devcontainer.json', '.mcp.json', '.envrc', '.claude/settings.json', '.claude', '.husky', '.git/config', '.git/hooks/pre-commit', '.git']) {
     assert.strictEqual(roles.isProtected(rel), true, rel);
   }
-  for (const rel of ['src/.vscode/settings.json', '.mcp.json.bak', 'docs/.envrc', '.claudex/a', '.huskyx', 'src/app.cs', '']) {
+  for (const rel of ['src/.vscode/settings.json', '.mcp.json.bak', 'docs/.envrc', '.claudex/a', '.huskyx', 'src/app.cs', '', '.gitattributes', '.github/workflows/a.yml']) {
     assert.strictEqual(roles.isProtected(rel), false, rel);
   }
 });

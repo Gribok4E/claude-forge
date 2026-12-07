@@ -56,7 +56,7 @@ test('done: not-done, ready, done on the walk fixture; a code change makes it no
   assert.strictEqual(final.code, 0, final.lines.join('\n') + (final.error || ''));
   const ready = await runDone(toy);
   assert.strictEqual(ready.code, 0, ready.lines.join('\n'));
-  assert.match(ready.lines[0], /^READY: (\d+) of \1 items proven for the current code, \d+ not verified\. The user decides: \/forge:approve finish$/);
+  assert.match(ready.lines[0], /^READY: (\d+) of \1 items proven for the current code, \d+ not verified\. Next: forgectl propose finish; then the user types \/forge:approve finish$/);
   assert.deepStrictEqual(checked(toy).map((event) => event.data.state), ['not-done', 'ready']);
   assert.match(done.stopLine(ctxFor(toy.repo), { stage: 1 }), /^forge: READY: 0 open, \d+ not verified\. forgectl done$/);
   assert.match(done.stopLine(ctxFor(toy.repo)), /^forge: NOT DONE: red-before-green: no diffcheck\.run; \d+ more\. forgectl done$/, 'the built plugin asks for the proofs of every stage');
@@ -78,6 +78,64 @@ test('done: not-done, ready, done on the walk fixture; a code change makes it no
   assert.strictEqual(late.code, 1);
   assert.ok(late.lines.some((line) => /fresh-final-run\s+verify\.recorded is for another code tree/.test(line)), late.lines.join('\n'));
   assert.deepStrictEqual(checked(toy).map((event) => event.data.state), ['not-done', 'ready', 'done', 'not-done']);
+});
+
+test('done: findings of the open fix, leftovers of forge and an unapproved weakened item are open with their next step', () => {
+  const toy = make();
+  const ctx = ctxFor(toy.repo);
+  const donelist = {
+    load: () => [],
+    itemsFor: () => [{ item: { id: 18, key: 'nothing-weakened', title: 'w' }, mode: 'yes' }, { item: { id: 20, key: 'review', title: 'r' }, mode: 'yes' }],
+    proofDetail: (item) => (item.key === 'review' ? { state: 'proven', parts: [] } : { state: 'open', parts: [{ state: 'open', reason: 'weakened without an approval: w:d282ec' }] }),
+  };
+  const asked = [];
+  const findings = { list: (c, filter) => { asked.push(filter); return [{ id: 'FD-004' }, { id: 'FD-005' }]; } };
+  const cleaner = { check: () => ({ ok: false, leftovers: [{ id: 'c-1', kind: 'temp', ref: '/tmp/x' }] }) };
+  const modules = { donelist, findings, cleaner, notverified: null };
+  const none = done.verdict(ctx, { stage: 1, modules });
+  assert.deepStrictEqual(none.open.map((row) => row.key), ['nothing-weakened', 'workspace-clean'], 'no fix is open: the findings are not asked');
+  assert.deepStrictEqual(asked, []);
+  assert.match(none.open[0].text, /^weakened without an approval: w:d282ec\. Give a reason: forgectl diffcheck reason <key> "<why>"; the approval of finish covers it$/);
+  assert.strictEqual(none.open[1].text, '1 leftover(s) of forge (temp /tmp/x). Run: forgectl clean, then forgectl clean --check');
+  assert.strictEqual(none.open[1].id, 30);
+
+  ctx.append('fix.opened', { n: 2, kind: 'bug', ref: null });
+  const fix = done.verdict(ctxFor(toy.repo), { stage: 1, modules });
+  assert.deepStrictEqual(fix.open.map((row) => [row.id, row.key]), [[18, 'nothing-weakened'], [20, 'review'], [30, 'workspace-clean']]);
+  assert.strictEqual(fix.open[1].text, '2 open finding(s) of fix 2: FD-004, FD-005. Fix them, then forgectl review-check round');
+  assert.deepStrictEqual(asked, [{ open: true, fix: 2 }]);
+  assert.strictEqual(done.verdict(ctxFor(toy.repo), { stage: 1, modules, clean: false }).open.some((row) => row.key === 'workspace-clean'), false);
+  assert.match(done.stopLine(ctxFor(toy.repo), { stage: 1, modules: Object.assign({}, modules, { cleaner: { check: () => { throw new Error('no docker in the Stop hook'); } } }) }), /^forge: NOT DONE: nothing-weakened: /);
+
+  ctx.append('fix.closed', { n: 2 });
+  assert.strictEqual(done.verdict(ctxFor(toy.repo), { stage: 1, modules }).open.some((row) => row.key === 'review'), false);
+});
+
+test('done: READY names the proposal first, and the approval only while finish is proposed', () => {
+  assert.match(done.headLine({ state: 'ready', total: 3, notVerified: 0, open: [], proposed: false }), /\. Next: forgectl propose finish; then the user types \/forge:approve finish$/);
+  assert.match(done.headLine({ state: 'ready', total: 3, notVerified: 0, open: [], proposed: true }), /\. The user decides: \/forge:approve finish$/);
+});
+
+test('done: a final run staled by a change is open, never READY', async () => {
+  const toy = make();
+  walk.tasksDone(toy, ['T-001', 'T-002', 'T-003'], 1);
+  walk.tasksDone(toy, ['T-004'], 2);
+  walk.approveGate(toy, 'm1');
+  walk.approveGate(toy, 'm2');
+  const final = await runFinal(toy);
+  assert.strictEqual(final.code, 0, final.lines.join('\n') + (final.error || ''));
+  assert.strictEqual(done.verdict(ctxFor(toy.repo), { stage: 1 }).state, 'ready');
+
+  const ctx = ctxFor(toy.repo);
+  ctx.append('evidence.staled', { tasks: [], milestones: [], final: true, reason: 'change c1' });
+  const staled = done.verdict(ctxFor(toy.repo), { stage: 1 });
+  assert.strictEqual(staled.state, 'not-done');
+  assert.deepStrictEqual(staled.open.map((row) => [row.key, row.text]), [['fresh-final-run', 'the final evidence is reset by a rework or a change. Run: forgectl verify --final']]);
+  assert.match(done.stopLine(ctxFor(toy.repo), { stage: 1 }), /^forge: NOT DONE: fresh-final-run: the final evidence is reset/);
+
+  const again = await runFinal(toy);
+  assert.strictEqual(again.code, 0, again.lines.join('\n') + (again.error || ''));
+  assert.strictEqual(done.verdict(ctxFor(toy.repo), { stage: 1 }).state, 'ready');
 });
 
 test('done: the stop line is null before the plan approval; usage; a later stage is "not verified", never open', async () => {

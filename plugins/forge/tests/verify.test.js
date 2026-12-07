@@ -170,6 +170,24 @@ test('verify: a lock of a dead process is taken over', () => {
   assert.strictEqual(fs.existsSync(dir), false);
 });
 
+test('verify: a lock of a live pid is held while young; an old lock or pid 1 is taken over (the pid may be reused)', () => {
+  const toy = make();
+  const ctx = ctxFor(toy.repo);
+  const dir = path.join(ctx.feature.dir, 'verify.lock');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'pid'), `${process.ppid} 2026-12-04T10:00:00.000Z\n`);
+  assert.throws(() => command.takeLock(ctx), (err) => err.code === 'EREFUSED' && /pid \d+, since 10:00/.test(err.message));
+  const old = new Date(Date.now() - command.LOCK_MAX_MS - 60000);
+  fs.utimesSync(dir, old, old);
+  const release = command.takeLock(ctx);
+  assert.match(fs.readFileSync(path.join(dir, 'pid'), 'utf8'), new RegExp(`^${process.pid} `));
+  release();
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'pid'), '1 2026-12-04T10:00:00.000Z\n');
+  command.takeLock(ctx)();
+  assert.strictEqual(fs.existsSync(dir), false);
+});
+
 test('verify: a lock folder without a pid file is held while it is young; only its holder releases a lock', () => {
   const toy = make();
   const ctx = ctxFor(toy.repo);
@@ -250,9 +268,11 @@ test('verify --milestone: checks of other areas are steps: red stops, a throw is
 
   modules.diffcheck = { run: () => ({ red: [], weakened: [], warn: [] }) };
   modules.coverage = { runFor: () => ({ measured: false, line: 'no coverage report' }) };
-  modules['lesson-checks'] = { run: () => ({ ran: 1, hits: [], broken: [], blocked: false }) };
+  modules['lesson-checks'] = { run: () => ({ ran: 1, hits: [{ id: 'L-004', level: 'warn', file: 'src/b.js', line: 1, text: 'name it' }], broken: [], blocked: false }) };
   const green = await verify(toy, ['--milestone', 'M1'], { modules, stage: 2 });
   assert.strictEqual(green.code, 0, green.lines.join('\n'));
+  const at = green.lines.findIndex((line) => /^ \d lessons\s+ok/.test(line));
+  assert.strictEqual(green.lines[at + 1], '      lesson check: warn L-004 src/b.js:1 name it', green.lines.join('\n'));
   const [last] = records(toy);
   assert.strictEqual(last.steps.find((step) => step.id === 'diffcheck').status, 'green');
   assert.strictEqual(last.steps.find((step) => step.id === 'lessons').status, 'green');
@@ -338,14 +358,20 @@ test('verify --task, --status and --not-verified', async () => {
   assert.deepStrictEqual(events(toy, 'notverified.added')[0].data, { text: 'export of 50,000 rows was not measured', ids: ['AC-003.1'] });
 
   await verify(toy, ['--milestone', 'M1']);
+  const ctx = ctxFor(toy.repo);
+  const held = evidence.newRun(ctx, { kind: 'held-red', scope: 'task', task: null, milestone: 1, tree: 'x', contract: null, baseline: null });
+  held.record.status = 'red';
+  held.finish(held.record);
   const status = await verify(toy, ['--status']);
+  assert.ok(status.lines.some((line) => /^held M1\s+red\s+r-0003   other code$/.test(line)), status.lines.join('\n'));
+  assert.ok(!status.lines.some((line) => line.includes('task null')));
   assert.strictEqual(status.code, 0);
   assert.ok(status.lines.some((line) => /^M1\s+green\s+r-0002   current code$/.test(line)), status.lines.join('\n'));
   assert.ok(status.lines.some((line) => /^task T-002\s+green\s+r-0001/.test(line)));
   assert.ok(status.lines.some((line) => /^not verified: \d+$/.test(line)));
   assert.ok(Number(/\d+/.exec(status.lines.find((line) => line.startsWith('not verified:')))[0]) >= 5);
   assert.ok(status.lines.length <= 40);
-  assert.strictEqual(records(toy).length, 2);
+  assert.strictEqual(records(toy).length, 3);
 });
 
 test('verify --canary: says "not verified" while the check is not part of this version', async () => {

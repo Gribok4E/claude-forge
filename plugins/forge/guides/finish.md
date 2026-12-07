@@ -20,6 +20,9 @@ Do the steps in order. Nothing touches code after the last final verify.
 <!-- forge:if repo=existing -->
    - Existing repo: add only lines for what this feature changed.
 <!-- forge:end -->
+<!-- forge:if tier=M,L -->
+   Sabotage: after the last commit of this phase run `forgectl sabotage plan`. `Start no saboteur`: run `forgectl sabotage run`. Faults due: follow `forgectl guide sabotage`. The done list needs this proof for the current code tree.
+<!-- forge:end -->
 <!-- forge:if tier=S -->
 3. README.md and CLAUDE.md: change them only when a start command or a convention changed. One separate commit.
 <!-- forge:end -->
@@ -53,7 +56,7 @@ Do the steps in order. Nothing touches code after the last final verify.
 <!-- forge:if tier=L -->
    Tier L: do the roadmap checkpoint now: `forgectl guide program`, step 7.
 <!-- forge:end -->
-10. Commit the docs folder: one docs-only commit with explicit paths. Run `forgectl done`: every item is green except the approval of `finish`.
+10. Commit the docs folder: one docs-only commit with explicit paths. It holds `verify.md` and `test-guide.md`. Do not run `forgectl verify` after this commit: it writes `verify.md` again. Run `forgectl done`: every item is green except the approval of `finish`.
 11. Run `forgectl propose finish`. Show the summary as printed. Stop.
     - `REFUSED P07`: the reason names what is missing (final verify, review loop, cleanup). Do that step, then propose again.
     - `REFUSED P06`: a lint is red. Open the log that the line names. Fix what it says, then propose again.
@@ -64,6 +67,7 @@ What the gate checks before it shows the proposal:
 
 | Lint | Red when |
 |---|---|
+| `rework` | `forgectl rework` ran for `finish` and no commit came after it |
 | `done` | an item of `forgectl done` is open, other than the approval of `finish` |
 | `evidence` | the green final verify is for another approved plan or baseline: run `forgectl verify --final` again |
 | `review` | `forgectl review-check round` does not say `READY` |

@@ -57,6 +57,12 @@ test('each agent file equals the head and the body of the catalogue', () => {
   assert.throws(() => catalogue.renderAgent(cat, 'helper'), (err) => err.code === 'EUNKNOWN');
 });
 
+test('agent texts: the designer runs ui check with --files; the test author extends an existing test file', () => {
+  assert.ok(read('designer').includes('`forgectl ui check --files <your files>`'));
+  assert.ok(!/forgectl ui check <[^>]+>/.test(read('designer')));
+  assert.ok(read('test-author').includes('- A test file exists: add your tests to it. Do not change or remove its tests.'));
+});
+
 test('head rules: tools and maxTurns on all 9; only the scout sets a model; no hooks, permissionMode or mcpServers', () => {
   assert.strictEqual(NAMES.length, 9);
   for (const row of cat.agents) {

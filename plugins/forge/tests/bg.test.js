@@ -286,6 +286,27 @@ test('cards/jobs: status and next lines for each job state; no job gives no line
   assert.ok(card.name === 'jobs' && Number.isFinite(card.order) && typeof card.resume === 'undefined');
 });
 
+test('bg: a non-zero exit named in the results of the job row is an ok result, not a failure', (t) => {
+  const { ctx } = world(t);
+  const row = bg.pickGateJobs(ctx, 'm1', { facts: { hasStack: false } }).find((item) => item.job === 'clean');
+  assert.deepStrictEqual(row.results, { 1: 'leftovers found' });
+  writeJob(ctx, 'clean', { pid: deadPid(), gate: 'm1', argv: ['clean', '--check'], endedAt: new Date().toISOString(), code: 1, ms: 50, results: row.results });
+  writeJob(ctx, 'retro', { pid: deadPid(), gate: 'm1', endedAt: new Date().toISOString(), code: 2, ms: 50, results: row.results });
+  const view = bg.listJobs(ctx);
+  assert.deepStrictEqual(view.map((item) => [item.job, item.state, item.code, item.result]), [['clean', 'ok', 1, 'leftovers found'], ['retro', 'failed', 2, null]]);
+  assert.deepStrictEqual(card.status(ctx), ['jobs: 1 failed (retro) | 1 ok (clean)']);
+  const next = card.next(ctx);
+  assert.strictEqual(next[1], `job clean: leftovers found (exit 1). Read its log: ${path.join(ctx.feature.dir, 'logs', 'bg-clean.log')}`);
+  assert.ok(!next.some((line) => /job clean failed|jobs done/.test(line)), next.join('\n'));
+});
+
+test('bg: startJob stores the results of the row in the job record', async (t) => {
+  const { ctx } = world(t);
+  bg.startJob(ctx, { job: 'facts', argv: ['status'], gate: 'm1', results: { 1: 'leftovers found', x: 'no', 2: '' } });
+  assert.deepStrictEqual(readJob(ctx, 'facts').results, { 1: 'leftovers found' });
+  await waitFor(() => stateOf(ctx, 'facts') !== 'running', 20000);
+});
+
 test('cards/jobs: at depth deep the card prints the state of the prep notes of the proposed gate from deep.prepState', (t) => {
   const deep = require('../scripts/lib/deep');
   const live = require('../scripts/lib/live');

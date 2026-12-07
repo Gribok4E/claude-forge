@@ -300,8 +300,11 @@ test('walk 6: a proposal that does not pass its gate checks, and every approval 
 });
 
 test('walk 7: forge never pushes: a push typed by Claude is refused while the feature is active', () => {
-  denied(hook('pre-shell', shellInput(armed.top, 'git push origin main')), 'git push');
-  denied(hook('pre-shell', shellInput(armed.top, 'git push --force origin main')), 'forced push');
+  const samples = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', '02', 'shell-samples.json'), 'utf8')).rules;
+  for (const rule of ['git-push', 'git-push-force', 'git-push-other']) {
+    assert.ok(samples[rule].hit.length > 0, rule);
+    for (const command of samples[rule].hit) denied(hook('pre-shell', shellInput(armed.top, command)), `${rule}: ${command}`);
+  }
   denied(hook('pre-shell', shellInput(armed.top, 'git commit --no-verify -m x')), 'a commit that skips the hooks');
 });
 
@@ -501,6 +504,7 @@ test('walk 13: tier M: the spec, design and plan gates through the real CLI; cod
 
 test('walk 14: a quick change: no gate and no lock, the size check counts the change, a manifest file stops it', () => {
   quickRepo = makeRepo({ files: { 'src/app.cs': 'class App {}\n', 'README.md': 'toy\n' } });
+  quickRepo.git(['switch', '-q', '-c', 'quick/walk']);
   env = childEnv(quickRepo);
   const top = quickRepo.top;
   const started = ok(forgectl(['quick', 'start'], top), 'quick start');

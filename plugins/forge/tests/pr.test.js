@@ -108,7 +108,8 @@ test('pr: --body prints only the body', async (t) => {
   const { ctx, lines } = setup(t);
   assert.strictEqual((await exitOf(ctx, ['--body'])).code, 0);
   assert.strictEqual(lines[0], '## What');
-  assert.ok(lines.length <= 40 && lines.includes('## Not verified') && lines.includes('- CI was not run before this push.'));
+  assert.ok(lines.length <= 40 && lines.includes('## Not verified'));
+  assert.deepStrictEqual(lines.filter((line) => /\bCI\b/.test(line)), ['- The CI run: forge does not push.']);
   assert.deepStrictEqual(fs.readFileSync(prFile(ctx), 'utf8').split(/\r?\n/).slice(2, -1), lines);
   assert.strictEqual(store.lastEvent(ctx, 'pr.printed').data.mode, 'body');
 });
@@ -176,6 +177,8 @@ test('pr: no remote refuses but still writes the PR text', async (t) => {
   assert.ok(fs.readFileSync(prFile(ctx), 'utf8').startsWith('PAY-12 Refunds for captured payments\n'));
   assert.deepStrictEqual(lines, []);
   assert.deepStrictEqual(await exitOf(ctx, ['--push-only']), { code: 1, message: 'pr: no remote. Add one yourself, then run forgectl pr again.' });
+  assert.strictEqual((await exitOf(ctx, ['--body'])).code, 0, '--body pushes nothing, so it prints the text without a remote');
+  assert.strictEqual(lines[0], '## What');
 });
 
 test('pr: a diverged branch refuses in every mode and never prints a force push', async (t) => {

@@ -555,21 +555,22 @@ function uiReviewArgs(ctx, opts) {
   const fixed = roles.length + (rtl ? 1 : 0);
   if (numbers.length + fixed > MAX_UI_JOBS) throw precondition(`round ${round} has ${numbers.length} packets: one run takes at most ${MAX_UI_JOBS - fixed}`);
   let seconds = MAX_UI_JOBS - numbers.length - fixed;
+  const tag = ' round:' + round;
   const packets = numbers.map((n) => {
-    const item = { id: 'packet-' + n, brief: writeBrief(ctx, 'ui-reviewer', 'review', String(n)) };
+    const item = { id: 'packet-' + n, brief: writeBrief(ctx, 'ui-reviewer', 'review', n + tag) };
     if (seconds > 0) {
-      item.second = writeBrief(ctx, 'ui-reviewer', 'review', n + ' second');
+      item.second = writeBrief(ctx, 'ui-reviewer', 'review', n + ' second' + tag);
       seconds -= 1;
     }
     return item;
   });
-  const walks = roles.map((role) => ({ id: 'walk-' + role, role, device: 'desktop', brief: writeBrief(ctx, 'ui-reviewer', 'walk', numbers[0] + ' role:' + role) }));
+  const walks = roles.map((role) => ({ id: 'walk-' + role, role, device: 'desktop', brief: writeBrief(ctx, 'ui-reviewer', 'walk', numbers[0] + ' role:' + role + tag) }));
   const traced = fs.existsSync(path.join(feature.docsAbs, 'ui', 'handoff', 'trace.md'));
   return withParallel(ctx, Object.assign(baseArgs(ctx), {
     round, packets, walks,
-    rtl: rtl ? { brief: writeBrief(ctx, 'ui-reviewer', 'rtl', String(numbers[0])) } : null,
+    rtl: rtl ? { brief: writeBrief(ctx, 'ui-reviewer', 'rtl', numbers[0] + tag) } : null,
     trace: traced ? { specChecker: writeBrief(ctx, 'spec-checker', null, 'ui-trace'), attacker: writeBrief(ctx, 'attacker', null, 'ui-trace') } : null,
-    refute: { brief: writeBrief(ctx, 'ui-reviewer', 'refute', 'all') },
+    refute: { brief: writeBrief(ctx, 'ui-reviewer', 'refute', 'all' + tag) },
   }));
 }
 

@@ -6,6 +6,7 @@ const path = require('node:path');
 const catalogue = require('../scripts/lib/catalogue');
 const guides = require('../scripts/lib/guides');
 const wording = require('../scripts/lib/wording');
+const tierLib = require('../scripts/lib/tier');
 
 const ROOT = path.join(__dirname, '..');
 const NAMES = ['intake', 'discover', 'spec'];
@@ -83,6 +84,9 @@ test('intake: the idea never stands on a command line and arming needs no questi
   assert.ok(text.includes('Do not ask first'));
   assert.ok(text.includes('`forgectl intake set --depth deep`'));
   assert.ok(text.includes('Forge never fetches.'));
+  const shape = /--shape ([^ `]+)`/.exec(text);
+  assert.ok(shape, 'step 4 shows the shape syntax');
+  assert.strictEqual(tierLib.formatShape(tierLib.parseShape(shape[1])), shape[1], 'the shape example parses');
 });
 
 test('discover: read first, the data targets before any run, the limits per size, the playback', () => {
@@ -93,6 +97,8 @@ test('discover: read first, the data targets before any run, the limits per size
   assert.ok(text.includes('`forgectl targets confirm --accept "<name>" --decision D-nnn`'));
   assert.ok(text.includes('`forgectl brief scout --part <question>`'));
   assert.ok(text.includes('Forge never picks the winner of a conflict.'));
+  assert.ok(text.includes('Only when you find none: ask once here whether forge adds one.'));
+  assert.ok(!text.includes('no test project in the output of `forgectl facts`'));
   assert.ok(text.indexOf('`forgectl intake retier') < text.indexOf('`forgectl intake confirm`'));
 });
 
@@ -105,4 +111,9 @@ test('spec: lint, both checkers, the commit for size M and L, propose and stop',
   assert.ok(text.includes('The gate refuses documents that are not committed.'));
   assert.ok(text.includes('Never renumber.'));
   assert.ok(text.includes('After 3 rejections stop patching'));
+  const personal = text.split('\n').find((line) => line.includes('"Personal data and secrets"'));
+  assert.ok(personal.startsWith('7. Size M and L:'), 'the section is asked only where the template has it');
+  const template = (name) => fs.readFileSync(path.join(ROOT, 'templates', name), 'utf8');
+  assert.ok(template('spec.md').includes('## Personal data and secrets'));
+  assert.ok(!template('spec-s.md').includes('## Personal data and secrets'));
 });

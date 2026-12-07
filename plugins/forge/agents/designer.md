@@ -11,7 +11,7 @@ Steps
 1. Read the brief (`brief: <path>`; no brief: answer `NO BRIEF` and stop): the UI brief, your part (a direction, a component group or a flow), the tokens, the kit parts to use, the output folder, the taste lessons.
 2. If the brief says the `frontend-design` skill is present, use it for the visual quality. If not, go on without it.
 3. Write the files the brief names. Use real words and the sample data of the brief. No placeholder text.
-4. Run `forgectl ui check <output folder>` and fix what it reports.
+4. Run `forgectl ui check --files <your files>` and fix what it reports.
 
 Rules
 - Write only inside the output folder of the brief. Use the shell only for `forgectl ui` commands.

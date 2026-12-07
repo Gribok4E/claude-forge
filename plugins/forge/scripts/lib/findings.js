@@ -18,7 +18,7 @@ const PLACE = /[^\s:]+:\d+/;
 const CUT = { title: 100, evidence: 600, failing: 300, note: 300 };
 const MAX_DOC_DEPTH = 3;
 
-/** Test seam: a module set here is used in place of scripts/lib/<name>.js (quality, evidence, specdoc). */
+/** Test seam: a module set here is used in place of scripts/lib/<name>.js (quality, evidence, specdoc, verdict). */
 const deps = {};
 
 function fail(code, message, extra) {
@@ -241,6 +241,59 @@ function testPassed(ctx, finding) {
   return store.evidenceState(ctx, evidenceScope(finding)) === 'fresh';
 }
 
+function resultFilesIn(dir, depth) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    return [];
+  }
+  const out = [];
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory() && depth < 4) out.push(...resultFilesIn(full, depth + 1));
+    else if (entry.isFile() && /\.(trx|xml)$/i.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+function namesOf(test) {
+  const name = String(test.name || '');
+  const className = test.className ? String(test.className) : '';
+  return className ? [name, `${className} :: ${name}`, `${className}.${name}`] : [name];
+}
+
+/**
+ * Is a test of this name in the newest finished evidence run of the current tree: true, false, or null when no run with result files can tell.
+ * <remarks>Only the name is checked, not the outcome: a fix test may still be red before the next verify.</remarks>
+ */
+function testSeen(ctx, name) {
+  if (typeof name !== 'string' || name.trim() === '' || !ctx || !ctx.feature) return null;
+  const evidence = optional('evidence');
+  const verdict = optional('verdict');
+  if (!evidence || typeof evidence.list !== 'function' || !verdict || typeof verdict.readRun !== 'function') return null;
+  let records = [];
+  try {
+    records = evidence.list(ctx, { tree: ctx.live.tree(), finished: true });
+  } catch (err) {
+    return null;
+  }
+  for (const record of records) {
+    const files = resultFilesIn(path.join(ctx.feature.paths.evidence, String(record.run)), 0);
+    if (files.length === 0) continue;
+    let set;
+    try {
+      set = verdict.readRun(files, { pluginRoot: ctx.pluginRoot });
+    } catch (err) {
+      return null;
+    }
+    const tests = set && set.result && Array.isArray(set.result.tests) ? set.result.tests : [];
+    if (tests.length === 0) continue;
+    return tests.some((test) => namesOf(test).includes(name.trim()));
+  }
+  return null;
+}
+
 function isOpen(ctx, finding) {
   if (!finding.end) return true;
   if (finding.end !== 'fixed' || finding.severity === 'minor' || finding.closed.noTest) return false;
@@ -452,7 +505,10 @@ function sameSeries(data, scope, milestone, fix) {
   return scope !== 'fix' || data.fix === fix;
 }
 
-/** The state of the review loop and the stop rule: { round, max, open, fresh, lensesMissing, evidence, decision, next }. */
+/**
+ * The state of the review loop and the stop rule: { round, max, open, fresh, lensesMissing, evidence, decision, next }.
+ * <remarks>Branch and fix scope (C14): a round with a new valid blocker or major is not READY below the round limit; the next round reviews its fixes.</remarks>
+ */
 function roundState(ctx, options) {
   needFeature(ctx);
   const o = options || {};
@@ -478,7 +534,10 @@ function roundState(ctx, options) {
   const state = { round, max, open: openCount, fresh, lensesMissing, evidence, decision: 'CONTINUE', next: null, scope, milestone, fix };
   const before = eventsOf(ctx, 'review.checked')
     .filter((event) => event.data.round === round - 1 && sameSeries(event.data, scope, milestone, fix)).pop() || null;
+  const valid = tally(inScope.filter((finding) => !['duplicate', 'refuted'].includes(finding.end) && finding.round === round && sameSeries(finding, scope, milestone, fix)));
+  const newHeavy = scope === 'milestone' ? 0 : valid.blocker + valid.major;
   if (!last || lensesMissing.length > 0) state.decision = 'NONE';
+  else if (heavy === 0 && evidence === 'fresh' && newHeavy > 0 && round < max) state.next = `forgectl review-check pack --scope ${scope}`;
   else if (heavy === 0 && evidence === 'fresh') state.decision = 'READY';
   else if (heavy === 0 && (evidence === 'none' || evidence === 'stale')) state.next = verify;
   else if (round >= max) state.decision = 'ASK';
@@ -504,7 +563,7 @@ function extend(ctx, decision) {
 }
 
 module.exports = {
-  validate, validatePractices, add, verdict, close, list, open, practices, roundState, fingerprint, maxRounds,
+  validate, validatePractices, add, verdict, close, list, open, practices, roundState, fingerprint, maxRounds, testSeen,
   report, recordRound, extend, decisionAnswered, practiceIds, deps,
   SEVERITIES, SOURCES, VERDICTS, ENDS,
 };

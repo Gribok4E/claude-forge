@@ -279,8 +279,13 @@ function lintPersonal(spec, add) {
   if (spec.personal.length === 0 && !spec.personalNone) add('L17', 'Personal data and secrets', 'the section "Personal data and secrets" is empty: list the fields or write "none"');
 }
 
-function lintLog(decisions, computed, add, needMarker) {
-  if (needMarker && !decisions.hasMarker) add('L20', 'decisions', `decisions.md has no line ${specdoc.MARKERS.decisions}`);
+function logPlace(docs) {
+  return docs && docs.decisionsIn === 'spec' ? 'the part "Decisions" of spec.md' : 'decisions.md';
+}
+
+function lintLog(decisions, computed, add, docs) {
+  const place = logPlace(docs);
+  if (docs.decisionsIn === 'decisions' && !decisions.hasMarker) add('L20', 'decisions', `decisions.md has no line ${specdoc.MARKERS.decisions}`);
   for (const item of decisions.items) {
     if (item.bad) {
       add('L20', 'decisions', `bad line: "${item.bad}"`);
@@ -300,7 +305,7 @@ function lintLog(decisions, computed, add, needMarker) {
     if (item.f.picked === 'recommended' && !item.f.basis) add('L23', item.id, `${item.id}: "picked: recommended" needs "basis:" (an ID, path:line, the ticket, or "none")`);
     if (item.kind !== 'rule') continue;
     const want = computed[item.id] || 'unverified';
-    if (item.f.check !== want) add('L22', item.id, `${item.id}: decisions.md says "${item.f.check || ''}", computed from the cite records: "${want}". Change the text to "${want}".`);
+    if (item.f.check !== want) add('L22', item.id, `${item.id}: ${place} says "${item.f.check || ''}", computed from the cite records: "${want}". Change the text to "${want}".`);
     if (want === 'conflict') add('L22', item.id, `${item.id} has an open conflict between sources. Ask the user.`);
   }
 }
@@ -410,7 +415,7 @@ function lintSpec(options) {
   const touched = lintChanges(spec, rules, add);
   lintTables(spec, add);
   lintAbuse(spec, opts, touched, rules, add, uniq);
-  lintLog(decisions, opts.computed, add, opts.docs.decisionsIn === 'decisions');
+  lintLog(decisions, opts.computed, add, opts.docs);
   lintCoverage(decisions, coverageList(opts.coverageLines, opts.tier), add);
   lintOpen(spec, decisions, opts.gate, add);
   const due = lintRuns(opts, spec, touched, rules, add);
@@ -433,7 +438,7 @@ function lintDraft(docs) {
 function lintDecisions(options) {
   const opts = Object.assign({ tier: 'M', gate: 'spec', computed: {} }, options);
   const { problems, add } = collector();
-  lintLog(opts.docs.decisions, opts.computed, add, opts.docs.decisionsIn === 'decisions');
+  lintLog(opts.docs.decisions, opts.computed, add, opts.docs);
   lintCoverage(opts.docs.decisions, coverageList(opts.coverageLines, opts.tier), add);
   lintOpen(opts.docs.spec, opts.docs.decisions, opts.gate, add);
   return { problems };

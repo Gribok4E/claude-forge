@@ -34,7 +34,7 @@ function scanner(rows) {
 }
 
 function defStart(line) {
-  const m = /^\s*(?:#{1,6} |[-*] |\| ?)/.exec(line);
+  const m = /^\s*(?:#{1,6} |[-*] |\| ?|property )/.exec(line);
   return m ? m[0].length : -1;
 }
 

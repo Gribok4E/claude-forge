@@ -231,7 +231,10 @@ test('findings: fixed needs green', (t) => {
   passed.add('RefundTests.AC_004_2');
   state = findings.roundState(ctx);
   assert.deepStrictEqual(state.open, { blocker: 0, major: 0, minor: 0 });
-  assert.strictEqual(state.decision, 'READY');
+  assert.deepStrictEqual([state.decision, state.next], ['CONTINUE', 'forgectl review-check pack --scope branch'], 'new valid majors: the next round reviews the fixes (C14)');
+  startRound(ctx, 2);
+  findings.report(ctx, { lens: 'all', count: 0 });
+  assert.strictEqual(findings.roundState(ctx).decision, 'READY');
 
   delete findings.deps.evidence;
   findings.deps.evidence = null;
@@ -310,6 +313,24 @@ test('findings: stop rule', async (t) => {
     findings.extend(ctx, 'D-031');
     const state = findings.roundState(ctx);
     assert.deepStrictEqual([state.max, state.decision], [4, 'CONTINUE']);
+  });
+
+  await t.test('rule 2a: a new valid major keeps the branch loop open below the limit; milestone scope and the last round do not wait', (t1) => {
+    const { repo, ctx, passed } = setup(t1, { tier: 'S' });
+    startRound(ctx, 1);
+    findings.report(ctx, { lens: 'all', count: 1 });
+    fixed(ctx, repo, findings.add(ctx, good()).id, 'RefundTests.AC_004_2', passed);
+    green(ctx);
+    assert.deepStrictEqual([findings.roundState(ctx).decision, findings.roundState(ctx).max], ['CONTINUE', 2]);
+    startRound(ctx, 2);
+    findings.report(ctx, { lens: 'all', count: 1 });
+    fixed(ctx, repo, findings.add(ctx, good({ title: 'Other fault', line: 4 })).id, 'RefundTests.Other', passed);
+    assert.strictEqual(findings.roundState(ctx).decision, 'READY', 'round 2 of 2: no third round');
+    startRound(ctx, 1, { scope: 'milestone', milestone: 1 });
+    findings.report(ctx, { lens: 'all', count: 1 });
+    fixed(ctx, repo, findings.add(ctx, good({ title: 'Milestone fault', line: 5 })).id, 'RefundTests.M1', passed);
+    green(ctx, { scope: 'milestone', milestone: 1 });
+    assert.strictEqual(findings.roundState(ctx, { scope: 'milestone', milestone: 1 }).decision, 'READY', 'milestone review: one reviewer, no second round');
   });
 
   await t.test('rule 5: round 2 or later without progress: ASK', (t1) => {
@@ -391,4 +412,10 @@ test('findings: maxRounds and practice ids', (t) => {
   assert.deepStrictEqual(findings.practiceIds(ctx), ['P-one']);
   assert.deepStrictEqual(findings.validate(good({ refs: ['P-timeout'] }), ctx), ['finding 1: P-timeout is not in the documents of this feature and is no practice ID.']);
   assert.ok(fs.existsSync(ctx.feature.dir));
+});
+
+test('guide review: a missing-test finding gets an enabling card; tier S decisions go to spec.md', () => {
+  const text = fs.readFileSync(path.join(__dirname, '..', 'guides', 'review.md'), 'utf8');
+  assert.match(text, /A card with `covers: FD-nnn` needs one failing test\. A finding "missing test" on code that works: a card with `enabling: T-nnn` \(the task that built the code\) and no `covers`\./);
+  assert.match(text, /a decision `D-nnn`: tiers M and L in `decisions\.md`, tier S in the part "Decisions" of `spec\.md`/);
 });

@@ -18,6 +18,7 @@ Steps
 Rules
 - Expected values come from the examples in the brief. If a criterion gives no value, do not choose one: list it under `Questions`.
 - Use only the contracts in the brief. Do not write product code.
+- A test file exists: add your tests to it. Do not change or remove its tests.
 - No skipped test, no retry, no sleep, no real host, no secret.
 - Run forge and git only as plain calls (`forgectl ...`, `git -C <dir> ...`). Do not write a manual test guide.
 

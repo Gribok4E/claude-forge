@@ -115,12 +115,12 @@ module.exports = {
     refuseFor(built, ['no-commit', 'detached', 'secret', 'diverged']);
     const file = writeText(ctx, built);
     record(ctx, mode, built);
-    const noRemote = problem(built, 'no-remote');
-    if (noRemote) throw refusal(1, noRemote.text);
     if (mode === 'body') {
       ctx.out.lines(built.body);
       return 0;
     }
+    const noRemote = problem(built, 'no-remote');
+    if (noRemote) throw refusal(1, noRemote.text);
     ctx.out.lines([readyLine(ctx), PUSH_HEAD, '  ' + built.pushCommand]);
     if (mode === 'update') ctx.out.lines(replyLines(ctx));
     else ctx.out.line('PR title: ' + built.title);

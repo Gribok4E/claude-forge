@@ -25,6 +25,10 @@ const AFTER_FINISH = [
   'Show the push command and the pull request text, each in one code block. Do not type the push command into the shell. Then stop.',
   'The full step: forgectl guide finish, step 13.',
 ];
+const AFTER_FIX = [
+  'Show the push command, the reply table and the pull request text, each in one code block. Do not type the push command into the shell. Never post a comment. Then stop.',
+  'The full step: forgectl guide fix, step 9.',
+];
 const QUIET_EVENTS = new Set(['cmd.run', 'check.mismatch', 'session.bound', 'forge.updated', 'ledger.repaired']);
 
 function oneLine(text) {
@@ -108,6 +112,8 @@ function tasksText(c) {
   const green = of('green');
   const red = of('red');
   const started = of('started');
+  const done = of('done');
+  if (done.length > 0) parts.push(`${done.length} done`);
   if (green.length > 0) parts.push(`${green.length} green`);
   if (red.length > 0) parts.push(`${red.length} red (${red.slice(0, 3).join(', ')}${red.length > 3 ? ', ...' : ''})`);
   if (started.length > 0) parts.push(`${started.length} started`);
@@ -222,6 +228,23 @@ function lostDocsLines(ctx) {
   }
 }
 
+/** The next step; in phase quick after a green quick check on a clean, committed tree it is the reviewer brief. */
+function nextOf(ctx, s) {
+  if (s.phase !== 'quick' || !ctx.feature) return s.next;
+  try {
+    const quick = require('./quick');
+    const round = quick.roundOf(ctx.feature.control);
+    if (!round.base) return s.next;
+    const last = storeOf().lastEvent(ctx, 'quick.checked', (event) => (event.data.round || 1) === round.n);
+    if (!last || last.data.ok !== true) return s.next;
+    const size = quick.measure(ctx);
+    if (size.uncommitted !== 0 || size.files === 0) return s.next;
+    return { who: 'claude', cmd: `forgectl brief reviewer --range ${round.base.slice(0, 12)}..HEAD, then report` };
+  } catch (err) {
+    return s.next;
+  }
+}
+
 /** The status block. At most 9 lines; options.all prints every check line and every card module line. */
 function statusLines(ctx, options) {
   if (!ctx.feature) {
@@ -241,7 +264,8 @@ function statusLines(ctx, options) {
   const checks = checkLines(ctx);
   const room = MAX_STATUS - lines.length - 1;
   lines.push(...(options && options.all ? (checks.length > 0 ? checks : ['check: none']) : fitChecks(checks, room)));
-  lines.push(`next (${s.next.who}): ${s.next.cmd}`);
+  const next = nextOf(ctx, s);
+  lines.push(`next (${next.who}): ${next.cmd}`);
   const extra = extraLines(ctx, 'status');
   return lines.concat(options && options.all ? extra : extra.slice(0, Math.max(0, MAX_STATUS - lines.length)));
 }
@@ -275,7 +299,7 @@ function lastEventsText(ctx) {
 }
 
 function currentTaskText(c) {
-  const ids = Object.keys(c.tasks || {}).filter((id) => c.tasks[id].state !== 'green');
+  const ids = Object.keys(c.tasks || {}).filter((id) => !['green', 'done'].includes(c.tasks[id].state));
   if (ids.length === 0) return 'current task: none';
   const id = ids[ids.length - 1];
   return `current task: ${id} (${c.tasks[id].state})`;
@@ -350,11 +374,10 @@ function limitLines(s) {
 
 function damagedCard(ctx, s, name) {
   const cmd = s.phase === 'damaged' ? s.next.cmd : ctx.lookup && ctx.lookup.error ? 'forgectl doctor --repair' : '/forge:doctor';
-  return [`forge: ${name} | record damaged | code locked`].concat(checkLines(ctx), [
-    cmd.startsWith('/') ? `The user types: ${cmd}` : cmd.startsWith('forgectl ') ? `Run: ${cmd}` : `The user runs: ${cmd}`,
-    ...(cmd === ADOPT_CMD ? [`First run: forgectl propose adopt ${name}`] : []),
-    'Stop here. Do not edit code.',
-  ]);
+  const steps = cmd.startsWith('forgectl propose adopt ')
+    ? [`Run: forgectl propose adopt ${name}`, `Then the user types: ${ADOPT_CMD}`]
+    : [cmd.startsWith('/') ? `The user types: ${cmd}` : cmd.startsWith('forgectl ') ? `Run: ${cmd}` : `The user runs: ${cmd}`];
+  return [`forge: ${name} | record damaged | code locked`].concat(checkLines(ctx), steps, ['Stop here. Do not edit code.']);
 }
 
 function waitingCard(ctx, s, name) {
@@ -376,10 +399,11 @@ function waitingCard(ctx, s, name) {
 function headLines(ctx, s, name) {
   const c = ctx.feature ? ctx.feature.control : null;
   const evidence = evidenceText(ctx, s);
+  const next = nextOf(ctx, s);
   return [
     `forge: ${name} | phase ${phaseText(s)} | ${c ? tierText(c) : `branch ${ctx.branch || '(detached)'}`}`,
     `${codeText(s)}${evidence ? ' | ' + evidence : ''} | hooks: ${hooksText(ctx)}`,
-    `next (${s.next.who}): ${s.next.cmd}`,
+    `next (${next.who}): ${next.cmd}`,
   ];
 }
 
@@ -405,6 +429,25 @@ function isSmall(ctx, s) {
   return Boolean(c) && c.tier === 'S' && (c.kind || 'feature') === 'feature' && s.phase !== 'done';
 }
 
+function openFixLines(ctx) {
+  if (!ctx.feature) return [];
+  const events = storeOf().events(ctx, { type: ['fix.opened', 'fix.closed'] });
+  const last = events[events.length - 1];
+  if (!last || last.type !== 'fix.opened') return [];
+  const n = last.data.n;
+  let open = [];
+  try {
+    open = require('./findings').list(ctx, { open: true, fix: n });
+  } catch (err) {
+    open = [];
+  }
+  const lines = [`fix F${n} is open (${last.data.kind || '?'}): follow forgectl guide fix. Every finding of the fix is closed before forgectl propose finish.`];
+  for (const f of open.slice(0, 5)) lines.push(cut(`open finding ${f.id} ${f.severity}: ${f.title}`, 240));
+  if (open.length > 5) lines.push(`and ${open.length - 5} more open findings of F${n}`);
+  if (open.length === 0) lines.push(`no finding of F${n} is recorded yet: record each one first (forgectl guide fix)`);
+  return lines;
+}
+
 function nextParts(ctx, options) {
   const s = ctx.state();
   const name = ctx.feature ? ctx.feature.name : 'no feature';
@@ -418,16 +461,18 @@ function nextParts(ctx, options) {
     if (change.length > 0) return only(lines.concat(change));
   }
   if (s.reopened || s.state === 'paused') return only(lines.concat('Stop here. Tell the user the lines above.'));
-  if (s.phase === 'done' && s.next.who === 'claude') return only(lines.concat(AFTER_FINISH));
+  if (s.phase === 'done' && s.next.who === 'claude') return only(lines.concat(/--update/.test(s.next.cmd) ? AFTER_FIX : AFTER_FINISH));
   const guide = guideOfPhase(s.phase, ctx.feature ? ctx.feature.control.kind : null);
   if (!guide) return only(lines);
-  lines.push(...lessonLines(ctx, s.phase, options), ...extraLines(ctx, 'next'));
+  const fix = s.phase === 'done' ? [] : openFixLines(ctx);
+  lines.push(...fix, ...lessonLines(ctx, s.phase, options), ...extraLines(ctx, 'next'));
   const head = lines.slice(0, MAX_NEXT);
-  const text = isSmall(ctx, s) ? smallLines(ctx, MAX_NEXT - head.length) : [];
+  let text = isSmall(ctx, s) ? smallLines(ctx, MAX_NEXT - head.length) : [];
+  if (fix.length > 0 && guide !== 'fix') text = text.concat(guideLines(ctx, 'fix', MAX_NEXT - head.length - text.length));
   return { head, guide: text.concat(guideLines(ctx, guide, MAX_NEXT - head.length - text.length)).slice(0, MAX_NEXT - head.length) };
 }
 
-/** The card of forgectl next. At most 150 lines. With a reopened gate it stops, or it shows the open change. Tier S gets the guide "small" before the guide of the phase. Throws ENOGUIDE (err.guide = name) when the guide of the phase is missing. options.lessons replaces lessons.match. */
+/** The card of forgectl next. At most 150 lines. With a reopened gate it stops, or it shows the open change. Tier S gets the guide "small" before the guide of the phase. An open fix adds its findings and the guide "fix" before the guide of the phase. Throws ENOGUIDE (err.guide = name) when the guide of the phase is missing. options.lessons replaces lessons.match. */
 function nextLines(ctx, options) {
   const parts = nextParts(ctx, options);
   return parts.head.concat(parts.guide);

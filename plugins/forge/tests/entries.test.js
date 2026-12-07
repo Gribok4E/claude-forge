@@ -298,6 +298,9 @@ test('fix: needs a text; names the kind from the first word or asks for it', () 
     '> CI the build is red',
     'First step: run `forgectl guide fix`',
   ]);
+  assert.strictEqual(call('fix', repo, 'bug: total() returns 0').lines[1], 'Kind: bug');
+  assert.strictEqual(call('fix', repo, 'CI, the build is red').lines[1], 'Kind: ci');
+  assert.strictEqual(call('fix', repo, 'bugs are here').lines[1], 'Kind: not named. Ask the user which one: ci, comments, bug.');
   assert.strictEqual(call('fix', repo, 'the export fails').lines[1], 'Kind: not named. Ask the user which one: ci, comments, bug.');
   assert.strictEqual(draftOf(repo, 'fix').text, 'the export fails');
 });

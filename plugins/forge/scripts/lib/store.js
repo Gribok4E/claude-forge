@@ -58,11 +58,11 @@ function copyState(controlRoot, feature, record) {
   if (!record.state) return;
   const current = registry.read(controlRoot);
   const main = registry.mainBranchOf(current, feature);
-  if (!main || current.branches[main].state === record.state) return;
+  if (!main || registry.row(current, main).state === record.state) return;
   registry.write(controlRoot, (reg) => {
     const branch = registry.mainBranchOf(reg, feature);
-    if (!branch || reg.branches[branch].state === record.state) return false;
-    reg.branches[branch].state = record.state;
+    if (!branch || registry.row(reg, branch).state === record.state) return false;
+    registry.row(reg, branch).state = record.state;
     return true;
   });
 }
@@ -138,17 +138,17 @@ function create(ctx, type, data) {
   const events = [makeEvent(ctx, type, d)];
   if (ctx.sessionId) events.push(makeEvent(ctx, 'session.bound', { session: ctx.sessionId }));
   const featurePaths = paths.featurePaths(ctx.controlRoot, d.feature);
-  const before = registry.read(ctx.controlRoot).branches[d.branch];
+  const before = registry.row(registry.read(ctx.controlRoot), d.branch);
   const replace = canReplace(type, before, d.feature, featurePaths);
   if (!replace && ledgerHasData(featurePaths)) throw fail('EEXISTS', `the feature "${d.feature}" already has a ledger`);
   registry.write(ctx.controlRoot, (reg) => {
-    const taken = reg.branches[d.branch];
+    const taken = registry.row(reg, d.branch);
     const main = registry.mainBranchOf(reg, d.feature);
     const sameRecord = replace && taken && taken.feature === d.feature && main === d.branch;
     const overQuick = Boolean(taken) && taken.kind === 'quick' && d.kind !== 'quick' && taken.feature !== d.feature;
     if (taken && !sameRecord && !overQuick) throw fail('EEXISTS', `the branch "${d.branch}" already has the feature "${taken.feature}"`);
     if (main && !sameRecord) throw fail('EEXISTS', `the feature "${d.feature}" already exists on branch "${main}"`);
-    reg.branches[d.branch] = { feature: d.feature, kind: d.kind, state: d.kind === 'quick' ? 'quick' : 'armed', home: d.home, since: events[0].t };
+    registry.setRow(reg, d.branch, { feature: d.feature, kind: d.kind, state: d.kind === 'quick' ? 'quick' : 'armed', home: d.home, since: events[0].t });
   });
   try {
     if (replace) setAside(featurePaths, ctx.now());
@@ -158,7 +158,7 @@ function create(ctx, type, data) {
   } catch (err) {
     if (!replace) {
       registry.write(ctx.controlRoot, (reg) => {
-        if (before && before.kind === 'quick') reg.branches[d.branch] = before;
+        if (before && before.kind === 'quick') registry.setRow(reg, d.branch, before);
         else delete reg.branches[d.branch];
       });
     }
@@ -307,9 +307,9 @@ function movedFeature(ctx) {
 
 function moveRecord(controlRoot, from, to) {
   registry.write(controlRoot, (reg) => {
-    if (reg.branches[to]) throw fail('EEXISTS', `the branch "${to}" already has the feature "${reg.branches[to].feature}"`);
-    if (!reg.branches[from]) throw fail('ENOFEATURE', `the branch "${from}" has no record`);
-    reg.branches[to] = reg.branches[from];
+    if (registry.row(reg, to)) throw fail('EEXISTS', `the branch "${to}" already has the feature "${registry.row(reg, to).feature}"`);
+    if (!registry.row(reg, from)) throw fail('ENOFEATURE', `the branch "${from}" has no record`);
+    registry.setRow(reg, to, registry.row(reg, from));
     delete reg.branches[from];
     for (const name of Object.keys(reg.branches)) {
       if (reg.branches[name].kind === 'child' && reg.branches[name].parent === from) reg.branches[name].parent = to;
@@ -340,11 +340,11 @@ function rebranch(ctx, to) {
 function addChild(ctx, branch) {
   const feature = needFeature(ctx);
   registry.write(ctx.controlRoot, (reg) => {
-    const taken = reg.branches[branch];
+    const taken = registry.row(reg, branch);
     if (taken && !(taken.kind === 'child' && taken.feature === feature.name)) {
       throw fail('EEXISTS', `the branch "${branch}" already has the feature "${taken.feature}"`);
     }
-    reg.branches[branch] = { feature: feature.name, kind: 'child', state: 'armed', parent: ctx.lookup.recordBranch, since: ctx.now().toISOString() };
+    registry.setRow(reg, branch, { feature: feature.name, kind: 'child', state: 'armed', parent: ctx.lookup.recordBranch, since: ctx.now().toISOString() });
   });
   return true;
 }
@@ -353,7 +353,7 @@ function addChild(ctx, branch) {
 function removeChild(ctx, branch) {
   const feature = needFeature(ctx);
   registry.write(ctx.controlRoot, (reg) => {
-    const record = reg.branches[branch];
+    const record = registry.row(reg, branch);
     if (!record || record.kind !== 'child' || record.feature !== feature.name) return false;
     delete reg.branches[branch];
     return true;
