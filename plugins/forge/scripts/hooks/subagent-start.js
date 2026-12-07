@@ -5,6 +5,7 @@ const roles = require('../lib/roles');
 const MAX_CHARS = 1500;
 const MAX_LESSONS = 5;
 const CALLS = 'Use single forgectl calls and git -C <dir>; never cd && command.';
+const TASK_CARD = 'Task card: read the file of the `brief:` line in your prompt. The main session made it with forgectl brief builder --task <T>; you may not run brief.';
 const LOCK_WHY = {
   damaged: 'the control record is damaged',
   newer: 'the control record was written by a newer forge',
@@ -37,7 +38,7 @@ function gateLine(ctx, role) {
 function pointer(role) {
   const cli = roles.cliAllowed(role) || [];
   if (cli.length === 0) return '';
-  return role === 'builder' ? `Task card: forgectl brief builder --task <T-id from your prompt>. ${CALLS}` : CALLS;
+  return role === 'builder' ? `${TASK_CARD} ${CALLS}` : CALLS;
 }
 
 function lessonText(h, ctx, role, load) {
@@ -85,4 +86,4 @@ function run(h, load) {
   return text === '' ? h.out.pass() : h.out.context('SubagentStart', text);
 }
 
-module.exports = { blocking: false, scope: 'armed', run, build, gateLine, pointer, MAX_CHARS };
+module.exports = { blocking: false, scope: 'armed', run, build, gateLine, pointer, MAX_CHARS, TASK_CARD };

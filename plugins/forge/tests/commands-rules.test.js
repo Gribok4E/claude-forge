@@ -385,6 +385,11 @@ test('brief: modes by gate, the attack folder in tests mode, paper without a fea
   assert.match(tests.sections.inputs.join('\n'), /Attack test folder: tests\/attack\/\./);
   assert.match(tests.sections.inputs.join('\n'), /- AB-003 replay \(careless-user\)/);
   assert.ok(!/^Read only/.test(tests.sections.limits[0]));
+  assert.ok(!/_kit/.test(tests.sections.inputs.join('\n')), 'no UI: no preview route line');
+  ctx.feature.control.ui = true;
+  assert.match(brief.build(ctx, { gate: 'finish' }).sections.inputs.join('\n'), /routes \/_kit and \/_cells: one test PROBE-ui-preview .* 404 for both/);
+  assert.ok(!/_kit/.test(brief.build(ctx, { gate: 'spec' }).sections.inputs.join('\n')));
+  ctx.feature.control.ui = false;
   assert.throws(() => brief.build(ctx, { mode: 'nope' }), { exit: 2 });
   const bare = helper.ctxFor(repo, { cwd: repo.top });
   const noFeature = Object.assign(Object.create(Object.getPrototypeOf(bare)), bare, { feature: null });

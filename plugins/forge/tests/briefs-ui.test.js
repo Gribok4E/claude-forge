@@ -103,6 +103,43 @@ test('briefs-ui: every mode of the reviewer', (t) => {
   assert.ok(linesOf(reviewer.build(w.ctx, {})).join('\n').includes('findings-review-1.txt'), 'default: mode review, packet 1');
 });
 
+test('briefs-ui: walk per role, right-to-left run and refute of the whole round', (t) => {
+  const w = makeWorld(t);
+  assert.deepStrictEqual(reviewer.DEEP_MODES, ['rtl']);
+  assert.deepStrictEqual(reviewer.partOf('2 role:clerk'), { k: 2, all: false, role: 'clerk' });
+  assert.deepStrictEqual(reviewer.partOf('role:Back.Office packet-3'), { k: 3, all: false, role: 'Back.Office' });
+  assert.deepStrictEqual(reviewer.partOf('all'), { k: 1, all: true, role: null });
+  assert.deepStrictEqual(reviewer.partOf('2 role:../x'), { k: 2, all: false, role: null }, 'a role id with a path part is dropped');
+  assert.deepStrictEqual(reviewer.partOf(null), { k: 1, all: false, role: null });
+  const text = (mode, part) => {
+    const brief = reviewer.build(w.ctx, { mode, part });
+    checkShape(brief, mode);
+    return linesOf(brief).join('\n');
+  };
+  const clerk = text('walk', '2 role:clerk');
+  assert.ok(clerk.includes('Walk only as the role "clerk"'));
+  assert.ok(clerk.includes('docs/inv/ui/review/round-1/packet-2/') && clerk.includes('Write only the output file: docs/inv/ui/review/round-1/findings-walk-2-clerk.txt'));
+  assert.ok(text('walk', '2 role:Back.Office').includes('findings-walk-2-back-office.txt'), 'the file name fits the write limit of the reviewer');
+  assert.ok(!text('walk', '2').includes('Walk only as the role') && text('walk', '2').includes('findings-walk-2.txt'));
+  assert.ok(!text('review', '2 role:clerk').includes('clerk'), 'only mode walk takes a role');
+  const rtl = text('rtl', '2');
+  assert.ok(rtl.includes('dir="rtl"') && rtl.includes('right-to-left look not judged'));
+  assert.ok(rtl.includes('docs/inv/ui/review/round-1/packet-2/') && rtl.includes('findings-rtl-2.txt') && !rtl.includes('findings.json'));
+  const all = text('refute', 'all');
+  assert.ok(all.includes('Packet folders: docs/inv/ui/review/round-1/packet-<n>/ (every packet of round 1).'));
+  assert.ok(all.includes('Take all blocker and major rows.') && !all.includes('of this packet'));
+  assert.ok(all.includes('Read only the packet folders of this round and that findings file.'));
+  assert.ok(all.includes('Write only the output file: docs/inv/ui/review/round-1/findings-refute-all.txt'));
+  assert.ok(!text('review', 'all').includes('findings-review-all'), 'only mode refute takes the whole round');
+  const uiRole = require('../scripts/lib/ui-role');
+  for (const name of ['findings-walk-2-clerk.txt', 'findings-walk-2-back-office.txt', 'findings-rtl-2.txt', 'findings-refute-all.txt']) {
+    assert.strictEqual(uiRole.writeCheck({ role: 'ui-reviewer', relPath: 'ui/review/round-1/' + name, ui: { step: 'U6' } }).ok, true, name);
+  }
+  assert.throws(() => reviewer.build(w.ctx, { mode: 'ltr' }), { code: 'EUIMODE', message: 'forgectl brief: ui-reviewer has no mode "ltr". Modes: review, rank, walk, refute, compare, final, rtl' });
+  const made = require('../scripts/commands/brief').compose(w.ctx, { role: 'ui-reviewer', mode: 'rtl', part: '1', task: null, gate: null, range: null, inline: false });
+  assert.match(made.textFor('ui-reviewer-1'), /Role: ui-reviewer\. Mode: rtl\./);
+});
+
 test('briefs-ui: the UI lens of a review round answers with a lens file for review-check', (t) => {
   const w = makeWorld(t);
   const plain = reviewer.build(w.ctx, { mode: 'final' });

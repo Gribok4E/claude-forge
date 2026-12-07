@@ -34,13 +34,13 @@ function designLint(ctx, options) {
   };
 }
 
-/** The recipe of the feature for the quality profile, or null: control.extra.recipe, else a stack name. */
+/**
+ * The recipe of the feature for the quality profile, or null.
+ * @remarks quality.recipeName picks the name: extra.recipe, a stack name, the first stack tag that a recipe lists, else "generic".
+ */
 function recipeOf(ctx, quality) {
-  const extra = ctx.feature.control.extra || {};
-  const name = [extra.recipe, extra.stack].find((value) => typeof value === 'string' && value !== '');
-  if (!name) return null;
   try {
-    return quality.recipe(ctx.pluginRoot, name);
+    return quality.recipe(ctx.pluginRoot, quality.recipeName(ctx.feature.control, ctx.pluginRoot));
   } catch (err) {
     return null;
   }

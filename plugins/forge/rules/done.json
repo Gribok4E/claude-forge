@@ -122,6 +122,14 @@
     {"id": 30, "key": "workspace-clean", "title": "The workspace is clean after finish: no leftover of forge", "mechanical": true,
      "tiers": {"S": "yes", "M": "yes", "L": "yes"}, "when": ["after-finish"],
      "proof": [{"event": "clean.ran", "need": "any", "bind": "none", "expect": {"unknown": 0}}],
-     "skipWhen": [], "notVerifiedWhen": [], "stage": 1}
+     "skipWhen": [], "notVerifiedWhen": [], "stage": 1},
+    {"id": 31, "key": "ui-parity", "title": "The built screens match the approved UI flows", "mechanical": true,
+     "tiers": {"S": "has-ui", "M": "has-ui", "L": "has-ui"}, "when": ["milestone"],
+     "proof": [{"event": "ui.parity-recorded"}],
+     "skipWhen": [], "notVerifiedWhen": [], "stage": 3},
+    {"id": 32, "key": "ui-sabotage", "title": "The UI compare finds every planted change", "mechanical": true,
+     "tiers": {"S": "has-ui", "M": "has-ui", "L": "has-ui"}, "when": ["milestone"],
+     "proof": [{"event": "ui.parity-recorded", "has": ["sabotage"]}],
+     "skipWhen": [], "notVerifiedWhen": [], "stage": 3}
   ]
 }

@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const COUNT = 30;
+const COUNT = 32;
 const TIERS = ['S', 'M', 'L'];
 const MODES = ['yes', 'touched', 'report'];
 const WHEN = /^(gates|task|commit|milestone|finish|after-finish|attack-run|spec|design|plan|(first|change|milestone):[a-z0-9-]+)$/;
@@ -47,6 +47,7 @@ function checkProof(item, part, conditions) {
   if (part.when !== undefined && !isList(part.when, (token) => WHEN.test(token))) throw fail(`${where} ${part.event} has an unknown "when"`);
   if (part.if !== undefined && !isList(part.if, (key) => conditions.includes(key))) throw fail(`${where} ${part.event} has an unknown condition`);
   if (part.stage !== undefined && !isStage(part.stage)) throw fail(`${where} ${part.event} has a bad stage`);
+  if (part.has !== undefined && !isList(part.has, (name) => typeof name === 'string' && name !== '')) throw fail(`${where} ${part.event}: "has" must be a list of field names`);
   for (const name of ['where', 'expect']) {
     if (part[name] !== undefined && !isPlain(part[name])) throw fail(`${where} ${part.event}: "${name}" must be an object`);
   }
@@ -148,10 +149,11 @@ function dataOf(event) {
   return isPlain(event.data) ? event.data : event;
 }
 
-function latest(events, type, where) {
+function latest(events, type, where, has) {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     if (events[i].type !== type) continue;
     const data = dataOf(events[i]);
+    if ((has || []).some((key) => data[key] === undefined || data[key] === null)) continue;
     if (Object.keys(where || {}).every((key) => data[key] === where[key])) return data;
   }
   return null;
@@ -209,8 +211,9 @@ function partState(item, part, events, opts) {
   if (typeof opts.stage === 'number' && stage > opts.stage) return { state: 'not-verified', reason: `not verified (forge stage ${stage})` };
   if (part.rule === 'weakened-covered') return weakenedCovered(events);
   if (part.rule === 'each-gate') return eachGate(events, opts);
-  const scope = part.where ? ' with ' + Object.keys(part.where).map((key) => `${key} ${part.where[key]}`).join(', ') : '';
-  const data = latest(events, part.event, part.where);
+  const filters = Object.keys(part.where || {}).map((key) => `${key} ${part.where[key]}`).concat((part.has || []).map((key) => `a value for ${key}`));
+  const scope = filters.length > 0 ? ' with ' + filters.join(', ') : '';
+  const data = latest(events, part.event, part.where, part.has);
   if (!data && part.missing === 'not-verified') return { state: 'not-verified', reason: `no ${part.event}${scope}: the check did not measure` };
   if (!data) return { state: 'open', reason: `no ${part.event}${scope}` };
   if (data.mode === 'none' || data.result === 'skipped' || data.notVerified === true) {
@@ -234,6 +237,7 @@ function applies(part, opts) {
  * options: { tree, approvedHashes } and, when known, { tier, gate, facts, stage, gates, approvedGates, protectedHash }.
  * stage is the built stage of forge: a proof of a later stage is "not verified". The worst part gives the state.
  * A proof part with "missing": "not-verified" is "not verified" while its event does not exist (the check writes no event when it cannot measure).
+ * A proof part with "has": [field] reads the latest event that holds a value for each field.
  */
 function proofDetail(item, events, options) {
   const opts = options || {};

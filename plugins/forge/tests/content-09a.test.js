@@ -94,6 +94,17 @@ test('recipes: every verb of the launcher contract stands in the verb table', ()
   }
 });
 
+test('recipes: section 7 says that the product test configuration sets ATTACK_DB_NAME, not forge', () => {
+  const attack = fs.readFileSync(path.join(ROOT, 'scripts', 'lib', 'attack.js'), 'utf8');
+  assert.doesNotMatch(attack, /ATTACK_DB_NAME\s*:/, 'attack.runEnv must not set ATTACK_DB_NAME');
+  for (const name of RECIPES) {
+    const part = section(recipe(name), '## 7 Tests and result files');
+    assert.match(part, /test configuration of the product sets \`ATTACK_DB_NAME\` from its own connection string/, name);
+    assert.match(part, /Forge and the launcher never set it/, name);
+  }
+  assert.doesNotMatch(read('templates', 'launcher', 'dev.mjs'), /ATTACK_DB_NAME/);
+});
+
 test('recipes: stack files publish on 127.0.0.1 with a port variable, pin every tag and hold no password', () => {
   for (const name of ['dotnet-sqlserver', 'ts-node-react']) {
     const blocks = yamlBlocks(recipe(name));

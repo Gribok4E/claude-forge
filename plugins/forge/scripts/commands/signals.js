@@ -10,6 +10,14 @@ function refusal(exit, text) {
   return Object.assign(new Error(text), { exit });
 }
 
+function treeOf(ctx) {
+  try {
+    return ctx.live.tree() || null;
+  } catch (err) {
+    return null;
+  }
+}
+
 function usage() {
   return refusal(2, 'forgectl signals: usage: ' + USAGE);
 }
@@ -49,7 +57,7 @@ function lint(ctx, argv) {
     ctx.out.line(` ${item.level === 'warn' ? 'warning' : 'red'} ${where} ${item.text}`);
   }
   if (all.length > MAX_PROBLEMS) ctx.out.line(` ... and ${all.length - MAX_PROBLEMS} more`);
-  ctx.append('signals.linted', { ok: result.ok, gate, result: result.ok ? 'green' : 'red', problems: count, warnings: result.warnings.length });
+  ctx.append('signals.linted', { ok: result.ok, tree: treeOf(ctx), gate, result: result.ok ? 'green' : 'red', problems: count, warnings: result.warnings.length });
   return result.ok ? 0 : 1;
 }
 
@@ -101,7 +109,7 @@ async function trace(ctx, argv) {
     if (err.code !== 'ENOTAP') throw err;
     throw refusal(1, `signals trace: the tap file ${shown} does not exist.`);
   }
-  const data = { ok: result.found && result.missingServices.length === 0, spans: result.spans.length, logs: result.logs.length, missing: result.missingServices };
+  const data = { ok: result.found && result.missingServices.length === 0, tree: treeOf(ctx), spans: result.spans.length, logs: result.logs.length, missing: result.missingServices };
   ctx.append('signals.traced', data);
   if (!result.found) {
     ctx.out.line(`signals trace: no span with this id in ${shown}.`);

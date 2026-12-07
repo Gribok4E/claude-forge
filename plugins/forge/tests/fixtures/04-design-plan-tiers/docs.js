@@ -36,6 +36,17 @@ Export invoices as a file.
 ## Coverage
 
 - goal: answered (D-001)
+- actors: answered (D-001)
+- main-flow: answered (D-001)
+- states: not relevant (an export has no state)
+- data-lifecycle: answered (D-006)
+- errors: answered (D-001)
+- limits: not relevant (no limit in this feature)
+- time-money: not relevant (the export only reads)
+- existing-data: answered (D-010)
+- integrations: not relevant (no other system)
+- rollout: answered (D-010)
+- out-of-scope: answered (D-001)
 
 ## Log
 
@@ -44,7 +55,7 @@ Export invoices as a file.
   picked: recommended; basis: none; check: n/a; carrier: R-001
 - D-006 rule decided 2026-12-02 round-2
   Q: Where is an export stored? A: In a table.
-  picked: other; topic: storage; basis: none; check: n/a; carrier: R-001
+  picked: other; topic: storage; basis: none; check: unverified; carrier: R-001
 - D-008 default decided 2026-12-02 gate-design
   Q: Which file name? A: export-<date>.csv
   picked: default; topic: file-name; basis: none; check: n/a; carrier: R-001
@@ -63,6 +74,18 @@ An accountant can export the invoices of a month, so that the tax office gets a 
 
 Shape: features=1, areas=1, data=additive, contract=new, component=no, ui=none, routes=yes
 
+## Goals
+
+- The tax office gets the invoices of a month as one file.
+
+## Non-goals
+
+- no export as PDF
+
+## Users
+
+- accountant: exports the invoices of the own tenant
+
 ## Requirements
 
 ### R-001 Export as CSV
@@ -74,7 +97,7 @@ Signals: ok=export.done; fail=export.failed
 
 ### R-002 Filter by customer
 source: D-001
-user-visible: yes
+user-visible: no
 Signals: none (same events)
 - AC-002.1: Given a customer filter, when the accountant exports, then the file holds only that customer.
 - AC-002.2 [manual: needs a real printer]: Given a printed export, when it is read, then the totals are readable.
@@ -87,6 +110,10 @@ Signals: none (same events)
 
 no table: BR-001 (a fact without conditions)
 
+## State machines
+
+none
+
 ## Abuse cases
 
 | id | category | actor | case | touches | ends as |
@@ -98,6 +125,10 @@ n/a: limit-bypass (no limit in this feature)
 n/a: time (no deadline in this feature)
 n/a: reversal (nothing to undo)
 n/a: audit-gap (the request log names the user)
+
+## Personal data and secrets
+
+none
 
 ## Assumptions
 
@@ -342,12 +373,15 @@ Round VAT per line.
 ### Coverage
 
 - goal: answered (D-001)
+- main-flow: answered (D-001)
+- errors: answered (D-001)
+- out-of-scope: not relevant (one rounding rule)
 
 ### Log
 
 - D-001 rule decided 2026-12-06 round-1
   Q: How is VAT rounded? A: Per line, half up.
-  picked: recommended; basis: none; check: n/a; carrier: R-001
+  picked: recommended; basis: none; check: unverified; carrier: R-001
 
 ## Plan
 

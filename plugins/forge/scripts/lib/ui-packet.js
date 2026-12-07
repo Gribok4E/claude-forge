@@ -481,8 +481,8 @@ function checkFindings(ctx, round) {
   const cells = cellsOf(ctx);
   const canary = readJson(path.join(d.control, 'rounds', String(round), 'canary.json')) || {};
   const rankMap = readJson(path.join(d.control, 'rounds', String(round), 'rank.json')) || {};
-  const files = listFiles(roundDir).map((name) => /^findings-([a-z]+)-(\d+)\.txt$/.exec(name)).filter(Boolean)
-    .map((m) => ({ name: m[0], mode: m[1], k: Number(m[2]) })).sort((a, b) => (a.mode === 'refute') - (b.mode === 'refute') || a.name.localeCompare(b.name));
+  const files = listFiles(roundDir).map((name) => /^findings-([a-z]+)-(\d+|all)(?:-[a-z0-9-]+)?\.txt$/.exec(name)).filter(Boolean)
+    .filter((m) => m[2] !== 'all' || m[1] === 'refute').map((m) => ({ name: m[0], mode: m[1], k: m[2] === 'all' ? 0 : Number(m[2]) })).sort((a, b) => (a.mode === 'refute') - (b.mode === 'refute') || a.name.localeCompare(b.name));
   const result = { round, raised: 0, kept: 0, dropped: 0, canary: {}, missed: [], noFile: [], findings: [], drops: [], rank: [] };
   const found = {};
   const reviewed = new Set();

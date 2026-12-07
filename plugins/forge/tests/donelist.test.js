@@ -29,10 +29,10 @@ function withList(change, fn) {
   }
 }
 
-test('donelist: schema: 30 items with unique keys, ids 1 to 30 and known events', () => {
-  assert.strictEqual(LIST.length, 30);
-  assert.deepStrictEqual(LIST.map((item) => item.id), Array.from({ length: 30 }, (unused, i) => i + 1));
-  assert.strictEqual(new Set(LIST.map((item) => item.key)).size, 30);
+test('donelist: schema: 32 items with unique keys, ids 1 to 32 and known events', () => {
+  assert.strictEqual(LIST.length, 32);
+  assert.deepStrictEqual(LIST.map((item) => item.id), Array.from({ length: 32 }, (unused, i) => i + 1));
+  assert.strictEqual(new Set(LIST.map((item) => item.key)).size, 32);
   for (const item of LIST) {
     assert.ok(item.title.length > 0 && item.title.length <= 120, item.key);
     assert.ok(item.proof.length > 0, item.key);
@@ -40,6 +40,7 @@ test('donelist: schema: 30 items with unique keys, ids 1 to 30 and known events'
   }
   assert.strictEqual(LIST.filter((item) => !item.mechanical).length, 5);
   assert.strictEqual(LIST.filter((item) => item.stage === 1).length, 11);
+  assert.deepStrictEqual(LIST.filter((item) => item.stage === 3).map((item) => item.key), ['ui-parity', 'ui-sabotage']);
 });
 
 test('donelist: load refuses a broken file with EDONELIST', () => {
@@ -56,16 +57,18 @@ test('donelist: load refuses a broken file with EDONELIST', () => {
     (d) => { d.items[0].skipWhen = ['unknown-key']; },
     (d) => { d.items[4].tiers.S = { mode: 'yes', if: ['unknown-key'] }; },
     (d) => { d.items[2].id = 7; },
+    (d) => { d.items[31].proof[0].has = 'sabotage'; },
+    (d) => { d.items[31].proof[0].has = ['']; },
     () => '{ not json',
     () => '[]',
   ];
   for (const change of bad) withList(change, (root) => assert.throws(() => donelist.load(root), { code: 'EDONELIST' }, String(change)));
   assert.throws(() => donelist.load(path.join(os.tmpdir(), 'forge-no-such-plugin-root')), { code: 'EDONELIST' });
-  withList((d) => '\uFEFF' + JSON.stringify(d).replace(/\n/g, '\r\n'), (root) => assert.strictEqual(donelist.load(root).length, 30));
+  withList((d) => '\uFEFF' + JSON.stringify(d).replace(/\n/g, '\r\n'), (root) => assert.strictEqual(donelist.load(root).length, 32));
 });
 
 test('donelist: tier filter: S gets the small set', () => {
-  const none = { sensitive: false, 'startup-changed': false, 'has-launcher': false, service: false, 'has-alert-signal': false, 'has-matrix': false, 'stack-changed': false };
+  const none = { sensitive: false, 'startup-changed': false, 'has-launcher': false, service: false, 'has-alert-signal': false, 'has-matrix': false, 'stack-changed': false, 'has-ui': false };
   const s = donelist.itemsFor(LIST, { tier: 'S', depth: 'standard', facts: none });
   assert.deepStrictEqual(keysOf(s), [
     'ac-tests', 'red-before-green', 'rules-by-example', 'coverage-and-faults', 'signals', 'one-verify-line', 'clean-code',
@@ -78,9 +81,9 @@ test('donelist: tier filter: S gets the small set', () => {
   assert.strictEqual(mode('coverage-and-faults'), 'report');
   assert.strictEqual(mode('supply-chain-secrets'), 'report');
 
-  const all = { sensitive: true, 'startup-changed': true, 'has-launcher': true, service: true, 'has-alert-signal': true, 'has-matrix': true, 'stack-changed': true };
-  assert.strictEqual(donelist.itemsFor(LIST, { tier: 'M', depth: 'standard', facts: all }).length, 30);
-  assert.strictEqual(donelist.itemsFor(LIST, { tier: 'L', depth: 'deep', facts: all }).length, 30);
+  const all = { sensitive: true, 'startup-changed': true, 'has-launcher': true, service: true, 'has-alert-signal': true, 'has-matrix': true, 'stack-changed': true, 'has-ui': true };
+  assert.strictEqual(donelist.itemsFor(LIST, { tier: 'M', depth: 'standard', facts: all }).length, 32);
+  assert.strictEqual(donelist.itemsFor(LIST, { tier: 'L', depth: 'deep', facts: all }).length, 32);
   assert.ok(donelist.itemsFor(LIST, { tier: 'M', facts: all }).every((row) => row.mode === 'yes'));
   assert.deepStrictEqual(keysOf(donelist.itemsFor(LIST, { tier: 'quick', facts: none })), ['red-before-green', 'clean-code', 'supply-chain-secrets', 'review']);
   assert.throws(() => donelist.itemsFor(LIST, { tier: 'XL', facts: {} }), { code: 'EDONELIST' });
@@ -255,4 +258,33 @@ test('donelist: proofState: every gate of the tier is approved', () => {
 test('donelist: proofState: an item without a usable proof part is never proven', () => {
   const item = { id: 99, key: 'x', proof: [{ event: 'sabotage.run', tiers: ['M', 'L'] }], notVerifiedWhen: [], stage: 1 };
   assert.strictEqual(donelist.proofState(item, [], { tree: TREE, tier: 'S' }), 'not-verified');
+});
+
+test('donelist: the UI items join a milestone of a feature with a UI and read ui.parity-recorded', () => {
+  const at = (gate, tier, ui) => keysOf(donelist.itemsFor(LIST, { tier, facts: { 'has-ui': ui }, gate }));
+  for (const tier of ['S', 'M', 'L']) {
+    for (const key of ['ui-parity', 'ui-sabotage']) {
+      assert.ok(at('m1', tier, true).includes(key), `${tier} ${key}`);
+      assert.ok(!at('m1', tier, false).includes(key), `${tier} ${key} without a UI`);
+      assert.ok(!at('finish', tier, true).includes(key), `${tier} ${key} at finish`);
+    }
+  }
+  assert.ok(!at('m1', 'quick', true).includes('ui-parity'));
+
+  const opts = { tree: TREE, tier: 'M', stage: 3 };
+  const run = (data) => ev('ui.parity-recorded', Object.assign({ ok: true, tree: TREE, verdict: 'green', milestone: 1, sabotage: null }, data));
+  const parity = byKey('ui-parity');
+  assert.strictEqual(donelist.proofState(parity, [], opts), 'open');
+  assert.strictEqual(donelist.proofState(parity, [run({})], opts), 'proven');
+  assert.strictEqual(donelist.proofState(parity, [run({ ok: false, verdict: 'red' })], opts), 'open');
+  assert.strictEqual(donelist.proofState(parity, [run({ tree: 'other' })], opts), 'stale');
+  assert.strictEqual(donelist.proofState(parity, [run({})], Object.assign({}, opts, { stage: 2 })), 'not-verified');
+
+  const sabotage = byKey('ui-sabotage');
+  assert.strictEqual(donelist.proofState(sabotage, [run({})], opts), 'open', 'a run with no planted change is no proof');
+  assert.match(donelist.proofDetail(sabotage, [run({})], opts).parts[0].reason, /^no ui\.parity-recorded with a value for sabotage$/);
+  assert.strictEqual(donelist.proofState(sabotage, [run({ sabotage: '5/5' })], opts), 'proven');
+  assert.strictEqual(donelist.proofState(sabotage, [run({ sabotage: '5/5' }), run({})], opts), 'proven', 'a later plain run does not hide the sabotage run');
+  assert.strictEqual(donelist.proofState(sabotage, [run({ sabotage: '5/5' }), run({ ok: false, verdict: 'red', sabotage: '3/5' })], opts), 'open');
+  assert.strictEqual(donelist.proofState(sabotage, [run({ sabotage: '5/5', tree: 'other' }), run({})], opts), 'stale');
 });

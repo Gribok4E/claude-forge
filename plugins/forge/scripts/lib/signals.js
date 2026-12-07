@@ -820,7 +820,7 @@ function finishObserve(ctx, record, counts) {
   const file = saveRecord(ctx, 'signals-observe', record);
   ctx.append('signals.observed', {
     ok: record.result !== 'red', result: record.result, tree: record.tree, milestone: milestoneNumber(record.milestone),
-    seen: counts.seen, skipped: counts.skipped, markerHits: record.markers.length, record: file,
+    seen: counts.seen, skipped: counts.skipped, markerHits: record.markers.length, leaks: record.markers.length, record: file,
   });
   return Object.assign(record, { record: file });
 }

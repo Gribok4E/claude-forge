@@ -164,6 +164,7 @@ function testsBrief(ctx, result) {
     : `Attack test folder: ${folder}/. Use the harness that is there (guard, matrix test, race helper, probe runner).`);
   inputs.push(routes.length > 0 ? 'New operations since the last milestone: ' + routes.slice(0, MAX_LIST).join(', ') : 'New operations since the last milestone: none are recorded.');
   if (open.length > 0) inputs.push('Abuse rows of the spec (each needs a test or is already a rule row):', ...open);
+  if (ctx.feature.control.ui === true) inputs.push('Dev-only UI routes /_kit and /_cells: one test PROBE-ui-preview proves that a production start answers 404 for both.');
   return {
     task: [
       `Write attack tests for the feature "${ctx.feature.name}". One test per abuse case. A test fails when the product lets the attack pass.`,

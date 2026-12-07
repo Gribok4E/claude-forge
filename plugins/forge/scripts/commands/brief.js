@@ -27,6 +27,8 @@ const LESSONS_MAX = 5;
 const SECTIONS = ['task', 'inputs', 'limits', 'lessons', 'output'];
 const DEFAULT_HEADINGS = ['# Brief <id>', '## Task', '## Inputs', '## Limits', '## Lessons', '## Output'];
 const INLINE_MARK = 'brief: inline, the text follows';
+const NO_FEATURE_MODE = { attacker: 'paper' };
+const NO_FEATURE = 'No forge feature on this branch.';
 
 function refusal(exit, text) {
   return Object.assign(new Error(text), { exit });
@@ -172,9 +174,22 @@ function baseOf(ctx, row, result) {
   return sha;
 }
 
+/** The mode a role may use on a branch with no feature, or a refusal. Only a mode of NO_FEATURE_MODE passes. */
+function modeWithoutFeature(args) {
+  const mode = Object.prototype.hasOwnProperty.call(NO_FEATURE_MODE, args.role) ? NO_FEATURE_MODE[args.role] : null;
+  if (mode === null) throw refusal(1, NO_FEATURE);
+  if (args.mode !== null && args.mode !== undefined && args.mode !== mode) {
+    throw refusal(1, `${NO_FEATURE} Without a feature the role "${args.role}" has only the mode "${mode}".`);
+  }
+  const scope = SCOPES.find((name) => name !== 'part' && args[name] !== null && args[name] !== undefined);
+  if (scope) throw refusal(1, `${NO_FEATURE} --${scope} needs a feature.`);
+  return mode;
+}
+
 /**
- * Build the brief of a role without writing it: { role, agent, mode, base, sections, lineCount, limit, textFor(id) }.
+ * Build the brief of a role without writing it: { role, agent, mode, base, sections, lineCount, limit, stored, textFor(id) }.
  * Throws a refusal (exit 1) for a missing module, a role that cannot be mapped and a brief over the line limit.
+ * @remarks On a branch with no feature only a mode of NO_FEATURE_MODE is built. Its `stored` is false: the caller prints it and writes no file and no event.
  */
 function compose(ctx, args) {
   const cat = catalogue.load(ctx.pluginRoot);
@@ -182,16 +197,17 @@ function compose(ctx, args) {
   if (!NAME.test(args.role) || !row) {
     throw refusal(2, `forgectl brief: unknown role "${args.role}". Roles: ${cat.agents.map((item) => item.name).join(', ')}`);
   }
-  if (!ctx.feature) throw refusal(1, 'No forge feature on this branch.');
+  const stored = Boolean(ctx.feature);
+  const askedMode = stored ? args.mode : modeWithoutFeature(args);
   const mod = loadModule(ctx, args.role);
   const agent = agentOf(cat, args.role, ctx.config);
-  const given = { task: args.task, gate: args.gate, range: args.range, part: args.part, mode: args.mode, inline: args.inline };
+  const given = { task: args.task, gate: args.gate, range: args.range, part: args.part, mode: askedMode, inline: args.inline };
   for (const key of EXTRA) {
     if (args[key] !== null && args[key] !== undefined) given[key] = args[key];
   }
   const result = mod.build(ctx, given);
   if (!isObject(result) || !isObject(result.sections)) throw fail('EBRIEF', `the brief module "${args.role}" returned no sections`);
-  const mode = typeof result.mode === 'string' && result.mode !== '' ? result.mode : args.mode || 'default';
+  const mode = typeof result.mode === 'string' && result.mode !== '' ? result.mode : askedMode || 'default';
   const sections = {
     task: [`Role: ${args.role}. Mode: ${mode}.`].concat(linesOf(result.sections.task, 'task')),
     inputs: linesOf(result.sections.inputs, 'inputs'),
@@ -203,8 +219,9 @@ function compose(ctx, args) {
   const limit = Number.isInteger(cat.budget && cat.budget.briefLines) ? cat.budget.briefLines : DEFAULT_LINES;
   const lineCount = render(headings, args.role + '-1', sections).length;
   if (lineCount > limit) throw refusal(1, `The brief is over ${limit} lines (${lineCount}). Narrow it: --task, --range or --part.`);
+  if (!stored && mode !== askedMode) throw refusal(1, NO_FEATURE);
   return {
-    role: args.role, agent: agent.type, mode, base: baseOf(ctx, row, result), sections, lineCount, limit,
+    role: args.role, agent: agent.type, mode, base: stored ? baseOf(ctx, row, result) : null, sections, lineCount, limit, stored,
     textFor: (id) => render(headings, id, sections).join('\n') + '\n',
   };
 }
@@ -248,9 +265,20 @@ function writeBrief(dir, brief) {
 
 // #endregion
 
+function printOnly(ctx, brief) {
+  const id = `${brief.role}-${brief.mode}`;
+  ctx.out.line(`brief ${id} | ${brief.lineCount} lines | not stored (no feature)`);
+  ctx.out.line('agent: ' + brief.agent);
+  ctx.out.line('prompt (copy it exactly):');
+  ctx.out.line(INLINE_MARK);
+  ctx.out.lines(brief.textFor(id).replace(/\n$/, '').split(/\r?\n/));
+  return 0;
+}
+
 function run(ctx, argv) {
   const args = parseArgs(argv);
   const brief = compose(ctx, args);
+  if (!brief.stored) return printOnly(ctx, brief);
   const written = writeBrief(path.join(ctx.feature.dir, 'briefs'), brief);
   ctx.append('brief.written', {
     id: written.id, role: brief.role, agent: brief.agent, lines: brief.lineCount, hash: hash.docHash(written.text), base: brief.base,

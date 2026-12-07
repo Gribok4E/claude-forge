@@ -127,7 +127,7 @@ The app serves the built React files. Fakes for external services are more servi
 ## 7 Tests and result files
 
 - Unit tests: Vitest. In-process telemetry tests use `InMemorySpanExporter` and `InMemoryMetricExporter`. The test name carries the `S-` ID.
-- e2e tests: Playwright Test. They read the base URL from the file named in `DEV_RUN_FILE`, never from a literal address.
+- e2e tests: Playwright Test. They read the base URL from the file named in `DEV_RUN_FILE`, never from a literal address. Attack tests: the test configuration of the product sets `ATTACK_DB_NAME` from its own connection string. Forge and the launcher never set it; forge gives the other `ATTACK_` variables from `.dev/run.json`.
 - Result files: `.dev/results/test/unit.xml` and `.dev/results/e2e/e2e.xml`. The trace probe writes `.dev/results/e2e/trace-probe.txt`.
 
 ## 8 Seed and privacy markers

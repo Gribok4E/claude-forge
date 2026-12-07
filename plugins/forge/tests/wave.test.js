@@ -227,7 +227,7 @@ test('wave: the hot files of the stack recipe come from hotFiles of its quality.
   assert.deepStrictEqual(wave.recipeHot(ctxOf('ts-node-react')), []);
   assert.deepStrictEqual(wave.recipeHot(ctxOf('no-such-recipe')), []);
   assert.deepStrictEqual(wave.recipeHot({ pluginRoot: root, feature: { control: {} } }), ['Makefile', '**/schema.sql']);
-  assert.deepStrictEqual(wave.recipeHot(ctxOf('../guides')), []);
+  assert.deepStrictEqual(wave.recipeHot(ctxOf('../guides')), ['Makefile', '**/schema.sql']);
 });
 
 test('wave: the hot files also hold the launcher files of the recipe table "Files to create"; extra.recipe wins over extra.stack', (t) => {
@@ -246,6 +246,15 @@ test('wave: the hot files also hold the launcher files of the recipe table "File
   assert.deepStrictEqual(wave.recipeHot(ctxOf({ stack: ['dotnet', 'docker'] })), ['dev', 'ops/**']);
   assert.deepStrictEqual(wave.recipeHot(ctxOf({ stack: 'own' })), ['compose.yaml']);
   assert.deepStrictEqual(wave.recipeHot(ctxOf({ recipe: 'own', stack: ['dotnet'] })), ['compose.yaml']);
+  put('tagged', [], ['| `global.json` | sdk |']);
+  fs.writeFileSync(path.join(root, 'recipes', 'tagged', 'quality.json'), JSON.stringify({ v: 1, stackTags: ['dotnet'], hotFiles: ['Directory.Packages.props'] }));
+  assert.deepStrictEqual(wave.recipeHot(ctxOf({ stack: ['docker', 'dotnet'] })), ['Directory.Packages.props', 'global.json']);
+  assert.deepStrictEqual(wave.recipeHot(ctxOf({ stack: ['docker'] })), ['dev', 'ops/**']);
+  assert.deepStrictEqual(wave.recipeHot(ctxOf({ recipe: 'own', stack: ['dotnet'] })), ['compose.yaml']);
+  const quality = require('../scripts/lib/quality');
+  const realName = quality.recipeName({ extra: { stack: ['dotnet'] } });
+  const realTagged = wave.recipeHot({ feature: { control: { extra: { stack: ['dotnet'] } } } });
+  for (const glob of quality.recipe(undefined, realName).hotFiles || []) assert.ok(realTagged.includes(glob), glob);
   const real = wave.recipeHot({ feature: { control: { extra: { stack: 'ts-node-react' } } } });
   assert.ok(real.includes('compose.yaml') && real.includes('dev'), real.join(', '));
 });

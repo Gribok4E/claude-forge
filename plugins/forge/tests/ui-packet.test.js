@@ -167,6 +167,23 @@ test('ui-packet: dropped finding, kept finding, canary found, refuted', async (t
   assert.strictEqual(packet.findings(w.ctx)[0].open, false, 'a changed cell closes its finding until the next review');
 });
 
+test('ui-packet: findings files of a walk per role, of the right-to-left run and of the refute of the whole round', async (t) => {
+  const w = world(t);
+  await packet.build(w.ctx, { round: 1 });
+  const row = (anchor, problem) => `major | SC-011?state=default&role=clerk#${anchor} | none | ${problem} | fix\n`;
+  fs.writeFileSync(path.join(w.roundDir, 'findings-walk-1-clerk.txt'), row('title', 'The title does not say where the user is'));
+  fs.writeFileSync(path.join(w.roundDir, 'findings-walk-1-back-office.txt'), row('save', 'Save gives no sign that it worked'));
+  fs.writeFileSync(path.join(w.roundDir, 'findings-rtl-1.txt'), row('total', 'The total stays on the left side'));
+  fs.writeFileSync(path.join(w.roundDir, 'findings-refute-all.txt'), row('save', 'REFUTED: a toast is in the cell') + row('title', 'STANDS: no heading names the list'));
+  fs.writeFileSync(path.join(w.roundDir, 'findings-review-all.txt'), row('title', 'Not a file name of a reviewer'));
+  const result = packet.checkFindings(w.ctx, 1);
+  assert.strictEqual(result.raised, 3);
+  assert.deepStrictEqual(result.findings.map((item) => [item.mode, item.packet, item.anchor, Boolean(item.refuted)]), [
+    ['rtl', 1, 'total', false], ['walk', 1, 'save', true], ['walk', 1, 'title', false],
+  ]);
+  assert.deepStrictEqual(result.noFile, []);
+});
+
 test('ui-packet: canary missed', async (t) => {
   const w = world(t);
   await packet.build(w.ctx, { round: 1 });

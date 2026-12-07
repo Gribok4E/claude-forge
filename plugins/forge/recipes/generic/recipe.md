@@ -115,7 +115,7 @@ Wrap an existing start command (ladder level 1 to 3) without changing it:
 ## 7 Tests and result files
 
 - Unit tests need no stack. Their result file goes to `.dev/results/test/`.
-- e2e tests read every target from the file named in `DEV_RUN_FILE`. Their result file goes to `.dev/results/e2e/`.
+- e2e tests read every target from the file named in `DEV_RUN_FILE`. Their result file goes to `.dev/results/e2e/`. Attack tests: the test configuration of the product sets `ATTACK_DB_NAME` from its own connection string. Forge and the launcher never set it; forge gives the other `ATTACK_` variables from `.dev/run.json`.
 - Formats: JUnit XML or TRX. A run with 0 tests is red.
 - No retries, no fixed sleep, no focus mark, no in-memory database.
 

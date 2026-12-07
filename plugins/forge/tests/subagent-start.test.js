@@ -33,7 +33,9 @@ test('builder while locked: role text, the lock fact with the missing gates, the
   assert.strictEqual(lines[0], roles.text('builder', harness.PLUGIN_ROOT));
   assert.ok(lines[0].startsWith('forge role builder. '));
   assert.strictEqual(lines[1], 'Gate: code is locked until the user approves: spec, design, plan.');
-  assert.strictEqual(lines[2], 'Task card: forgectl brief builder --task <T-id from your prompt>. Use single forgectl calls and git -C <dir>; never cd && command.');
+  assert.strictEqual(lines[2], 'Task card: read the file of the `brief:` line in your prompt. The main session made it with forgectl brief builder --task <T>; you may not run brief. Use single forgectl calls and git -C <dir>; never cd && command.');
+  assert.ok(lines[2].includes('forgectl brief builder --task <T>'), 'the pointer text of contracts section 6');
+  assert.ok(!roles.cliAllowed('builder').includes('brief'), 'contracts section 5: no role runs brief');
 });
 
 test('the lock fact follows the state: open, one gate left, changed document', () => {

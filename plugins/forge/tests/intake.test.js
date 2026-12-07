@@ -53,7 +53,7 @@ function line(result, key) {
   return result.lines.find((item) => item.startsWith(key)) || null;
 }
 
-const NO_PROGRAM = 'intake arm --item works on the branch of a program (tier L), in a checkout that forgectl wt add made for the item or, for a stacked start, on the branch of a feature of that program. This branch has none of them.';
+const NO_PROGRAM = 'intake arm --item works on the branch of a program (tier L), in a checkout that forgectl wt add made for the item or, for a stacked start, on the branch of a feature of that program. A branch with no forge record works only when the repository has exactly one program. This branch has none of them.';
 const ARM_BASE = { '--slug': SLUG, '--title': 'Invoice export', '--tier': 'S', '--depth': 'standard', '--shape': SHAPE_S, '--ticket': 'FIN-1234' };
 
 /** The arm call of the sample; a flag of the base list in extra replaces its value. */
@@ -521,7 +521,7 @@ test('arm --item in a feature checkout of forgectl wt add: the program comes fro
   assert.match(line(checkedRun, 'next'), / --item F-02$/);
   assert.strictEqual(line(run({ top: strayTop, root: repo.root }, ['check', '--shape', SHAPE_M, '--title', 'Invoices']), 'program'), null);
   assert.strictEqual(run(slot, armArgs([], itemBase)).err, 'The gate product is not approved. Run forgectl propose product. Then the user types /forge:approve product.', 'the real program module finds the program');
-  intake.deps.program = { checkStart: (ctx, id, sha) => { calls.push([ctx.feature.name, ctx.feature.control.kind, ctx.repo.top === fs.realpathSync(slotTop), id, sha]); return { ok: true, missing: [], msg: '' }; } };
+  intake.deps.program = { checkStart: (ctx, id, sha, options) => { calls.push([options, ctx.feature, ctx.repo.top === fs.realpathSync(slotTop), id, sha]); return { ok: true, missing: [], msg: '' }; } };
   let result;
   try {
     assert.strictEqual(run({ top: strayTop, root: repo.root }, armArgs([], itemBase)).err, NO_PROGRAM);
@@ -539,7 +539,7 @@ test('arm --item in a feature checkout of forgectl wt add: the program comes fro
     intake.deps.program = undefined;
   }
   assert.strictEqual(result.code, 0, result.err);
-  assert.deepStrictEqual(calls, [['20261206-billing', 'program', true, 'F-02', head]]);
+  assert.deepStrictEqual(calls, [[{ program: '20261206-billing' }, null, true, 'F-02', head]]);
   assert.strictEqual(line(result, 'program'), 'program     20261206-billing, roadmap item F-02');
   assert.strictEqual(line(result, 'checkout'), 'checkout    feature checkout, slot 1');
   assert.match(line(result, 'branch'), /^branch      feature\/invoices \(current; base develop /);
@@ -548,6 +548,48 @@ test('arm --item in a feature checkout of forgectl wt add: the program comes fro
   assert.strictEqual(c.home, fs.realpathSync(slotTop));
   assert.deepStrictEqual([registryOf(repo).develop.kind, registryOf(repo)['feature/invoices'].feature], ['program', '20261206-invoices']);
   assert.strictEqual(control(repo).kind, 'program', 'the program record of the main checkout stays');
+});
+
+test('arm --item on a branch with no record (branch model host): the only program of the repository is used', () => {
+  const realProgram = require('../scripts/lib/program');
+  const repo = repoWith();
+  repo.git(['switch', '-q', '-c', 'program/billing']);
+  assert.strictEqual(run(repo, ['arm', '--slug', '20261206-billing', '--title', 'Billing', '--tier', 'L', '--depth', 'standard', '--shape', SHAPE_L, '--stay', '--docs', 'specs']).code, 0);
+  repo.git(['switch', '-q', 'develop']);
+  const head = repo.git(['rev-parse', 'HEAD']);
+  const itemBase = { '--slug': '20261206-invoices', '--title': 'Invoices', '--tier': 'M', '--depth': 'standard', '--shape': SHAPE_M, '--item': 'F-02' };
+  assert.strictEqual(run(repo, armArgs([], itemBase)).err, 'The gate product is not approved. Run forgectl propose product. Then the user types /forge:approve product.', 'the real program module finds the program by name');
+  const calls = [];
+  const stub = (names) => ({
+    programNames: () => names,
+    checkStart: (ctx, id, sha, options) => { calls.push([options, ctx.feature, id, sha]); return { ok: true, missing: [], msg: '' }; },
+    programOf: (ctx, options) => realProgram.programOf(ctx, options),
+    roadmapOf: (ctx, program) => { calls.push(['roadmap', program.name]); return { items: [{ id: 'F-02', slug: 'invoices' }] }; },
+  });
+  let result;
+  try {
+    intake.deps.program = stub([]);
+    assert.strictEqual(run(repo, armArgs([], itemBase)).err, NO_PROGRAM);
+    intake.deps.program = stub(['20261206-billing', '20261207-shop']);
+    assert.strictEqual(run(repo, armArgs([], itemBase)).err, 'This repository has 2 programs (20261206-billing, 20261207-shop) and this branch belongs to none of them. Start the item on the branch of its program, or in a checkout that forgectl wt add made for it.');
+    intake.deps.program = stub(['20261206-gone']);
+    assert.strictEqual(run(repo, armArgs([], itemBase)).err, NO_PROGRAM);
+    assert.strictEqual(calls.length, 0);
+    intake.deps.program = stub(['20261206-billing']);
+    assert.match(run(repo, armArgs(['--slug', '20261206-export'], itemBase)).err, /^The slug of the roadmap item F-02 must end with "invoices"/);
+    calls.length = 0;
+    result = run(repo, armArgs([], itemBase));
+  } finally {
+    intake.deps.program = undefined;
+  }
+  assert.strictEqual(result.code, 0, result.err);
+  assert.deepStrictEqual(calls, [[{ program: '20261206-billing' }, null, 'F-02', head], ['roadmap', '20261206-billing']]);
+  assert.strictEqual(line(result, 'program'), 'program     20261206-billing, roadmap item F-02');
+  assert.strictEqual(line(result, 'checkout'), null);
+  const c = control(repo);
+  assert.deepStrictEqual([c.feature, c.kind, c.program, c.branch, c.extra.roadmapItem, c.extra.stackedOn, c.docsPath], ['20261206-invoices', 'feature', '20261206-billing', 'feature/invoices', 'F-02', undefined, 'specs/20261206-invoices']);
+  assert.deepStrictEqual(c.base, { ref: 'develop', sha: head });
+  assert.strictEqual(registryOf(repo)['program/billing'].kind, 'program', 'the program record stays');
 });
 
 test('a quick record on the branch: check names it, arm replaces it, a new branch leaves it', () => {

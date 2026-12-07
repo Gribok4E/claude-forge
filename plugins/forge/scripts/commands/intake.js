@@ -269,13 +269,26 @@ function slotFact(ctx, info, flags) {
   if (!record) return null;
   if (flags.branch !== undefined) throw refusal(1, `This checkout already has the branch of ${itemId} (${info.branch}): do not pass --branch.`);
   const extra = record.control.extra || {};
-  return { name: row.program, docsRoot: extra.docsRoot || null, domainPath: record.control.domainPath, stackedOn: null, slot: row.slot, record };
+  return { name: row.program, docsRoot: extra.docsRoot || null, domainPath: record.control.domainPath, stackedOn: null, slot: row.slot };
 }
 
-/** The ctx that the program module reads: in a feature checkout of a program its feature is the program record. */
-function programCtx(ctx, program) {
-  if (!program || !program.record) return ctx;
-  return Object.create(ctx, { feature: { value: program.record, enumerable: true } });
+/**
+ * The only program of this repository, for an item start on a branch with no forge record (branch model host: the default branch). Null when there is no program.
+ * @remarks Throws when the repository has more than one program: the branch does not say which one is meant.
+ */
+function hostFact(ctx) {
+  if (ctx.feature || !ctx.controlRoot) return null;
+  const lib = loadProgram();
+  if (!lib || typeof lib.programNames !== 'function') return null;
+  const names = lib.programNames(ctx);
+  if (!Array.isArray(names) || names.length === 0) return null;
+  if (names.length > 1) {
+    throw refusal(1, `This repository has ${names.length} programs (${names.join(', ')}) and this branch belongs to none of them. Start the item on the branch of its program, or in a checkout that forgectl wt add made for it.`);
+  }
+  const record = programRecord(ctx, names[0]);
+  if (!record) return null;
+  const extra = record.control.extra || {};
+  return { name: names[0], docsRoot: extra.docsRoot || null, domainPath: record.control.domainPath, stackedOn: null, host: true };
 }
 
 /** The quick record of this branch, or null. A feature start replaces it. */
@@ -288,9 +301,9 @@ function gather(ctx, flags, options) {
   const info = repocheck.inspectRepo(ctx.cwd);
   if (info.refusal) throw refusal(1, info.refusal.message);
   if (ctx.lookup && ctx.lookup.error) throw refusal(1, 'The forge record of this repository is damaged. The user types /forge:doctor.');
-  const program = options && options.item ? programFact(ctx, info) || slotFact(ctx, info, flags) : null;
+  const program = options && options.item ? programFact(ctx, info) || slotFact(ctx, info, flags) || (slotRow(ctx, info) ? null : hostFact(ctx)) : null;
   if (options && options.item && !program) {
-    throw refusal(1, 'intake arm --item works on the branch of a program (tier L), in a checkout that forgectl wt add made for the item or, for a stacked start, on the branch of a feature of that program. This branch has none of them.');
+    throw refusal(1, 'intake arm --item works on the branch of a program (tier L), in a checkout that forgectl wt add made for the item or, for a stacked start, on the branch of a feature of that program. A branch with no forge record works only when the repository has exactly one program. This branch has none of them.');
   }
   const quick = quickOf(ctx);
   if (ctx.lookup && ctx.lookup.feature && !program && !quick) {
@@ -513,9 +526,9 @@ function branchPlan(info, base, flags, slug, item, program) {
 }
 
 /** The roadmap row of the item: { id, slug }, or null when the program module cannot read the roadmap. */
-function roadmapItem(ctx, lib, id) {
+function roadmapItem(ctx, lib, id, named) {
   if (typeof lib.programOf !== 'function' || typeof lib.roadmapOf !== 'function') return null;
-  const found = lib.programOf(ctx);
+  const found = lib.programOf(ctx, named);
   const roadmap = found ? lib.roadmapOf(ctx, found) : null;
   const item = roadmap && Array.isArray(roadmap.items) ? roadmap.items.find((entry) => entry && entry.id === id) : null;
   return item && typeof item.slug === 'string' && item.slug !== '' ? { id, slug: item.slug } : null;
@@ -526,10 +539,10 @@ function programStart(ctx, facts, flags) {
   if (flags.item === undefined) return null;
   const lib = loadProgram();
   if (!lib || typeof lib.checkStart !== 'function') throw refusal(1, 'intake arm --item is not in this version of forge (the program module is missing).');
-  const view = programCtx(ctx, facts.program);
-  const verdict = lib.checkStart(view, flags.item, facts.info.headSha);
+  const named = { program: facts.program.name };
+  const verdict = lib.checkStart(ctx, flags.item, facts.info.headSha, named);
   if (!verdict || !verdict.ok) throw refusal(1, (verdict && verdict.msg) || `The roadmap item ${flags.item} cannot start now.`);
-  const item = roadmapItem(view, lib, flags.item);
+  const item = roadmapItem(ctx, lib, flags.item, named);
   if (item && flags.slug !== item.slug && !flags.slug.endsWith('-' + item.slug)) {
     throw refusal(1, `The slug of the roadmap item ${item.id} must end with "${item.slug}", for example ${repocheck.makeSlug({ date: ctx.now() })}-${item.slug}. Forge finds a finished item by that name.`);
   }

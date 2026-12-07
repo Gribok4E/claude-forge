@@ -298,6 +298,59 @@ test('brief: refusals with exit 1', () => {
   assert.deepStrictEqual(briefFiles(ctx), []);
 });
 
+test('brief: without a feature the attacker gets the paper brief as text, with no file and no event', () => {
+  const withAttacker = makePlugin('plugin paper', {
+    briefs: Object.assign({}, BRIEFS, { attacker: fs.readFileSync(path.join(REAL, 'scripts', 'briefs', 'attacker.js'), 'utf8') }),
+  });
+  const bare = makeRepo({ files: { 'a.txt': 'a\n' } });
+  repos.push(bare);
+  for (const argv of [['attacker'], ['attacker', '--mode', 'paper', '--part', 'the export']]) {
+    const paper = call(bare, argv, { pluginRoot: withAttacker });
+    assert.strictEqual(paper.code, 0, paper.error && paper.error.stack);
+    assert.match(paper.lines[0], /^brief attacker-paper \| \d+ lines \| not stored \(no feature\)$/);
+    assert.strictEqual(paper.lines[1], 'agent: forge:attacker');
+    assert.strictEqual(paper.lines[2], 'prompt (copy it exactly):');
+    assert.strictEqual(paper.lines[3], brief.INLINE_MARK);
+    assert.strictEqual(paper.lines[4], '# Brief attacker-paper');
+    assert.ok(paper.lines.includes('Role: attacker. Mode: paper.'));
+    assert.ok(!paper.lines.some((line) => line !== brief.INLINE_MARK && /^(brief|base): /.test(line)), 'no path line and no base line');
+    assert.strictEqual(paper.lines.includes('Attack only this part: the export'), argv.length > 1);
+  }
+  const forge = path.join(bare.top, '.git', 'forge');
+  const left = fs.existsSync(forge) ? fs.readdirSync(forge, { recursive: true }).map(String) : [];
+  assert.deepStrictEqual(left.filter((name) => /briefs|ledger/.test(name)), [], 'nothing is stored');
+  const refused = [
+    [['attacker', '--mode', 'spec'], 'No forge feature on this branch. Without a feature the role "attacker" has only the mode "paper".'],
+    [['attacker', '--gate', 'spec'], 'No forge feature on this branch. --gate needs a feature.'],
+    [['attacker', '--task', 'T-001'], 'No forge feature on this branch. --task needs a feature.'],
+    [['reviewer', '--mode', 'paper'], 'No forge feature on this branch.'],
+    [['scout'], 'No forge feature on this branch.'],
+  ];
+  for (const [argv, text] of refused) {
+    const no = call(bare, argv, { pluginRoot: withAttacker });
+    assert.strictEqual(no.code, 1, argv.join(' '));
+    assert.strictEqual(no.error.message, text);
+    assert.deepStrictEqual(no.lines, []);
+  }
+  const cli = spawnSync(process.execPath, [path.join(withAttacker, 'scripts', 'cli.js'), 'brief', 'attacker'], {
+    cwd: bare.top, env: childEnv(bare), encoding: 'utf8', windowsHide: true, timeout: 60000,
+  });
+  assert.strictEqual(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /^brief attacker-paper \| \d+ lines \| not stored \(no feature\)\n/);
+});
+
+test('brief: with a feature the attacker brief is stored as before', () => {
+  const withAttacker = makePlugin('plugin paper 2', {
+    briefs: Object.assign({}, BRIEFS, { attacker: fs.readFileSync(path.join(REAL, 'scripts', 'briefs', 'attacker.js'), 'utf8') }),
+  });
+  const { repo, ctx } = armed({ pluginRoot: withAttacker });
+  const result = call(repo, ['attacker', '--mode', 'paper'], { pluginRoot: withAttacker });
+  assert.strictEqual(result.code, 0, result.error && result.error.stack);
+  assert.match(result.lines[0], /^brief attacker-1 \| \d+ lines \| .*attacker-1\.md$/);
+  assert.deepStrictEqual(briefFiles(ctx), ['attacker-1.md']);
+  assert.strictEqual(briefEvents(ctx).length, 1);
+});
+
 test('brief: usage errors with exit 2', () => {
   const { repo, ctx } = armed();
   const cases = [

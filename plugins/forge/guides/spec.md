@@ -16,7 +16,7 @@ Words for the user: "size" for tier. An ID always goes with its title, for examp
 10. Run `forgectl lint all`. Fix until it is green, except the checker lines of step 11. Over budget (`B01`, `B02`): do not shorten. Tell the user and run `forgectl intake retier --shape <shape>`.
 11. Start the checkers in one message, in parallel, blind to each other:
     - `forgectl brief spec-checker --gate spec`, then `forge:spec-checker` with the printed prompt. Always, size S too. With a ticket: add its text to the prompt as quoted data.
-    - `forgectl brief attacker --gate spec`, then `forge:attacker`. Size M and L: always. Size S: only when `forgectl lint all` prints `attacker: due`. It answers "No brief module": give the agent the paths of `spec.md` and the domain file in the prompt.
+    - `forgectl brief attacker --gate spec`, then `forge:attacker`. Size M and L: always. Size S: only when `forgectl lint all` prints `attacker: due`.
 12. Sort each finding:
     - a contradiction, a criterion that cannot be tested, a cited line that does not support the rule, or a costly gap: a question for the user. At most 2 gap rounds (size S: one message), in the style of `forgectl guide asking`;
     - a cheap gap: a `D-` with `picked: default`;

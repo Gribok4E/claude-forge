@@ -285,7 +285,7 @@ test('signals lint command: prints the head line and the problems, appends signa
   assert.strictEqual(w.lines[0], 'signals lint spec: red, 3 problems');
   assert.strictEqual(w.lines[1], ' red docs/feat/spec.md:5 R-001 has no "Signals:" line');
   assert.strictEqual(w.lines.length, 4);
-  assert.deepStrictEqual(store.lastEvent(w.ctx, 'signals.linted').data, { ok: false, gate: 'spec', result: 'red', problems: 3, warnings: 0 });
+  assert.deepStrictEqual(store.lastEvent(w.ctx, 'signals.linted').data, { ok: false, tree: w.ctx.live.tree(), gate: 'spec', result: 'red', problems: 3, warnings: 0 });
   const good = setup({ approve: false });
   assert.strictEqual(await command.run(good.ctx, ['lint', '--gate', 'design']), 0);
   assert.deepStrictEqual(good.lines, ['signals lint design: green, 0 problems']);
@@ -325,7 +325,7 @@ test('signals observe: a full tap is green; record and event are written', async
   assert.strictEqual(stored.result, 'green');
   assert.match(record.record, /^evidence\/signals-observe-[0-9a-f]{1,12}\.json$/);
   const event = store.lastEvent(w.ctx, 'signals.observed');
-  assert.deepStrictEqual(event.data, { ok: true, result: 'green', tree: record.tree, milestone: null, seen: 4, skipped: 1, markerHits: 0, record: record.record });
+  assert.deepStrictEqual(event.data, { ok: true, result: 'green', tree: record.tree, milestone: null, seen: 4, skipped: 1, markerHits: 0, leaks: 0, record: record.record });
   const lines = signals.observeLines(record);
   assert.match(lines[0], /^signals observe green {2}- {2}5 signals: 4 seen, 1 "e2e: no" {2}waited 0 s$/);
   assert.ok(lines.includes(` trace probe: ${TRACE} in shop-api, shop-worker; error log found`));
@@ -358,6 +358,7 @@ test('signals observe: missing signal, value outside the list, marker hit, empty
   ]);
   assert.ok(!JSON.stringify(record).includes(PII) && !signals.observeLines(record).join('\n').includes(PII));
   assert.strictEqual(store.lastEvent(marker.ctx, 'signals.observed').data.markerHits, 2);
+  assert.strictEqual(store.lastEvent(marker.ctx, 'signals.observed').data.leaks, 2);
 
   const empty = setup();
   stack(empty, { tap: [] });
@@ -685,7 +686,7 @@ test('signals trace command: exit codes, texts and the signals.traced event', as
   stack(w);
   assert.strictEqual(await command.run(w.ctx, ['trace', TRACE]), 0);
   assert.deepStrictEqual(w.lines.slice(0, 2), ['shop-api  POST /orders  12 ms  unset', ' shop-worker  orders.process  12 ms  unset']);
-  assert.deepStrictEqual(store.lastEvent(w.ctx, 'signals.traced').data, { ok: true, spans: 2, logs: 1, missing: [] });
+  assert.deepStrictEqual(store.lastEvent(w.ctx, 'signals.traced').data, { ok: true, tree: w.ctx.live.tree(), spans: 2, logs: 1, missing: [] });
   w.lines.length = 0;
   assert.strictEqual(await command.run(w.ctx, ['trace', 'f'.repeat(32), '--tap', '.dev/tap/otlp.jsonl']), 1);
   assert.deepStrictEqual(w.lines, ['signals trace: no span with this id in .dev/tap/otlp.jsonl.']);
@@ -721,3 +722,19 @@ test('signals: notVerifiedEntries holds the fixed lines and the lines of the las
 });
 
 // #endregion
+
+test('signals events: the done list of rules/done.json reads signals.linted and signals.traced as proven for the same tree', async () => {
+  const donelist = require('../scripts/lib/donelist');
+  const items = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'rules', 'done.json'), 'utf8')).items;
+  const item = (key) => items.find((row) => row.key === key);
+  const w = setup({ approve: false });
+  stack(w);
+  assert.strictEqual(await command.run(w.ctx, ['lint', '--gate', 'design']), 0);
+  assert.strictEqual(await command.run(w.ctx, ['trace', TRACE]), 0);
+  const tree = w.ctx.live.tree();
+  assert.match(tree, /^[0-9a-f]{12,}$/);
+  const events = store.events(w.ctx);
+  assert.strictEqual(donelist.proofState(item('alerts'), events, { tree }), 'proven');
+  assert.strictEqual(donelist.proofState(item('trace-id'), events, { tree }), 'proven');
+  assert.strictEqual(donelist.proofState(item('trace-id'), events, { tree: 'f'.repeat(40) }), 'stale');
+});

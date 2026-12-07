@@ -139,29 +139,41 @@ test('gate design: the heading form "Cannot run locally" of the local stack frag
   assert.deepStrictEqual(gate.summary(w.ctx).notVerified.length, 1);
 });
 
+const PROFILE_HEAD = '| check | tool | command | report | source | mode | threshold |\n|---|---|---|---|---|---|---|\n';
+const LINT_ROW = '| lint | eslint | npx eslint . | - | repo | gate | - |';
+const SECRETS_ROW = '| secrets | forgectl diffcheck | forgectl diffcheck | - | recipe | gate | - |';
+
 test('gate design: the lint quality checks the table of DS-07 and skips a section that is n/a', async () => {
   const w = world();
   assert.deepStrictEqual((await runLints(w.ctx)).quality, { ok: true, lines: [] });
-  const head = '| check | tool | command | report | source | mode | threshold |\n|---|---|---|---|---|---|---|\n';
-  w.edit('design', 'n/a: the profile of the repo stays', head + '| lint | eslint | npx eslint . | - | repo | gate | - |');
+  w.edit('design', 'n/a: the profile of the repo stays', PROFILE_HEAD + LINT_ROW + '\n' + SECRETS_ROW);
   assert.deepStrictEqual((await runLints(w.ctx)).quality, { ok: true, lines: [] });
-  w.edit('design', '| lint | eslint | npx eslint . | - | repo | gate | - |', '| lint | eslint | npx eslint . | - | repo | gate | - |\n| lint | eslint | npx eslint src | - | repo | gate | - |');
+  w.edit('design', LINT_ROW, LINT_ROW + '\n| lint | eslint | npx eslint src | - | repo | gate | - |');
   const twice = (await runLints(w.ctx)).quality;
   assert.strictEqual(twice.ok, false);
   assert.match(twice.lines[0], /^quality lint: the check "lint" has two rows \(line \d+\)$/);
-  w.write('design', w.read('design').replace(head, '| Check | Tool | Source | Mode | Threshold |\n|---|---|---|---|---|\n'));
+  w.write('design', w.read('design').replace(PROFILE_HEAD, '| Check | Tool | Source | Mode | Threshold |\n|---|---|---|---|---|\n'));
   const old = (await runLints(w.ctx)).quality;
   assert.strictEqual(old.ok, false);
   assert.match(old.lines[0], /^quality lint: the table "Quality profile" has no column "command" \(line \d+\)$/);
 });
 
 test('gate design: the lint quality asks for every check of the recipe of the feature', async () => {
-  const w = world({ extra: { recipe: 'generic' } });
-  const head = '| check | tool | command | report | source | mode | threshold |\n|---|---|---|---|---|---|---|\n';
-  w.edit('design', 'n/a: the profile of the repo stays', head + '| lint | eslint | npx eslint . | - | repo | gate | - |');
-  const result = (await runLints(w.ctx)).quality;
-  assert.strictEqual(result.ok, false);
-  assert.match(result.lines[0], /^quality lint: the check "secrets" of the recipe has no row\./);
+  const cases = [
+    [{ recipe: 'generic' }, 'secrets'],
+    [{}, 'secrets'],
+    [{ stack: ['docker'] }, 'secrets'],
+    [{ stack: ['docker', 'typescript'] }, 'format'],
+    [{ stack: 'ts-node-react' }, 'format'],
+    [{ recipe: 'generic', stack: ['typescript'] }, 'secrets'],
+  ];
+  for (const [extra, check] of cases) {
+    const w = world({ extra });
+    w.edit('design', 'n/a: the profile of the repo stays', PROFILE_HEAD + LINT_ROW);
+    const result = (await runLints(w.ctx)).quality;
+    assert.strictEqual(result.ok, false, JSON.stringify(extra));
+    assert.match(result.lines[0], new RegExp(`^quality lint: the check "${check}" of the recipe has no row\\.`), JSON.stringify(extra));
+  }
 });
 
 test('gate design: with UI the lint ui runs the data needs check of the handoff', async () => {
@@ -248,4 +260,24 @@ test('gate design: forgectl propose design prints the proposal with the lines of
   assert.strictEqual(await propose.runWith(ctx, ['design'], { load }), 1);
   ctx.out.finish();
   assert.match(lines.join('\n'), /REFUSED P06: lint failed: design\./);
+});
+
+test('fixture: the good documents are green in the document lints of the real gate spec (tier M and S)', async (t) => {
+  let spec = null;
+  try {
+    spec = require('../scripts/gates/spec');
+  } catch (err) {
+    if (err.code !== 'MODULE_NOT_FOUND') throw err;
+  }
+  if (!spec) return t.skip('scripts/gates/spec.js is not in this copy');
+  const state = ['L03', 'L04'];
+  for (const tier of ['M', 'S']) {
+    const w = world({ tier });
+    const red = [];
+    for (const lint of spec.lints(w.ctx)) {
+      const result = await lint.run();
+      if (!result.ok && !state.includes(lint.name)) red.push(`${lint.name}: ${result.lines.join(' / ')}`);
+    }
+    assert.deepStrictEqual(red, [], `tier ${tier}`);
+  }
 });

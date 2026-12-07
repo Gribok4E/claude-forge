@@ -100,14 +100,14 @@ function taskStates(ctx) {
 
 /**
  * The hot files of the stack recipe of the feature: `hotFiles` of recipes/<stack>/quality.json plus the launcher files of the recipe (`launcher.recipeHot`).
- * @remarks The recipe is `extra.recipe`, else `extra.stack` when it is one name. A list of stack tags names no recipe, so it gives the generic recipe.
+ * @remarks The recipe name comes from `quality.recipeName`: `extra.recipe`, else `extra.stack` as a name, else the first stack tag that a recipe lists in `stackTags`, else generic.
  */
 function recipeHot(ctx) {
-  const extra = ctx.feature.control.extra || {};
-  const name = [extra.recipe, extra.stack].find((value) => typeof value === 'string' && value !== '') || 'generic';
+  const quality = require('../lib/quality');
+  const name = quality.recipeName(ctx.feature.control, ctx.pluginRoot);
   let own = [];
   try {
-    const recipe = require('../lib/quality').recipe(ctx.pluginRoot, name);
+    const recipe = quality.recipe(ctx.pluginRoot, name);
     own = Array.isArray(recipe.hotFiles) ? recipe.hotFiles.filter((glob) => typeof glob === 'string' && glob !== '') : [];
   } catch (err) {
     own = [];

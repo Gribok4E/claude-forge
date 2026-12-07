@@ -124,7 +124,7 @@ The network `attack` is internal: the attack tests reach the app, and nothing on
 
 - xUnit. Unit tests have no category. Tests that need the stack carry `Category=Integration` or `Category=E2E`.
 - In-process telemetry tests: `Microsoft.Extensions.Diagnostics.Testing` (`MetricCollector<T>`, `FakeLogCollector`) and `OpenTelemetry.Exporter.InMemory`. Create meters through `IMeterFactory`. The test name carries the `S-` ID.
-- Integration tests read the connection and the base URL from the file named in `DEV_RUN_FILE`.
+- Integration tests read the connection and the base URL from the file named in `DEV_RUN_FILE`. Attack tests: the test configuration of the product sets `ATTACK_DB_NAME` from its own connection string. Forge and the launcher never set it; forge gives the other `ATTACK_` variables from `.dev/run.json`.
 - No EF in-memory provider. `Testcontainers.MsSql` only where the repo already uses it.
 - Result files: `.dev/results/test/unit.trx`, `.dev/results/e2e/e2e.trx`, with UI also `.dev/results/e2e/ui.xml`. The trace probe writes `.dev/results/e2e/trace-probe.txt`.
 
