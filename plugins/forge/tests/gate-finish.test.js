@@ -1,0 +1,250 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const { isolateGit } = require('./helpers/store');
+const store = require('../scripts/lib/store');
+const report = require('../scripts/lib/finalreport');
+const propose = require('../scripts/commands/propose');
+const approve = require('../scripts/typed/approve');
+const gate = require('../scripts/gates/finish');
+const { makeFinishWorld, clearFakes, finding, guideText } = require('./fixtures/07-finish-review-git-cleanup/finish-world');
+
+isolateGit();
+
+const worlds = [];
+test.after(() => {
+  clearFakes();
+  worlds.forEach((w) => w.repo.cleanup());
+});
+
+function world(options) {
+  const w = makeFinishWorld(options);
+  worlds.push(w);
+  return w;
+}
+
+async function runLints(ctx) {
+  const out = {};
+  for (const lint of gate.lints(ctx)) out[lint.name] = await lint.run();
+  return out;
+}
+
+const OK = { ok: true, lines: [] };
+
+test('gate finish: the module has the gate shape and names the documents', () => {
+  const w = world();
+  for (const key of ['documents', 'lints', 'summary', 'canApprove', 'onApproved']) assert.strictEqual(typeof gate[key], 'function', key);
+  assert.deepStrictEqual(gate.documents(w.ctx), [
+    { path: 'docs/pay/spec.md' }, { path: 'docs/pay/design.md' }, { path: 'docs/pay/plan.md', part: 'contract' },
+    { path: 'docs/pay/test-guide.md' }, { path: 'docs/pay/decisions.md' },
+  ]);
+  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name),
+    ['change', 'done', 'review', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'readme', 'retro', 'base']);
+});
+
+test('gate finish: tier S has two documents and no readme or retro lint', () => {
+  const w = world({ tier: 'S' });
+  assert.deepStrictEqual(gate.documents(w.ctx), [{ path: 'docs/pay/spec.md' }, { path: 'docs/pay/test-guide.md' }]);
+  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'done', 'review', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'base']);
+});
+
+test('gate finish: the full fixture is green in every lint and can be approved', async () => {
+  const w = world();
+  const result = await runLints(w.ctx);
+  for (const name of Object.keys(result)) assert.deepStrictEqual(result[name], OK, name);
+  assert.deepStrictEqual(gate.canApprove(w.ctx), { ok: true, reason: '' });
+});
+
+test('gate finish: lint done is red for an open item other than the approval of finish', async () => {
+  const w = world();
+  w.state.doneOpen.push({ id: 'ac-tests', text: 'Every requirement has a passed test' });
+  const result = (await runLints(w.ctx)).done;
+  assert.strictEqual(result.ok, false);
+  assert.deepStrictEqual(result.lines, ['done: open: ac-tests Every requirement has a passed test', 'Run forgectl done for the list.']);
+});
+
+test('gate finish: the approval of finish stays an open item while another gate is not approved', async () => {
+  const w = world({ gates: false });
+  const result = (await runLints(w.ctx)).done;
+  assert.deepStrictEqual(result.lines, ['done: open: gates-approved The user approved every gate', 'Run forgectl done for the list.']);
+});
+
+test('gate finish: lint done warns when the done module is not installed', async () => {
+  const w = world();
+  report.deps.done = null;
+  const result = (await runLints(w.ctx)).done;
+  assert.deepStrictEqual([result.ok, result.warn], [false, true]);
+});
+
+test('gate finish: lint review is red without a round, and red while the loop is not READY', async () => {
+  const none = world({ review: false });
+  const first = (await runLints(none.ctx)).review;
+  assert.deepStrictEqual(first, { ok: false, lines: ['review: no review round for scope branch. Run forgectl review-check pack --scope branch'] });
+  assert.strictEqual(gate.canApprove(none.ctx).ok, false);
+
+  const open = world();
+  open.ctx.append('finding.added', finding('FD-001', { severity: 'major' }));
+  const second = (await runLints(open.ctx)).review;
+  assert.strictEqual(second.ok, false);
+  assert.match(second.lines[0], /^review: round 1 of 3 says CONTINUE \(open 0 blocker, 1 major; final verify: fresh\)/);
+  assert.match(gate.canApprove(open.ctx).reason, /the review loop is not READY \(CONTINUE\)/);
+});
+
+test('gate finish: lint findings is red for a finding without an end and for a missing practice row', async () => {
+  const w = world();
+  w.ctx.append('finding.added', finding('FD-001'));
+  const open = (await runLints(w.ctx)).findings;
+  assert.deepStrictEqual(open, { ok: false, lines: ['FD-001 (minor) has no end. Close it: forgectl review-check close FD-001 ...'] });
+  w.ctx.append('finding.closed', { id: 'FD-001', end: 'refuted', reason: 'not a problem' });
+  assert.deepStrictEqual((await runLints(w.ctx)).findings, OK);
+
+  const bare = world({ review: false });
+  const missing = (await runLints(bare.ctx)).findings;
+  assert.strictEqual(missing.ok, false);
+  assert.match(missing.lines[0], /^practice P-[a-z-]+ is missing\.$/);
+});
+
+test('gate finish: lint fix is red when a fixed finding of the open fix names no missed check', async () => {
+  const w = world();
+  w.ctx.append('fix.opened', { n: 1, kind: 'comments', ref: 'PR 1', tree: w.tree });
+  w.ctx.append('finding.added', finding('FD-001', { fix: 1, scope: 'fix', source: 'human' }));
+  w.ctx.append('finding.closed', { id: 'FD-001', end: 'fixed', commit: 'abc1234' });
+  const result = (await runLints(w.ctx)).fix;
+  assert.deepStrictEqual(result, { ok: false, lines: ['FD-001: name the check that missed it: --missed-by <check> --cause <code>.'] });
+  w.ctx.append('finding.closed', { id: 'FD-001', end: 'fixed', commit: 'abc1234', missedBy: 'review', cause: 'human-review' });
+  assert.deepStrictEqual((await runLints(w.ctx)).fix, OK);
+});
+
+test('gate finish: lint clean is red with a leftover, and the approval is blocked', async () => {
+  const w = world();
+  w.state.leftovers.push({ id: 'c-1', kind: 'dir', ref: '/tmp/x', reason: 'can be removed: run forgectl clean' });
+  const result = (await runLints(w.ctx)).clean;
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.lines[0], 'clean: c-1 dir /tmp/x: can be removed: run forgectl clean');
+  assert.match(gate.canApprove(w.ctx).reason, /1 leftover\(s\) of forge/);
+});
+
+test('gate finish: lint committed is red for a change that was not dirty at intake', async () => {
+  const w = world();
+  w.repo.write('docs/pay/notes.md', 'not committed\n');
+  const result = (await runLints(w.ctx)).committed;
+  assert.strictEqual(result.ok, false);
+  assert.match(result.lines[0], /^committed: 1 file is not committed \(first: docs\/pay\/notes\.md\)/);
+});
+
+test('gate finish: lint subjects is red for a wip commit', async () => {
+  const w = world();
+  w.repo.write('docs/pay/decisions.md', '# Decisions\n\n- D-002\n');
+  w.repo.commit('wip more');
+  const result = (await runLints(w.ctx)).subjects;
+  assert.strictEqual(result.ok, false);
+  assert.match(result.lines[0], /^subjects: [0-9a-f]{7} "wip more": fixup or wip$/);
+});
+
+test('gate finish: lint test-guide is red without the section "Final" and for another tree id', async () => {
+  const w = world();
+  w.repo.write('docs/pay/test-guide.md', '# Test guide\n\n## M1\n1. Start.\n');
+  w.repo.commit('Change the guide');
+  assert.deepStrictEqual((await runLints(w.ctx))['test-guide'], { ok: false, lines: ['test-guide: docs/pay/test-guide.md has no section "Final".'] });
+  w.repo.write('docs/pay/test-guide.md', guideText('0000000aaaa') + '\n## After\nTree ' + w.tree.slice(0, 7) + '\n');
+  w.repo.commit('Change the guide again');
+  const other = (await runLints(w.ctx))['test-guide'];
+  assert.strictEqual(other.ok, false);
+  assert.match(other.lines[0], /does not name the current tree id [0-9a-f]{7}\.$/);
+
+  const gone = world({ guide: false });
+  assert.deepStrictEqual((await runLints(gone.ctx))['test-guide'], { ok: false, lines: ['test-guide: docs/pay/test-guide.md is missing.'] });
+});
+
+test('gate finish: lint readme is red in a new product and a warning in an existing repo', async () => {
+  const w = world();
+  w.repo.write('dev', '#!/bin/sh\n');
+  w.repo.write('dev.cmd', '@echo off\r\n');
+  const warned = (await runLints(w.ctx)).readme;
+  assert.deepStrictEqual([warned.ok, warned.warn], [false, true]);
+  w.ctx.feature.control.repoType = 'new';
+  const red = (await runLints(w.ctx)).readme;
+  assert.deepStrictEqual([red.ok, red.warn], [false, undefined]);
+  w.repo.write('README.md', '# shop\n\n## Run locally\n\n    ./dev verify\n');
+  assert.deepStrictEqual((await runLints(w.ctx)).readme, OK);
+});
+
+test('gate finish: lint retro is red without a retro of scope finish', async () => {
+  const w = world({ retro: false });
+  assert.deepStrictEqual((await runLints(w.ctx)).retro, { ok: false, lines: ['retro: no retrospective with scope finish. Run forgectl retro --scope finish'] });
+});
+
+test('gate finish: lint base is never red: no check and "behind" are warnings', async () => {
+  const none = world({ base: false });
+  const first = (await runLints(none.ctx)).base;
+  assert.deepStrictEqual([first.ok, first.warn], [false, true]);
+  const behind = world({ base: false });
+  behind.ctx.append('base.checked', { ref: 'origin/develop', sha: 'abc1234', behind: 2, ahead: 3, fetchedAt: null, overlap: 0, conflicts: 0, published: false });
+  const second = (await runLints(behind.ctx)).base;
+  assert.deepStrictEqual(second, { ok: false, warn: true, lines: ['base: the branch is behind origin/develop by 2'] });
+});
+
+test('gate finish: canApprove is false without a green final verify and after a code change', () => {
+  const none = world({ verify: false });
+  assert.match(gate.canApprove(none.ctx).reason, /^no green final verify for the current code\. Claude runs: forgectl verify --final/);
+
+  const w = world();
+  assert.strictEqual(gate.canApprove(w.ctx).ok, true);
+  w.repo.write('src/refund.js', 'module.exports = () => true;\n');
+  w.repo.commit('Change the code');
+  const after = gate.canApprove(w.fresh());
+  assert.strictEqual(after.ok, false);
+  assert.match(after.reason, /^no green final verify for the current code/);
+});
+
+test('gate finish: onApproved closes an open fix and shrinks the feature', () => {
+  const w = world();
+  w.ctx.append('fix.opened', { n: 2, kind: 'ci', ref: null, tree: w.tree });
+  w.ctx.append('finding.added', finding('FD-001', { fix: 2, scope: 'fix', source: 'ci' }));
+  w.ctx.append('finding.added', finding('FD-002', { fix: 2, scope: 'fix', source: 'ci' }));
+  gate.onApproved(w.ctx, { gate: 'finish' });
+  const closed = store.lastEvent(w.ctx, 'fix.closed');
+  assert.deepStrictEqual([closed.data.n, closed.data.findings, closed.data.tree], [2, ['FD-001', 'FD-002'], w.tree]);
+  assert.deepStrictEqual(w.state.shrunk, ['pay']);
+  assert.strictEqual(report.openFix(w.ctx), null);
+});
+
+test('gate finish: onApproved without a fix appends no fix.closed', () => {
+  const w = world();
+  gate.onApproved(w.ctx, { gate: 'finish' });
+  assert.strictEqual(store.lastEvent(w.ctx, 'fix.closed'), null);
+  assert.deepStrictEqual(w.state.shrunk, ['pay']);
+});
+
+test('gate finish: an open fix asks for a review round and a retro of the fix', async () => {
+  const w = world();
+  w.ctx.append('fix.opened', { n: 1, kind: 'bug', ref: null, tree: w.tree });
+  const result = await runLints(w.ctx);
+  assert.deepStrictEqual(result.review.lines, ['review: no review round for scope fix. Run forgectl review-check pack --scope fix']);
+  assert.deepStrictEqual(result.retro.lines, ['retro: no retrospective with scope fix. Run forgectl retro --scope fix']);
+});
+
+test('gate finish: tier S with the real modules: propose, typed approval, the control folder is shrunk', async () => {
+  clearFakes();
+  const w = world({ tier: 'S', real: true });
+  report.deps.done = null;
+  const lines = [];
+  const cli = w.fresh({ origin: 'cli', command: 'propose', stream: { write(text) { lines.push(String(text)); return true; } } });
+  const code = await propose.runWith(cli, ['finish'], null);
+  cli.out.finish();
+  assert.strictEqual(code, 0, lines.join(''));
+  const text = lines.join('');
+  assert.match(text, /PROPOSAL finish {2}feature pay/);
+  assert.match(text, /What it is: Ready for a pull request: yes/);
+  assert.doesNotMatch(text, /100\s*%/);
+
+  const typed = w.fresh({ origin: 'typed', command: 'approve' });
+  const result = await approve.run(typed, ['finish'], { ticket: { prompt_id: 'p-test' }, loadLib: () => null });
+  assert.strictEqual(result.ok, true, JSON.stringify(result));
+  const after = w.fresh();
+  assert.strictEqual(after.feature.control.state, 'done');
+  const left = fs.readdirSync(after.feature.dir).sort();
+  assert.ok(left.includes('control.json') && left.includes('ledger.jsonl'), left.join(','));
+  assert.ok(left.every((name) => ['control.json', 'ledger.jsonl', 'lock', 'pr.md'].includes(name)), left.join(','));
+});

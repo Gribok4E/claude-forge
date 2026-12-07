@@ -44,6 +44,23 @@ test('adopt: readVerify gives null for missing parts and no pair for a cut hash'
   assert.strictEqual(adopt.readVerify('| tier | XL |\n').facts.tier, null);
 });
 
+test('adopt: readVerify reads the list form of the approvals and of the facts', () => {
+  const text = [
+    '## Run facts', '- tier: L', '- depth: standard', '- base: develop', '',
+    '## Approvals', '',
+    `- spec: approved by the user (ledger 12, 2026-12-01 10:15 UTC); docs/pay/spec.md=${H1}`,
+    '- design: approved by the user (ledger 20, 2026-12-02 09:00 UTC)',
+    '- plan: not approved',
+    '- m1: stale',
+  ].join('\n');
+  const found = adopt.readVerify(text);
+  assert.deepStrictEqual([found.facts.tier, found.facts.depth, found.facts.base], ['L', 'standard', 'develop']);
+  assert.deepStrictEqual(found.approvals, [
+    { gate: 'spec', hashes: { 'docs/pay/spec.md': H1 }, date: '2026-12-01' },
+    { gate: 'design', hashes: {}, date: '2026-12-02' },
+  ]);
+});
+
 test('adopt: parseArgs reads the feature and the three flags, and refuses the rest', () => {
   assert.deepStrictEqual(adopt.parseArgs(['pay', '--base', 'main', '--tier=S', '--depth', 'deep']), { feature: 'pay', base: 'main', tier: 'S', depth: 'deep' });
   assert.deepStrictEqual(adopt.parseArgs([]), { feature: null, base: null, tier: null, depth: null });

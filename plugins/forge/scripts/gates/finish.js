@@ -134,21 +134,11 @@ function committedLint(ctx) {
   });
 }
 
-function forkOf(ctx) {
-  const base = ctx.feature.control.base || {};
-  for (const ref of [base.ref, base.sha]) {
-    if (typeof ref !== 'string' || ref === '') continue;
-    const fork = gitlib.mergeBase(ctx.repo.top, ref, 'HEAD');
-    if (fork) return fork;
-  }
-  return null;
-}
-
 function subjectsLint(ctx) {
   return lint('subjects', () => {
     const gitrules = report.lib(ctx, 'gitrules');
     if (!gitrules || typeof gitrules.checkSubjects !== 'function') return warn('subjects: the commit subject check is not installed');
-    const from = forkOf(ctx);
+    const from = report.forkOf(ctx);
     if (!from) return warn('subjects: no base commit is stored, the commit subjects were not checked');
     const found = gitrules.checkSubjects(ctx.repo.top, { from, to: 'HEAD', control: ctx.feature.control });
     return found.length === 0 ? green() : red(found.map((row) => `subjects: ${row.sha} "${row.subject}": ${row.problem}`));

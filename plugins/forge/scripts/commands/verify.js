@@ -9,7 +9,6 @@ const hash = require('../lib/hash');
 const notverified = require('../lib/notverified');
 const plandoc = require('../lib/plandoc');
 const steps = require('../lib/steps');
-const store = require('../lib/store');
 const taskloop = require('../lib/taskloop');
 const verdict = require('../lib/verdict');
 
@@ -230,7 +229,7 @@ function word(status) {
 function stepLine(index, step, result) {
   const detail = result.detail || (result.status === 'green' || result.status === 'skipped' ? '' : cut(result.reasons[0] || '', NAME_CHARS));
   const time = step.kind === 'line' ? `   ${Math.round(result.seconds || 0)} s` : '';
-  return `${String(index).padStart(2)} ${step.id.padEnd(12)} ${word(result.status).padEnd(4)} ${detail}${time}`.trimEnd();
+  return `${String(index).padStart(2)} ${step.id.padEnd(12)} ${word(result.status)}${detail ? '   ' + detail : ''}${time}`;
 }
 
 function stepDetails(result) {

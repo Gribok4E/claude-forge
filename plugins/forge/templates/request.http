@@ -1,0 +1,15 @@
+### <M> step 1: <name of the step>
+# expect: 200
+GET {{baseUrl}}/<path>
+Authorization: Bearer {{token}}
+
+### <M> step 2: <name of a case that must fail>
+# expect: 422
+POST {{baseUrl}}/<path>
+Content-Type: application/json
+
+{ "<field>": "<value>" }
+
+### <M> step 3: <a step that only a person can check>
+# manual
+GET {{baseUrl}}/<path>

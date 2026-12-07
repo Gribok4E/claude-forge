@@ -1,0 +1,93 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const loop = require('./fixtures/05b-task-loop/loop');
+const walk = require('./fixtures/05c-verify-gate-done/walk');
+const { ctxFor } = require('./helpers/store');
+const command = require('../scripts/commands/done');
+const verify = require('../scripts/commands/verify');
+const done = require('../scripts/lib/done');
+const store = require('../scripts/lib/store');
+
+const home = loop.isolateHome();
+const toys = [];
+test.after(() => {
+  for (const toy of toys) toy.cleanup();
+  fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+});
+
+function make() {
+  const toy = walk.makeWalk();
+  toys.push(toy);
+  return toy;
+}
+
+const runDone = (toy, argv) => walk.runCommand(toy, 'done', (ctx) => command.runWith(ctx, argv || [], { stage: 1 }));
+const runFinal = (toy) => walk.runCommand(toy, 'verify', (ctx) => verify.runWith(ctx, ['--final'], { modules: walk.NO_MODULES, stage: 1 }));
+const checked = (toy) => store.events(ctxFor(toy.repo), { type: 'done.checked' });
+
+test('done: not-done, ready, done on the walk fixture; a code change makes it not-done again', async () => {
+  const toy = make();
+  walk.tasksDone(toy, ['T-001', 'T-002', 'T-003'], 1);
+
+  const open = await runDone(toy);
+  assert.strictEqual(open.code, 1);
+  assert.match(open.lines[0], /^NOT DONE: (\d+) of (\d+) items open, \d+ not verified$/);
+  assert.strictEqual(open.lines[1], 'open:');
+  const keys = open.lines.slice(2).filter((line) => /^\s+\d+ /.test(line)).map((line) => line.trim().split(/\s+/)[1]);
+  for (const key of ['ac-tests', 'fresh-final-run', 'gates-approved', 'not-verified-list']) assert.ok(keys.includes(key), key + ' in ' + keys.join(','));
+  assert.ok(open.lines.some((line) => /gates-approved\s+gate m1 is not approved; gate m2 is not approved/.test(line)), open.lines.join('\n'));
+  assert.match(open.lines[open.lines.length - 1], /^not verified: \d+ \(forgectl verify --status\)$/);
+  assert.ok(!open.lines.join('\n').includes('100%'));
+  assert.ok(open.lines.length <= 40);
+  assert.deepStrictEqual(checked(toy).map((event) => event.data.state), ['not-done']);
+  assert.deepStrictEqual(checked(toy)[0].data.open, keys);
+
+  const quiet = await runDone(toy, ['--quiet']);
+  assert.deepStrictEqual([quiet.code, quiet.lines.length], [1, 1]);
+  assert.strictEqual(checked(toy).length, 1);
+  assert.match(done.stopLine(ctxFor(toy.repo)), /^forge: NOT DONE: [a-z-]+: .+; \d+ more\. forgectl done$/);
+
+  walk.tasksDone(toy, ['T-004'], 2);
+  walk.approveGate(toy, 'm1');
+  walk.approveGate(toy, 'm2');
+  const final = await runFinal(toy);
+  assert.strictEqual(final.code, 0, final.lines.join('\n') + (final.error || ''));
+  const ready = await runDone(toy);
+  assert.strictEqual(ready.code, 0, ready.lines.join('\n'));
+  assert.match(ready.lines[0], /^READY: (\d+) of \1 items proven for the current code, \d+ not verified\. The user decides: \/forge:approve finish$/);
+  assert.deepStrictEqual(checked(toy).map((event) => event.data.state), ['not-done', 'ready']);
+  assert.match(done.stopLine(ctxFor(toy.repo)), /^forge: READY: 0 open, \d+ not verified\. forgectl done$/);
+  assert.ok(done.verdict(ctxFor(toy.repo), { stage: 1 }).notVerified >= 3);
+
+  walk.approveGate(toy, 'finish');
+  const finished = await runDone(toy);
+  assert.strictEqual(finished.code, 0);
+  assert.match(finished.lines[0], /^DONE: the finish gate is approved and the evidence is for the current code, \d+ not verified$/);
+  assert.strictEqual(done.verdict(ctxFor(toy.repo), { stage: 1 }).state, 'done');
+
+  toy.write('src/late.txt', 'late\n');
+  toy.commit('a late change');
+  const late = await runDone(toy);
+  assert.strictEqual(late.code, 1);
+  assert.ok(late.lines.some((line) => /fresh-final-run\s+verify\.recorded is for another code tree/.test(line)), late.lines.join('\n'));
+  assert.deepStrictEqual(checked(toy).map((event) => event.data.state), ['not-done', 'ready', 'done', 'not-done']);
+});
+
+test('done: the stop line is null before the plan approval; usage; a later stage is "not verified", never open', async () => {
+  const early = loop.makeLoop();
+  toys.push(early);
+  assert.strictEqual(done.stopLine(early.fresh()), null);
+  assert.strictEqual(done.stopLine(null), null);
+
+  const toy = make();
+  const bad = await runDone(toy, ['--loud']);
+  assert.strictEqual(bad.code, 2);
+  const rows = done.items(ctxFor(toy.repo), 'finish', { stage: 1 });
+  assert.strictEqual(rows.find((row) => row.key === 'cold-start').state, 'not-verified');
+  assert.strictEqual(rows.find((row) => row.key === 'fresh-final-run').state, 'open');
+  assert.strictEqual(done.verdict(ctxFor(toy.repo), { stage: 1 }).open.some((item) => item.key === 'cold-start'), false);
+  assert.strictEqual(typeof command.verdict, 'function');
+  assert.strictEqual(typeof command.stopLine, 'function');
+});

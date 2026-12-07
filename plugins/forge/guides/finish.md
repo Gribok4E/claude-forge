@@ -1,0 +1,83 @@
+Used by: phase finish: after the last milestone (tier S: after the build), before the pull request
+Reads: the plan, the ledger (evidence, findings, base), `test-guide.md`, README.md, `git status`
+Exit: forgectl propose finish
+
+Do the steps in order. Nothing touches code after the last final verify.
+
+1. Base. Read `forgectl guide git`, point 5. Run `forgectl base`. When it says "never fetched" or the fetch is older than a day, ask the user to fetch. Behind: ask the user "merge now or later". Now: follow `forgectl guide git`, points 6 and 7. Later: go on; the report will name how far the branch is behind.
+<!-- forge:if tier=M,L -->
+2. Gaps. Run `forgectl trace`. For each ID without code or without a test: add a task card with milestone `finish`, then build it with `forgectl task start`, `forgectl task red`, `forgectl task green`. At most 3 rounds, then ask the user.
+<!-- forge:end -->
+<!-- forge:if tier=S -->
+2. Gaps. Run `forgectl trace` once. An ID without a test: write the test first (`forgectl task red`), then the code.
+<!-- forge:end -->
+<!-- forge:if tier=M,L -->
+3. README.md and CLAUDE.md, now and not later: a change outside the docs folder makes the final evidence stale.
+   - README.md: the block "Run locally" with the verify line of the launcher (`./dev verify`), and the runbook section.
+   - CLAUDE.md: run `forgectl lessons list --facts`. Show the proposed lines. Ask the user once. Write them only after a yes.
+   - One separate commit with only the lines of this feature.
+<!-- forge:end -->
+<!-- forge:if repo=existing -->
+   - Existing repo: add only lines for what this feature changed.
+<!-- forge:end -->
+<!-- forge:if tier=S -->
+3. README.md and CLAUDE.md: change them only when a start command or a convention changed. One separate commit.
+<!-- forge:end -->
+4. Start `forgectl verify --final` in the background, in its own message.
+5. While it runs: review round 1 (`forgectl guide review`, scope `branch`).
+<!-- forge:if tier=M,L -->
+   Also the final attack pass: `forgectl guide attack`.
+<!-- forge:end -->
+<!-- forge:if tier=S -->
+   The attack pass runs only when the feature touches a rule with a sensitive tag: `forgectl guide attack`.
+<!-- forge:end -->
+<!-- forge:if depth=deep -->
+   Deep: `forgectl deep start review` and `forgectl deep start attack --mode final` do both. Ask the user before each run.
+<!-- forge:end -->
+6. Follow the review loop until `forgectl review-check round` prints `READY` or `ASK`.
+   - `ASK`: show the open findings. Ask the user per finding: fix, accept, defer, or one more round. Do not decide for the user.
+   - After the last code change, run `forgectl verify --final` again and wait for green.
+<!-- forge:if tier=M,L -->
+7. Write the section `## Final` of `test-guide.md`: one short path through all milestones, the negative cases, a reset step, and the first 7 characters of the tree id that `forgectl verify --final` printed. Run every command step once against the running stack. Paste the real output as the expected result.
+<!-- forge:end -->
+<!-- forge:if tier=S -->
+7. Check `test-guide.md`: the one guide of the feature, with exact steps and real expected results.
+<!-- forge:end -->
+<!-- forge:if depth=deep -->
+   Deep: `forgectl deep start final-verify` walks the guide.
+<!-- forge:end -->
+8. Run `forgectl clean`. Kept or unknown items: ask the user once with the list, then `forgectl clean --drop <ids>` or `forgectl clean --keep <id> --reason "<text>"`. Images: show the sizes, ask, and run `forgectl clean --images` only after a yes. Then run `forgectl clean --check`.
+<!-- forge:if tier=M,L -->
+9. Run `forgectl retro --scope finish`. Show the candidates. They never block.
+<!-- forge:end -->
+<!-- forge:if tier=L -->
+   Tier L: do the roadmap checkpoint now: `forgectl guide program`, step 7.
+<!-- forge:end -->
+10. Commit the docs folder: one docs-only commit with explicit paths. Run `forgectl done`: every item is green except the approval of `finish`.
+11. Run `forgectl propose finish`. Show the summary as printed. Stop.
+    - `REFUSED P07`: the reason names what is missing (final verify, review loop, cleanup). Do that step, then propose again.
+    - `REFUSED P06`: a lint is red. Open the log that the line names. Fix what it says, then propose again.
+12. The user types `/forge:approve finish`. Feedback in place of the approval: make the change, then go back to the step the change touches. A code change: back to step 6.
+13. After the approval: commit `verify.md` (the approval wrote it again). Run `forgectl pr`, then `forgectl pr --body`. Show the push command and the pull request text, each in one code block. Do not type the push command into the shell. Stop.
+
+What the gate checks before it shows the proposal:
+
+| Lint | Red when |
+|---|---|
+| `done` | an item of `forgectl done` is open, other than the approval of `finish` |
+| `review` | `forgectl review-check round` does not say `READY` |
+| `findings` | a finding has no end, or a practice row is missing |
+| `fix` | a fix is open and a fixed finding does not name the check that missed it |
+| `clean` | `forgectl clean --check` is not green |
+| `committed` | `git status` shows a change that was not there at intake |
+| `subjects` | a commit subject breaks the stored form, is longer than 72 characters, or starts with `wip` or `fixup!` |
+| `test-guide` | the section `## Final` is missing or names another tree id (tier S: the file is missing) |
+| `readme` | the repo has a launcher and README.md does not hold its verify line (existing repo: a warning) |
+| `retro` | no `forgectl retro --scope finish` ran (tiers M and L) |
+
+The line `base` is never red. A base that was not checked, or a branch that is behind, goes to "Not verified".
+
+Words for the report: say what was run and what was not. Never write "100%". "CI was not run before this push" is always in the list.
+<!-- forge:if tier=L -->
+Tier L: the report holds the fixed line "not verified together with the other features of the program".
+<!-- forge:end -->

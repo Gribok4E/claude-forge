@@ -85,9 +85,10 @@ function doneOpen(ctx) {
   const gates = quiet(() => ctx.state().gates, []);
   const othersApproved = gates.filter((row) => row.gate !== 'finish').every((row) => row.own === 'approved');
   return open
-    .map((item) => (item !== null && typeof item === 'object' ? { id: String(item.id === undefined ? item.key : item.id), text: oneLine(item.text || item.title || '') } : { id: String(item), text: '' }))
-    .filter((item) => !(othersApproved && /^(27|gates-approved)$/.test(item.id)))
-    .filter((item) => !/^(30|workspace-clean)$/.test(item.id));
+    .map((item) => (item !== null && typeof item === 'object' ? { id: String(item.key || item.id), n: String(item.id), text: oneLine(item.text || item.title || '') } : { id: String(item), n: String(item), text: '' }))
+    .filter((item) => !(othersApproved && (item.id === 'gates-approved' || item.n === '27')))
+    .filter((item) => item.id !== 'workspace-clean' && item.n !== '30')
+    .map((item) => ({ id: item.id, text: item.text }));
 }
 
 function cleanState(ctx) {
@@ -185,7 +186,7 @@ function facts(ctx) {
   found.weakened = weakenedTexts(ctx, found.shown);
   found.notVerified = notVerifiedTexts(ctx);
   found.ready = found.evidence === 'fresh' && Boolean(found.round) && found.round.decision === 'READY' && found.clean.ok
-    && (found.done === null || found.done.length === 0);
+    && found.shown.every((f) => Boolean(f.end)) && (found.done === null || found.done.length === 0);
   return found;
 }
 
@@ -348,4 +349,4 @@ function sections(ctx) {
 
 // #endregion
 
-module.exports = { summary, sections, facts, openFix, doneOpen, lib, shortTree, deps, CI_LINE, PROGRAM_LINE, NO_FINAL };
+module.exports = { summary, sections, facts, openFix, doneOpen, forkOf, lib, shortTree, deps, CI_LINE, PROGRAM_LINE, NO_FINAL };

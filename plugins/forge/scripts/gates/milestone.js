@@ -1,0 +1,266 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const baselineLib = require('../lib/baseline');
+const done = require('../lib/done');
+const evidence = require('../lib/evidence');
+const hash = require('../lib/hash');
+const notverified = require('../lib/notverified');
+const parts = require('../lib/gateparts');
+const plandoc = require('../lib/plandoc');
+const store = require('../lib/store');
+const taskloop = require('../lib/taskloop');
+const testguide = require('../lib/testguide');
+
+const MAX_NOT_VERIFIED = 8;
+const MAX_STEP_LINES = 12;
+const TEXT_CHARS = 110;
+const COMMANDS = {
+  'second-author': 'forgectl guide build',
+  'coverage-and-faults': 'forgectl guide sabotage',
+  'cold-start': 'forgectl coldstart',
+  review: 'forgectl review-check',
+  'nothing-weakened': 'forgectl diffcheck --milestone',
+};
+
+function cut(text, max) {
+  const one = String(text === undefined || text === null ? '' : text).replace(/\s+/g, ' ').trim();
+  return one.length > max ? one.slice(0, max - 3) + '...' : one;
+}
+
+function numberOf(ctx) {
+  const n = ctx.gate && Number.isInteger(ctx.gate.n) ? ctx.gate.n : ctx.state().milestone;
+  if (!Number.isInteger(n)) throw Object.assign(new Error('the milestone gate has no milestone number'), { code: 'EGATE' });
+  return n;
+}
+
+function guideRel(ctx) {
+  return `${ctx.feature.docsRel}/test-guide.md`;
+}
+
+function httpFiles(ctx) {
+  try {
+    return fs.readdirSync(path.join(ctx.feature.docsAbs, 'http')).filter((name) => name.toLowerCase().endsWith('.http')).sort();
+  } catch (err) {
+    return [];
+  }
+}
+
+function contractOf(ctx) {
+  try {
+    return plandoc.loadContract(ctx, { approved: true });
+  } catch (err) {
+    if (err.code === 'EPLAN_NOFILE') return null;
+    throw err;
+  }
+}
+
+// #region Checks
+
+/** The green, not stale milestone record of the current code tree and contract, or null. */
+function greenRecord(ctx, n) {
+  const contract = contractOf(ctx);
+  if (!contract) return null;
+  const base = baselineLib.read(ctx);
+  return evidence.findGreen(ctx, {
+    scope: 'milestone', milestone: n, tree: ctx.live.tree(), contract: contract.hash, baseline: base ? hash.fileDocHash(baselineLib.file(ctx)) : null,
+  });
+}
+
+function evidenceCheck(ctx, n) {
+  const fresh = store.evidenceState(ctx, { milestone: n }) === 'fresh';
+  if (fresh && greenRecord(ctx, n)) return { ok: true, lines: [] };
+  return { ok: false, lines: [`no green verify for the current code. Run: forgectl verify --milestone M${n}`] };
+}
+
+/** Done-list items of the milestone gate that are open or stale: check lines "<key>: <open|stale>. Run: <command>". options: { stage, modules } (tests). */
+function standardsCheck(ctx, n, options) {
+  let rows;
+  try {
+    rows = done.items(ctx, 'm' + n, options);
+  } catch (err) {
+    if (err.code !== 'EDONELIST') throw err;
+    return { ok: false, lines: [`standards: ${err.message}`] };
+  }
+  const bad = rows.filter((row) => row.mode !== 'report' && (row.state === 'open' || row.state === 'stale'));
+  const lines = bad.map((row) => `${row.key}: ${row.state}${row.reason ? ` (${cut(row.reason, 80)})` : ''}. Run: ${COMMANDS[row.key] || `forgectl verify --milestone M${n}`}`);
+  return { ok: bad.length === 0, lines };
+}
+
+function guideCheck(ctx, n) {
+  let text;
+  try {
+    text = fs.readFileSync(path.join(ctx.feature.docsAbs, 'test-guide.md'), 'utf8');
+  } catch (err) {
+    return { ok: false, lines: [`${guideRel(ctx)} does not exist. Write the part of M${n} from templates/test-guide.md`] };
+  }
+  const result = testguide.check(text, `M${n}`, { httpFiles: httpFiles(ctx) });
+  return { ok: result.ok, lines: result.problems.map((problem) => `test guide: ${problem}`) };
+}
+
+function openFindings(ctx, n) {
+  const findings = parts.optionalLib(ctx, 'findings');
+  if (!findings || typeof findings.open !== 'function') return [];
+  return findings.open(ctx, { milestone: n }) || [];
+}
+
+function findingsCheck(ctx, n) {
+  const open = openFindings(ctx, n);
+  if (open.length === 0) return { ok: true, lines: [] };
+  return { ok: false, lines: open.slice(0, 10).map((item) => `open ${item.severity} finding ${item.id}: ${cut(item.title, 90)}. Fix it as a task, or judge it: forgectl review-check`) };
+}
+
+function retroCheck(ctx, n) {
+  const first = store.events(ctx, { type: 'task.started', where: (event) => event.data.milestone === n })[0];
+  const retro = store.lastEvent(ctx, 'retro.done');
+  if (retro && (!first || retro.seq > first.seq)) return { ok: true, lines: [] };
+  return { ok: false, warn: true, lines: [`no retro since the start of M${n}. Run: forgectl retro`] };
+}
+
+function lint(name, check) {
+  return {
+    name,
+    run() {
+      try {
+        return check();
+      } catch (err) {
+        return { ok: false, lines: [`${name}: ${cut(err && err.message ? err.message : err, 160)}`] };
+      }
+    },
+  };
+}
+
+// #endregion
+
+// #region Summary
+
+function stepLines(record) {
+  if (!record) return ['verify: no green run for the current code'];
+  const shown = record.steps.filter((step) => step.status !== 'not-run');
+  const lines = shown.slice(0, MAX_STEP_LINES).map((step) => {
+    const counts = step.counts ? `   ${step.counts.total} tests, ${step.counts.failed} failed, ${step.counts.skipped} skipped` : '';
+    return `${step.id.padEnd(12)} ${step.status === 'green' ? 'ok' : step.status}${counts}`;
+  });
+  if (shown.length > MAX_STEP_LINES) lines.push(`... and ${shown.length - MAX_STEP_LINES} more steps (verify.md)`);
+  return lines;
+}
+
+function severityLine(ctx, n) {
+  const findings = parts.optionalLib(ctx, 'findings');
+  if (!findings || typeof findings.list !== 'function') return 'findings: the review check is not part of this version';
+  let all = [];
+  try {
+    all = findings.list(ctx, { open: true, milestone: n }) || [];
+  } catch (err) {
+    return 'findings: could not be read';
+  }
+  const count = {};
+  for (const item of all) count[item.severity] = (count[item.severity] || 0) + 1;
+  const text = Object.keys(count).sort().map((key) => `${count[key]} ${key}`).join(', ');
+  return `open findings: ${text || 'none'}`;
+}
+
+function weakenedLines(ctx, n, record) {
+  const st = taskloop.state(ctx);
+  const out = [];
+  for (const item of st.reopened.filter((row) => row.milestone === n || row.milestone === null)) {
+    out.push(`reopened test ${item.file} (${item.task || '-'}): ${cut(item.reason, 80)}${item.decision ? ` [${item.decision}]` : ''}`);
+  }
+  for (const name of (record && record.flaky) || []) out.push(`flaky test (failed, then passed twice on the same code): ${cut(name, 90)}`);
+  const skipped = record ? record.steps.filter((step) => step.status === 'skipped').map((step) => step.id) : [];
+  if (skipped.length > 0) out.push(`verify steps that did not run: ${skipped.join(', ')}`);
+  const reworks = st.reworks[String(n)] || 0;
+  if (reworks > 0) out.push(`rework rounds of M${n}: ${reworks}`);
+  return out.concat(parts.acceptedTargets(ctx));
+}
+
+function noRedProof(ctx, n) {
+  const tasks = taskloop.state(ctx).tasks;
+  return Object.keys(tasks).filter((id) => tasks[id].milestone === n && ['green', 'done'].includes(tasks[id].state) && (tasks[id].enabling || !tasks[id].redRun)).sort();
+}
+
+function acLine(ctx, n) {
+  try {
+    return evidence.formatTrace(evidence.acStatus(ctx, { upTo: n })).pop();
+  } catch (err) {
+    return 'ACs: the coverage map could not be read';
+  }
+}
+
+function notVerifiedLines(ctx) {
+  let list = [];
+  try {
+    list = notverified.list(ctx);
+  } catch (err) {
+    return ['the "not verified" list could not be built'];
+  }
+  const lines = list.slice(0, MAX_NOT_VERIFIED).map((item) => cut(item.text, TEXT_CHARS));
+  if (list.length > MAX_NOT_VERIFIED) lines.push(`... and ${list.length - MAX_NOT_VERIFIED} more (verify.md, part "Not verified")`);
+  return lines;
+}
+
+// #endregion
+
+/** Gate "m<N>": one milestone. It needs a green verify record for the current code tree, the done-list proofs and a test guide. */
+module.exports = {
+  documents(ctx) {
+    return [{ path: guideRel(ctx) }].concat(httpFiles(ctx).map((name) => ({ path: `${ctx.feature.docsRel}/http/${name}` })));
+  },
+
+  lints(ctx) {
+    const n = numberOf(ctx);
+    const docs = module.exports.documents(ctx).map((doc) => doc.path);
+    const list = [
+      parts.changeLint(ctx),
+      parts.committedLint(ctx, docs),
+      lint('evidence', () => evidenceCheck(ctx, n)),
+      lint('standards', () => standardsCheck(ctx, n)),
+      lint('testguide', () => guideCheck(ctx, n)),
+      lint('findings', () => findingsCheck(ctx, n)),
+      lint('retro', () => retroCheck(ctx, n)),
+    ];
+    if (ctx.feature.control.ui === true) list.push(...parts.optionalLints(ctx, [{ lib: 'ui-compare', fn: 'milestoneLint', args: [] }]));
+    return list;
+  },
+
+  summary(ctx) {
+    const n = numberOf(ctx);
+    const contract = contractOf(ctx);
+    const row = contract ? contract.milestones.find((item) => item.id === `M${n}`) : null;
+    const record = greenRecord(ctx, n);
+    const what = [
+      `M${n}: ${row && row.goal ? cut(row.goal, TEXT_CHARS) : 'milestone'}`,
+      `demo: ${row && row.demo ? cut(`via ${row.demo.via}: ${row.demo.text}`, TEXT_CHARS) : 'none in the plan'}`,
+      `code tree ${String(ctx.live.tree()).slice(0, 7)}${record ? `, verify run ${record.run}` : ''}`,
+      acLine(ctx, n),
+    ];
+    const extra = stepLines(record);
+    const noRed = noRedProof(ctx, n);
+    if (noRed.length > 0) extra.push(`Tasks without a red proof: ${noRed.join(', ')}`);
+    extra.push(severityLine(ctx, n));
+    extra.push(`Test it: ${guideRel(ctx)}, part M${n}`);
+    extra.push(`Then type /forge:approve m${n}, or write what is wrong.`);
+    return {
+      what,
+      extra: extra.slice(0, 20),
+      sourcesNotChecked: [],
+      weakened: weakenedLines(ctx, n, record),
+      notVerified: notVerifiedLines(ctx),
+      veto: [],
+    };
+  },
+
+  canApprove(ctx) {
+    const n = numberOf(ctx);
+    const reasons = [];
+    for (const check of [evidenceCheck(ctx, n), standardsCheck(ctx, n), findingsCheck(ctx, n)]) {
+      if (!check.ok) reasons.push(...check.lines);
+    }
+    return { ok: reasons.length === 0, reason: reasons.slice(0, 4).join('; ') };
+  },
+
+  evidenceCheck,
+  standardsCheck,
+  guideCheck,
+  greenRecord,
+};

@@ -121,7 +121,7 @@ const ADAPTERS = {
   },
   guide: {
     owner: '05', lib: 'httpfile', stage: 2, repoCode: true,
-    call: (mod, ctx, env) => mod.runDir({ docsDir: ctx.feature.docsAbs, top: env.top, timeoutMs: env.timeoutMs }),
+    call: (mod, ctx, env) => mod.runDir({ docsDir: ctx.feature.docsAbs, top: env.top }),
   },
   drill: { owner: '09a', lib: 'signals', stage: 2, repoCode: true, call: (mod, ctx) => mod.drill(ctx) },
   coverage: {

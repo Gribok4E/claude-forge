@@ -65,7 +65,7 @@ function factOf(key, value, facts) {
 
 /**
  * The run facts and the approvals of a verify.md text: { facts: { tier, depth, base, forgeVersion, ui, milestones }, approvals: [{ gate, hashes, date }] }.
- * <remarks>Missing parts are null. A gate that was approved more than once keeps its last row.</remarks>
+ * <remarks>Missing parts are null. A gate that was approved more than once keeps its last row. The approvals may be table rows or lines "- <gate>: approved ...; <key>=<hash>".</remarks>
  */
 function readVerify(text) {
   const facts = { tier: null, depth: null, base: null, forgeVersion: null, ui: null, milestones: null };
@@ -81,8 +81,15 @@ function readVerify(text) {
     }
     const cells = cellsOf(line);
     if (cells === null) {
-      const pair = /^\s*[-*]?\s*([A-Za-z][A-Za-z ]{1,20}):\s*(.+)$/.exec(line);
-      if (pair && !/^approvals/.test(section)) factOf(pair[1], pair[2], facts);
+      const pair = /^\s*[-*]?\s*`?([A-Za-z][A-Za-z0-9 -]{0,20}?)`?:\s*(.+)$/.exec(line);
+      if (!pair) continue;
+      if (!/^approvals/.test(section)) factOf(pair[1], pair[2], facts);
+      else if (/^approved\b/i.test(pair[2].trim())) {
+        const gate = plain(pair[1]).toLowerCase();
+        const date = /\d{4}-\d{2}-\d{2}/.exec(pair[2]);
+        byGate.delete(gate);
+        byGate.set(gate, { gate, hashes: hashesOf(pair[2]), date: date ? date[0] : null });
+      }
       continue;
     }
     if (isRule(cells)) continue;

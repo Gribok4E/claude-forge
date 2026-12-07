@@ -1,0 +1,148 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const store = require('./store');
+
+const STATES = { 'not-done': 'NOT DONE', ready: 'READY', done: 'DONE' };
+const AFTER_PLAN = new Set(['build', 'finish', 'done']);
+const TEXT_CHARS = 160;
+
+function fail(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
+function guarded(name) {
+  try {
+    return require(name);
+  } catch (err) {
+    if (err.code === 'MODULE_NOT_FOUND' && String(err.message).includes(name.replace(/^\.\//, ''))) return null;
+    throw err;
+  }
+}
+
+function pick(modules, name) {
+  return modules && Object.prototype.hasOwnProperty.call(modules, name) ? modules[name] : guarded('./' + name);
+}
+
+function cut(text, max) {
+  const one = String(text === undefined || text === null ? '' : text).replace(/\s+/g, ' ').trim();
+  return one.length > max ? one.slice(0, max - 3) + '...' : one;
+}
+
+function approvedHashes(control) {
+  const out = {};
+  for (const gate of Object.values((control && control.gates) || {})) {
+    if (gate && gate.approved) Object.assign(out, gate.approved.hashes || {});
+  }
+  return out;
+}
+
+/** Facts of the feature that the done list asks for. A fact that is not known is left out: the item then stays in the list. */
+function facts(ctx) {
+  const control = ctx.feature.control;
+  const top = ctx.repo.top;
+  return {
+    'has-ui': control.ui === true,
+    'existing-repo': control.repoType === 'existing',
+    'has-launcher': fs.existsSync(path.join(top, 'dev')) || fs.existsSync(path.join(top, 'dev.cmd')),
+  };
+}
+
+/**
+ * The options of donelist.itemsFor and donelist.proofDetail for a gate: options(ctx, gate, { stage, modules }).
+ * gate: 'finish' or 'm<N>'. `gates` holds every gate before finish; `approvedGates` the ones that are approved now.
+ */
+function options(ctx, gate, given) {
+  const opts = given || {};
+  const control = ctx.feature.control;
+  const rows = ctx.state().gates.filter((row) => row.gate !== 'finish');
+  const catalogue = guarded('./catalogue');
+  const stage = Number.isInteger(opts.stage) ? opts.stage : catalogue ? catalogue.pluginStage(ctx.pluginRoot) : 0;
+  const out = {
+    tier: control.tier, depth: control.depth, facts: facts(ctx), gate, tree: ctx.live.tree(), approvedHashes: approvedHashes(control),
+    gates: rows.map((row) => row.gate), approvedGates: rows.filter((row) => row.own === 'approved').map((row) => row.gate),
+  };
+  if (stage > 0) out.stage = stage;
+  const canary = pick(opts.modules, 'canary');
+  if (canary && typeof canary.protectedHash === 'function') {
+    try {
+      out.protectedHash = canary.protectedHash(ctx);
+    } catch (err) {
+      out.protectedHash = null;
+    }
+  }
+  return out;
+}
+
+/**
+ * The state of every done-list item of a gate: items(ctx, gate, { stage, modules }) -> [{ id, key, title, mode, state, reason }].
+ * state: 'proven', 'open', 'stale' or 'not-verified'. Throws EDONELIST when the list is not installed or broken.
+ */
+function items(ctx, gate, given) {
+  const donelist = pick(given && given.modules, 'donelist');
+  if (!donelist) throw fail('EDONELIST', 'the definition-of-done list is not installed');
+  const opts = options(ctx, gate, given);
+  const events = store.events(ctx, {});
+  return donelist.itemsFor(donelist.load(ctx.pluginRoot), opts).map((row) => {
+    const detail = donelist.proofDetail(row.item, events, opts);
+    const part = detail.parts.find((item) => item.state === detail.state) || {};
+    return { id: row.item.id, key: row.item.key, title: row.item.title, mode: row.mode, state: detail.state, reason: part.reason || null };
+  });
+}
+
+function notVerifiedCount(ctx, modules) {
+  const notverified = pick(modules, 'notverified');
+  if (!notverified) return 0;
+  try {
+    return notverified.list(ctx).length;
+  } catch (err) {
+    return 0;
+  }
+}
+
+/**
+ * The verdict of the feature: verdict(ctx, { stage, modules }) -> { state, open: [{ id, key, text }], notVerified, total, reports: [{ id, key, text }] }.
+ * state: 'not-done' (an item is open or stale), 'ready' (all proven for the current code, gate finish not approved), 'done' (gate finish approved and the final evidence is for the current code).
+ * @remarks An item of mode "report" is never open. The model cannot change the result: it is computed from the ledger and the code tree id.
+ */
+function verdict(ctx, given) {
+  if (!ctx || !ctx.feature) throw fail('ENOFEATURE', 'no forge feature on this branch');
+  const rows = items(ctx, 'finish', given);
+  const text = (row) => cut(row.reason || row.state, TEXT_CHARS);
+  const open = rows.filter((row) => row.mode !== 'report' && (row.state === 'open' || row.state === 'stale')).map((row) => ({ id: row.id, key: row.key, text: text(row) }));
+  const reports = rows.filter((row) => row.mode === 'report' && row.state !== 'proven').map((row) => ({ id: row.id, key: row.key, text: text(row) }));
+  const control = ctx.feature.control;
+  const finish = control.gates.finish;
+  const approved = control.state === 'done' || Boolean(finish && finish.approved);
+  let state = 'not-done';
+  if (open.length === 0) state = approved && store.evidenceState(ctx, { final: true }) === 'fresh' ? 'done' : 'ready';
+  return { state, open, notVerified: notVerifiedCount(ctx, given && given.modules), total: rows.length, reports };
+}
+
+/** The first line of forgectl done. It never says "100%"; the count of "not verified" lines is always in it. */
+function headLine(result) {
+  const nv = `${result.notVerified} not verified`;
+  if (result.state === 'not-done') return `NOT DONE: ${result.open.length} of ${result.total} items open, ${nv}`;
+  if (result.state === 'ready') return `READY: ${result.total} of ${result.total} items proven for the current code, ${nv}. The user decides: /forge:approve finish`;
+  return `DONE: the finish gate is approved and the evidence is for the current code, ${nv}`;
+}
+
+/**
+ * One line for the Stop hook, or null before the plan approval and on any error: stopLine(ctx) -> string | null.
+ * @remarks It never blocks and never throws.
+ */
+function stopLine(ctx) {
+  try {
+    if (!ctx || !ctx.feature || !AFTER_PLAN.has(ctx.state().phase)) return null;
+    const result = verdict(ctx);
+    const name = STATES[result.state];
+    if (result.open.length === 0) return `forge: ${name}: 0 open, ${result.notVerified} not verified. forgectl done`;
+    const first = result.open[0];
+    const more = result.open.length > 1 ? `; ${result.open.length - 1} more` : '';
+    return `forge: ${name}: ${first.key}: ${cut(first.text, 90)}${more}. forgectl done`;
+  } catch (err) {
+    return null;
+  }
+}
+
+module.exports = { verdict, stopLine, headLine, items, options, facts, STATES };
