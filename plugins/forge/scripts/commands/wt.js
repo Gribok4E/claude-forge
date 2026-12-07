@@ -1,5 +1,4 @@
 'use strict';
-const path = require('node:path');
 
 const USAGE = 'forgectl wt sync <sha> | forgectl wt check [--final] | forgectl wt add <item or slug>';
 const STOP = ' Stop and report BLOCKED.';
@@ -121,21 +120,21 @@ function check(ctx, argv) {
 // #region Add
 
 /** The printed lines of a new feature checkout. */
-function addLines(result, repoName) {
+function addLines(result) {
+  const suffix = require('../lib/launcher').instanceSuffix(result.path);
   return [
     `checkout ready: ${result.path} (branch ${result.branch}, slot ${result.slot})`,
     `Open a new Claude Code session in that folder and type: /forge:start ${result.slug}`,
-    `Stack of slot ${result.slot}: Compose project ${repoName}-s${result.slot}, ports +${100 * result.slot}.`,
+    `Stack of slot ${result.slot}: its own Compose project (the name ends with -${suffix}). Start it there with ./dev up --isolated: it takes free ports.`,
   ];
 }
 
 function add(ctx, argv) {
   if (argv.length !== 1 || argv[0].startsWith('-')) throw refusal(2, 'wt: usage: forgectl wt add <item or slug>');
   needFeature(ctx);
-  const wtmark = require('../lib/wtmark');
   if (ctx.repo.linked) throw refusal(1, 'refused: run this in the main checkout');
   const result = refusing(() => require('../lib/slots').addCheckout(ctx, argv[0]));
-  ctx.out.lines(addLines(result, path.basename(wtmark.mainTop(ctx.repo))));
+  ctx.out.lines(addLines(result));
   return 0;
 }
 

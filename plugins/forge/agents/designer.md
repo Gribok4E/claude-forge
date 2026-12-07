@@ -18,6 +18,7 @@ Rules
 - After the kit is approved: only kit components and tokens. A missing component: list it, do not invent it.
 - Plain HTML and CSS. No build step, no package, no outside font, script or image address.
 - Every screen has every state the brief lists (empty, loading, error, validation, success, no permission, long content).
+- The caller gives an answer form: fill it too.
 - You cannot ask the user. Never guess a business fact: list it under `Questions`.
 
 Output

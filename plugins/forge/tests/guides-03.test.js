@@ -57,7 +57,7 @@ test('no banned word, no line of RULES.md, plain commands only', () => {
     const text = textOf(name);
     assert.deepStrictEqual(wording.check(text, cat, { maxLine: 0 }).faults.filter((fault) => fault.kind === 'banned'), [], name);
     for (const line of text.split('\n')) assert.ok(!rules.includes(line.trim()), `${name} repeats a rule line`);
-    for (const span of text.match(/`forgectl [^`]+`/g) || []) assert.ok(!/[|;&$]|\bcd\b/.test(span.replace(/yes\|no|pii\|secret|<S\|M>/g, '')), `${name}: ${span}`);
+    for (const span of text.match(/`forgectl [^`]+`/g) || []) assert.ok(!/[|;&$]|\bcd\b/.test(span.replace(/yes\|no|pii\|secret|<S\|M>|<service\|cli\|library>/g, '')), `${name}: ${span}`);
   }
 });
 

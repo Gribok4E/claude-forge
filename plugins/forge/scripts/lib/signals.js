@@ -244,14 +244,22 @@ function rowProblems(rows, add) {
   }
 }
 
+/** The short form of a section body: 'na' (the one line `n/a: <reason>`), 'inherits' (first line `inherits: architecture`) or null. */
+function sectionForm(lines) {
+  const content = lines.filter((line) => line.trim() !== '' && !isComment(line)).map((line) => line.trim());
+  if (content.length === 1 && /^n\/a:\s*\S/.test(content[0])) return 'na';
+  if (content.length > 0 && /^inherits:\s*architecture\s*$/.test(content[0])) return 'inherits';
+  return null;
+}
+
 /**
- * The "Observability" section of a design text: { mode, rows, health, alerts, problems, startLine, size, hasHealth }.
- * @remarks `problems` holds only what this section shows alone: [{ id, line, text }]. Checks against other documents are in `lint`.
+ * The "Observability" section of a design text: { mode, rows, health, alerts, problems, startLine, size, hasHealth, na, inherits }.
+ * @remarks `problems` holds only what this section shows alone: [{ id, line, text }]. Checks against other documents are in `lint`. A section with the one line `n/a: <reason>` has no problem and no row. A section that starts with `inherits: architecture` may leave out the Mode line and the tables.
  */
 function parseSignalTable(designText) {
   const problems = [];
   const add = (id, line, text) => problems.push({ id: id || '', line, text });
-  const out = { mode: null, rows: [], health: [], alerts: [], problems, startLine: 0, size: 0, hasHealth: false };
+  const out = { mode: null, rows: [], health: [], alerts: [], problems, startLine: 0, size: 0, hasHealth: false, na: false, inherits: false };
   const sec = sectiontable.section(designText, 'Observability');
   if (!sec) {
     add('', 0, 'section "Observability" is missing');
@@ -259,13 +267,17 @@ function parseSignalTable(designText) {
   }
   out.startLine = sec.startLine;
   out.size = sec.lines.filter((line) => line.trim() !== '' && !isComment(line)).length;
+  const form = sectionForm(sec.lines);
+  out.na = form === 'na';
+  out.inherits = form === 'inherits';
+  if (out.na) return out;
   sec.lines.forEach((line, index) => {
     const mode = /^Mode:\s*(.*)$/.exec(line.trim());
     if (!mode || out.mode !== null) return;
     out.mode = mode[1].trim();
     if (out.mode !== 'build' && out.mode !== 'adopt') add('', sec.startLine + index + 1, `Mode "${out.mode}" is not "build" or "adopt"`);
   });
-  if (out.mode === null) add('', sec.startLine, 'the line "Mode: build" or "Mode: adopt" is missing');
+  if (out.mode === null && !out.inherits) add('', sec.startLine, 'the line "Mode: build" or "Mode: adopt" is missing');
   for (const line of sec.lines) {
     const m = /^[-*]\s+(.+?):\s*(ops\/\S+)\s*$/.exec(line.trim());
     if (m) out.alerts.push({ name: m[1].trim(), path: m[2] });
@@ -273,7 +285,7 @@ function parseSignalTable(designText) {
   const tables = tablesIn(sec.lines, sec.startLine);
   const signals = tableWith(tables, ['ID', 'Kind']);
   if (!signals) {
-    add('', sec.startLine, 'the Signals table is missing (columns: ' + SIGNAL_COLUMNS.join(' | ') + ')');
+    if (!out.inherits) add('', sec.startLine, 'the Signals table is missing (columns: ' + SIGNAL_COLUMNS.join(' | ') + ')');
   } else {
     if (!sameColumns(signals.headers, SIGNAL_COLUMNS)) add('', signals.line, 'the Signals table must have the columns ' + SIGNAL_COLUMNS.join(' | '));
     out.rows = signals.rows.map((row) => signalRow(row, add));
@@ -289,6 +301,65 @@ function parseSignalTable(designText) {
     }));
   }
   return out;
+}
+
+/** architecture.md of the program of this feature (approved text first, then the working file), or null. */
+function architectureText(ctx) {
+  const program = guarded('program');
+  if (!program || typeof program.programOf !== 'function') return null;
+  let found;
+  try {
+    found = program.programOf(ctx);
+  } catch (err) {
+    return null;
+  }
+  if (!found || found.own) return null;
+  const rel = `${found.docsRel}/architecture.md`.split('/');
+  for (const file of [path.join(found.dir, 'approved', 'product', ...rel), path.join(ctx.repo.top, ...rel)]) {
+    try {
+      return fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+    } catch (err) {
+      continue;
+    }
+  }
+  return null;
+}
+
+function mergeBy(base, own, key) {
+  const names = new Set(own.map((item) => String(item[key]).toLowerCase()));
+  return base.filter((item) => !names.has(String(item[key]).toLowerCase())).concat(own);
+}
+
+/**
+ * The signal parts of a design text with the inherited rows of the program: parseSignalTable(designText) plus `merged`.
+ * @remarks Only a section that starts with `inherits: architecture` reads architecture.md. A row of the feature replaces the program row with the same ID, service or alert name. `merged` is false when no architecture.md with an "Observability" section was found; then only the rows of the feature are in the result.
+ */
+function designSignals(ctx, designText) {
+  const own = Object.assign(parseSignalTable(designText), { merged: false });
+  if (!own.inherits) return own;
+  const baseText = architectureText(ctx);
+  const base = baseText === null ? null : parseSignalTable(baseText);
+  if (!base || base.startLine === 0 || base.na || base.inherits) return own;
+  return Object.assign(own, {
+    merged: true, mode: own.mode === null ? base.mode : own.mode, rows: mergeBy(base.rows, own.rows, 'id'),
+    health: mergeBy(base.health, own.health, 'service'), alerts: mergeBy(base.alerts, own.alerts, 'name'), hasHealth: own.hasHealth || base.hasHealth,
+  });
+}
+
+/**
+ * The components the design lint compares with: null (no section), false (cannot be checked) or [{ name, role, line }].
+ * @remarks false is for a "Local stack" section with `n/a: <reason>`, or with `inherits: architecture` when no architecture.md was found.
+ */
+function designStack(ctx, designText) {
+  const sec = sectiontable.section(designText, 'Local stack');
+  if (!sec) return null;
+  const form = sectionForm(sec.lines);
+  if (form === 'na') return false;
+  const own = localStack(designText) || [];
+  if (form !== 'inherits') return own;
+  const baseText = architectureText(ctx);
+  const base = baseText === null ? null : localStack(baseText);
+  return base ? mergeBy(base, own, 'name') : false;
 }
 
 /** The components of the "Local stack" section: null (no section) or [{ name, role, line }]. */
@@ -359,9 +430,9 @@ function lintDesign(ctx) {
   const text = workingText(ctx, 'design.md');
   if (text === null) throw refuseLint(rel, 'design');
   const c = collector(rel);
-  const parsed = parseSignalTable(text);
+  const parsed = designSignals(ctx, text);
   parsed.problems.forEach((item) => c.add(item.id, item.line, item.text));
-  if (parsed.startLine === 0) return c;
+  if (parsed.startLine === 0 || parsed.na || (parsed.inherits && !parsed.merged)) return c;
   if (parsed.size > SECTION_LINES) c.add('', parsed.startLine, `section "Observability" has ${parsed.size} lines, at most ${SECTION_LINES}`);
   const used = new Map();
   for (const row of parsed.rows) {
@@ -375,7 +446,7 @@ function lintDesign(ctx) {
     if (/^R-\d{3}$/.test(target) && count > ROWS_PER_REQ) c.warn(target, 0, `${target} has ${count} signal rows, more than ${ROWS_PER_REQ}`);
   }
   if (!isService(ctx)) return c;
-  const stack = localStack(text);
+  const stack = designStack(ctx, text);
   if (stack === null) c.add('', 0, 'section "Local stack" is missing: services and dependencies cannot be checked');
   const names = new Set((stack || []).map((item) => item.name));
   for (const app of (stack || []).filter((item) => item.role === 'app')) {
@@ -384,7 +455,7 @@ function lintDesign(ctx) {
   if (!parsed.hasHealth) c.add('', parsed.startLine, 'the health table is missing (columns: ' + HEALTH_COLUMNS.join(' | ') + ')');
   for (const row of parsed.health) {
     for (const dep of row.dependencies) {
-      if (stack !== null && !names.has(dep)) c.add('', row.line, `hard dependency "${dep}" of ${row.service} is not a component of "Local stack"`);
+      if (Array.isArray(stack) && !names.has(dep)) c.add('', row.line, `hard dependency "${dep}" of ${row.service} is not a component of "Local stack"`);
     }
   }
   return c;
@@ -436,7 +507,7 @@ function lintPlan(ctx) {
   const designText = workingText(ctx, 'design.md');
   if (designText === null) throw refuseLint(docRel(ctx, 'design.md'), 'plan');
   const c = collector(rel);
-  const parsed = parseSignalTable(designText);
+  const parsed = designSignals(ctx, designText);
   const map = coverageMap(ctx, text);
   const parts = planParts(text);
   for (const row of parsed.rows) {
@@ -804,7 +875,7 @@ function observeInputs(ctx, options) {
   const sinceMs = toMs(options.since);
   return {
     top, tierS, run, tapFile, planText,
-    parsed: designText === null ? { rows: [], health: [], alerts: [], problems: [] } : parseSignalTable(designText),
+    parsed: designText === null ? { rows: [], health: [], alerts: [], problems: [] } : designSignals(ctx, designText),
     sinceMs: sinceMs === null ? started : sinceMs,
   };
 }
@@ -1085,7 +1156,7 @@ async function drill(ctx, options) {
   if (typeof run.instance !== 'string' || !INSTANCE.test(run.instance)) throw refuseDrill('signals drill: the instance name in .dev/run.json is not valid. Refused.');
   const designText = approvedText(ctx, 'design.md');
   if (designText === null) throw refuseDrill('signals drill: no approved design.md. Approve the design gate first.');
-  const apps = drillTargets(run, parseSignalTable(designText));
+  const apps = drillTargets(run, designSignals(ctx, designText));
   if (apps.length === 0) throw refuseDrill('signals drill: the approved health table has no row.');
   const compose = composer(ctx, run, opts);
   const record = { kind: 'signals-drill', schema: 1, result: 'red', tree: treeOf(ctx), dependencies: [], monitoringStopped: null, notRestored: [] };
@@ -1210,7 +1281,7 @@ function notVerifiedEntries(ctx) {
   if (!ctx || !ctx.feature) return out;
   const designText = approvedText(ctx, 'design.md') || workingText(ctx, 'design.md') || '';
   if (/mssql/i.test(designText) && process.arch === 'arm64') out.push('SQL Server runs under emulation; Microsoft does not support it');
-  if (designText !== '' && parseSignalTable(designText).rows.some((row) => row.alert !== null) && !/promtool|prom\/prometheus/i.test(designText)) out.push('alert rule tests');
+  if (designText !== '' && designSignals(ctx, designText).rows.some((row) => row.alert !== null) && !/promtool|prom\/prometheus/i.test(designText)) out.push('alert rule tests');
   const observed = latestRecord(ctx, 'signals-observe');
   if (observed && observed.result === 'skipped') out.push('signals in the tap (signals observe was skipped)');
   const ids = observed && Array.isArray(observed.notVerified) ? observed.notVerified.filter((item) => /^R-\d{3}$/.test(item)) : [];
@@ -1223,7 +1294,7 @@ function notVerifiedEntries(ctx) {
 // #endregion
 
 module.exports = {
-  parseSpecSignals, parseSignalTable, localStack, lint, defaultGate,
+  parseSpecSignals, parseSignalTable, designSignals, localStack, lint, defaultGate,
   observe, observeLines, drill, drillLines, trace, traceLines, notVerifiedEntries,
   readRun, isLocalUrl, DEFAULTS,
 };

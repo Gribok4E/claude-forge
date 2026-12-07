@@ -213,6 +213,40 @@ test('checkStart: a branch without a program is refused', () => {
   assert.deepStrictEqual(program.checkStart(plain.ctx, 'F-01', 'HEAD'), { ok: false, missing: [], msg: 'Only a program (tier L) has roadmap items. This branch has none.' });
 });
 
+test('a branch with no record finds the program by name: slot checkout or the default branch of the model host', () => {
+  const w = world();
+  w.approve();
+  const sha = w.repo.git(['rev-parse', 'HEAD']);
+  w.repo.git(['switch', '-q', '-c', 'feature/2026-12-01-platform']);
+  const bare = w.fresh();
+  assert.strictEqual(bare.feature, null);
+  assert.strictEqual(program.programOf(bare), null);
+  assert.deepStrictEqual(program.programNames(bare), ['billing']);
+  const name = program.programNames(bare)[0];
+  const found = program.programOf(bare, { program: name });
+  assert.strictEqual(found.own, false);
+  assert.strictEqual(found.docsRoot, 'docs');
+  assert.match(program.checkStart(bare, 'F-00', sha).msg, /^Only a program/);
+  assert.deepStrictEqual(program.checkStart(bare, 'F-00', sha, { program: name }), { ok: true, missing: [], msg: '' });
+  assert.deepStrictEqual(program.checkStart(bare, 'F-01', sha, { program: name }).missing, ['F-00']);
+  assert.strictEqual(program.itemStates(bare, { program: name }).length, 4);
+  assert.deepStrictEqual(program.drift(bare, 'HEAD', { program: name }), { ok: true, changed: [], approved: true });
+  assert.match(program.programHashes(bare, 'HEAD', { program: name }).product, /^sha256:/);
+  assert.strictEqual(program.checkStart(bare, 'F-00', sha, { program: 'nothing' }).msg, 'nothing is not a program (tier L) of this repository.');
+  assert.strictEqual(program.programOf(bare, { program: '../x' }), null);
+});
+
+test('programOf: a named program that is not the one of the branch is read from its record; a feature is no program', () => {
+  const w = world();
+  w.approve();
+  const name = w.ctx.feature.name;
+  assert.strictEqual(program.programOf(w.ctx, { program: name }).own, true);
+  const own = w.feature('F-00', '2026-12-01-platform');
+  assert.strictEqual(program.programOf(own, { program: name }).own, false);
+  assert.strictEqual(program.programOf(own, { program: '2026-12-01-platform' }), null);
+  assert.deepStrictEqual(program.programNames(own), [name]);
+});
+
 test('drift: a program document committed after the approval is found, also from a feature branch', () => {
   const w = world();
   assert.deepStrictEqual(program.drift(w.ctx), { ok: false, changed: [], approved: false });

@@ -62,7 +62,7 @@ const DOCS_NOTE = {
   'md-lint': 'a markdown lint',
 };
 
-const deps = { program: undefined };
+const deps = { program: undefined, slots: undefined };
 
 function refusal(exit, text) {
   return Object.assign(new Error(text), { exit });
@@ -224,6 +224,60 @@ function programFact(ctx, info) {
   return fact(own.program, { branch: info.branch, tip: info.headSha });
 }
 
+function loadSlots() {
+  if (deps.slots !== undefined) return deps.slots;
+  try {
+    return require('../lib/slots');
+  } catch (err) {
+    if (err.code === 'MODULE_NOT_FOUND') return null;
+    throw err;
+  }
+}
+
+function programRecord(ctx, name) {
+  if (!paths.validFeatureName(name)) return null;
+  const featurePaths = paths.featurePaths(ctx.controlRoot, name);
+  let control = null;
+  try {
+    control = require('../lib/control').loadInfo(featurePaths.dir).control;
+  } catch (err) {
+    control = null;
+  }
+  if (!control || control.kind !== 'program' || control.damaged) return null;
+  const docsRel = typeof control.docsPath === 'string' ? control.docsPath : null;
+  return { name, dir: featurePaths.dir, docsRel, docsAbs: docsRel === null ? null : path.join(ctx.repo.top, ...docsRel.split('/')), paths: featurePaths, control, refolded: false };
+}
+
+/**
+ * The program of a feature checkout that "forgectl wt add" made for this roadmap item, in the form of programFact plus { slot, record }, or null.
+ * @remarks The branch of such a checkout has no forge record. The row of slots.json names the item and the program.
+ */
+function slotRow(ctx, info) {
+  if (ctx.feature || !ctx.controlRoot) return null;
+  const lib = loadSlots();
+  const row = lib && typeof lib.rowOf === 'function' ? lib.rowOf(ctx.controlRoot, info.top) : null;
+  return row && typeof row.program === 'string' && row.program !== '' ? row : null;
+}
+
+function slotFact(ctx, info, flags) {
+  const itemId = flags.item;
+  const row = slotRow(ctx, info);
+  if (!row) return null;
+  if (row.item !== itemId) throw refusal(1, `This checkout was made for the roadmap item ${row.item || '(none)'}, not for ${itemId}. Pass --item ${row.item || '<its item>'}, or start ${itemId} in its own checkout.`);
+  if (row.branch && row.branch !== info.branch) throw refusal(1, `This checkout was made for the branch ${row.branch}, but it is on ${info.branch}. Switch back to ${row.branch} first.`);
+  const record = programRecord(ctx, row.program);
+  if (!record) return null;
+  if (flags.branch !== undefined) throw refusal(1, `This checkout already has the branch of ${itemId} (${info.branch}): do not pass --branch.`);
+  const extra = record.control.extra || {};
+  return { name: row.program, docsRoot: extra.docsRoot || null, domainPath: record.control.domainPath, stackedOn: null, slot: row.slot, record };
+}
+
+/** The ctx that the program module reads: in a feature checkout of a program its feature is the program record. */
+function programCtx(ctx, program) {
+  if (!program || !program.record) return ctx;
+  return Object.create(ctx, { feature: { value: program.record, enumerable: true } });
+}
+
 /** The quick record of this branch, or null. A feature start replaces it. */
 function quickOf(ctx) {
   return ctx.feature && ctx.feature.control.kind === 'quick' ? ctx.feature.name : null;
@@ -234,9 +288,9 @@ function gather(ctx, flags, options) {
   const info = repocheck.inspectRepo(ctx.cwd);
   if (info.refusal) throw refusal(1, info.refusal.message);
   if (ctx.lookup && ctx.lookup.error) throw refusal(1, 'The forge record of this repository is damaged. The user types /forge:doctor.');
-  const program = options && options.item ? programFact(ctx, info) : null;
+  const program = options && options.item ? programFact(ctx, info) || slotFact(ctx, info, flags) : null;
   if (options && options.item && !program) {
-    throw refusal(1, 'intake arm --item works on the branch of a program (tier L) or, for a stacked start, on the branch of a feature of that program. This branch has neither.');
+    throw refusal(1, 'intake arm --item works on the branch of a program (tier L), in a checkout that forgectl wt add made for the item or, for a stacked start, on the branch of a feature of that program. This branch has none of them.');
   }
   const quick = quickOf(ctx);
   if (ctx.lookup && ctx.lookup.feature && !program && !quick) {
@@ -244,7 +298,8 @@ function gather(ctx, flags, options) {
   }
   const doctor = doctorFact(ctx);
   const base = baseOf(info, flags.base);
-  return { info, doctor, base, program, quick, docs: docsFact(info, flags, program ? program.docsRoot : null) };
+  const slot = options && options.item ? null : slotRow(ctx, info);
+  return { info, doctor, base, program, quick, slot, docs: docsFact(info, flags, program ? program.docsRoot : null) };
 }
 
 // #endregion
@@ -282,7 +337,8 @@ function runCheck(ctx, argv) {
   checkCommon('check', flags);
   const shape = flags.shape === undefined ? null : shapeOf(ctx, 'check', flags.shape);
   if (flags.shape !== undefined && !shape) return 2;
-  const { info, doctor, base, docs, quick } = gather(ctx, flags);
+  const { info, doctor, base, docs, quick, slot } = gather(ctx, flags);
+  const item = slot && typeof slot.item === 'string' && ITEM.test(slot.item) ? slot.item : null;
   const asks = [];
   let warnings = doctor.warn ? 1 : 0;
   if (info.unborn) asks.push('ASK: Unborn branch (no commit yet). Ask the user, then pass --first-commit to intake arm.');
@@ -302,6 +358,7 @@ function runCheck(ctx, argv) {
   ];
   if (info.dirtySet.length > 0) body.push(row('dirty', `${count(info.dirtySet.length, 'file')} (stored at arm; forge does not touch them)`));
   if (quick) body.push(row('quick', `the quick change ${quick} is on this branch. A feature that stays on this branch replaces it.`));
+  if (item) body.push(row('program', `${slot.program}: this is the feature checkout of the roadmap item ${item} (slot ${slot.slot}). Start it with --item ${item}; its tier is S or M.`));
   body.push(docsLine(docs));
   if (info.ruleFiles.length > 0) body.push(row('rules', info.ruleFiles.join(', ')));
   body.push(row('doctor', doctor.text));
@@ -310,7 +367,7 @@ function runCheck(ctx, argv) {
   else body.push(row('tier', 'not proposed: pass --shape features=..,req=..,areas=..,data=..,contract=..,component=..,ui=..'));
   if (rule && flags.title) {
     body.push(row('next', `forgectl intake arm --slug ${slug} --title "${flags.title}" --tier ${rule.tier} --depth standard --shape ${tierLib.formatShape(shape)}`
-      + (flags.ticket ? ' --ticket ' + flags.ticket : '') + (flags.docs ? ' --docs ' + flags.docs : '') + (flags.base ? ' --base ' + flags.base : '')));
+      + (flags.ticket ? ' --ticket ' + flags.ticket : '') + (flags.docs ? ' --docs ' + flags.docs : '') + (flags.base ? ' --base ' + flags.base : '') + (item ? ' --item ' + item : '')));
   } else {
     body.push(row('next', `forgectl intake check --title "<title>" --shape ${shape ? tierLib.formatShape(shape) : '<shape>'}${flags.ticket ? ' --ticket ' + flags.ticket : ''} (the title: 3 to 60 letters, digits and spaces)`));
   }
@@ -352,7 +409,7 @@ function checkArmFlags(flags) {
   if (flags.session !== undefined && !SESSION.test(flags.session)) throw usage('arm', '--session must be a session id');
   if (flags.item !== undefined) {
     if (!ITEM.test(flags.item)) throw usage('arm', '--item must be a roadmap item, for example F-02');
-    if (flags.stay) throw usage('arm', '--item always makes a new branch: do not pass --stay');
+    if (flags.stay) throw usage('arm', '--item picks the branch itself: do not pass --stay');
     if (flags.tier === 'L') throw usage('arm', 'a roadmap item is tier S or M');
   }
 }
@@ -436,25 +493,6 @@ function takeDraft(ctx, session) {
   return text === '' ? null : { text, restore: () => lib.save(ctx.personal, session, { skill: 'start', text, cwd: ctx.cwd }) };
 }
 
-/** Free the branch from its quick record, so that the feature can take it: the registry row, or null when the branch has no quick record. */
-function releaseQuick(ctx, branch) {
-  let row = null;
-  store.registry.write(ctx.controlRoot, (reg) => {
-    const taken = reg.branches[branch];
-    if (!taken || taken.kind !== 'quick') return;
-    row = taken;
-    delete reg.branches[branch];
-  });
-  return row;
-}
-
-function restoreQuick(ctx, branch, row) {
-  if (!row) return;
-  store.registry.write(ctx.controlRoot, (reg) => {
-    if (!reg.branches[branch]) reg.branches[branch] = row;
-  });
-}
-
 function undoBranch(top, from, made) {
   if (!made) return;
   gitLib.git(top, ['switch', '--quiet', from]);
@@ -463,9 +501,10 @@ function undoBranch(top, from, made) {
 
 /**
  * The branch plan: { name, isNew }. Throws the refusal for a branch that exists.
- * @remarks A roadmap item gets the branch feature/<item slug>, the name that the feature checkouts of a program use.
+ * @remarks A roadmap item gets the branch feature/<item slug>, the name that the feature checkouts of a program use. In such a checkout the branch exists and is kept.
  */
-function branchPlan(info, base, flags, slug, item) {
+function branchPlan(info, base, flags, slug, item, program) {
+  if (program && program.slot) return { name: info.branch, isNew: false };
   const wantsNew = flags.branch !== undefined || flags.item !== undefined || (!flags.stay && info.branch === base.ref);
   if (!wantsNew) return { name: info.branch, isNew: false };
   const name = flags.branch || (item ? ITEM_BRANCH + item.slug : repocheck.proposeBranch(info.top, slug).name);
@@ -487,9 +526,10 @@ function programStart(ctx, facts, flags) {
   if (flags.item === undefined) return null;
   const lib = loadProgram();
   if (!lib || typeof lib.checkStart !== 'function') throw refusal(1, 'intake arm --item is not in this version of forge (the program module is missing).');
-  const verdict = lib.checkStart(ctx, flags.item, facts.info.headSha);
+  const view = programCtx(ctx, facts.program);
+  const verdict = lib.checkStart(view, flags.item, facts.info.headSha);
   if (!verdict || !verdict.ok) throw refusal(1, (verdict && verdict.msg) || `The roadmap item ${flags.item} cannot start now.`);
-  const item = roadmapItem(ctx, lib, flags.item);
+  const item = roadmapItem(view, lib, flags.item);
   if (item && flags.slug !== item.slug && !flags.slug.endsWith('-' + item.slug)) {
     throw refusal(1, `The slug of the roadmap item ${item.id} must end with "${item.slug}", for example ${repocheck.makeSlug({ date: ctx.now() })}-${item.slug}. Forge finds a finished item by that name.`);
   }
@@ -512,7 +552,7 @@ function planArm(ctx, facts, flags, shape) {
   if (exists(path.join(info.top, ...docsPath.split('/')))) throw refusal(1, `${docsPath}/ already exists. Pick another slug.`);
   if (featureTaken(ctx, flags.slug)) throw refusal(1, `A forge feature with the name ${flags.slug} exists in this repository. Pick another slug.`);
   const item = programStart(ctx, facts, flags);
-  const branch = branchPlan(info, base, flags, flags.slug, item);
+  const branch = branchPlan(info, base, flags, flags.slug, item, program);
   return {
     rule,
     tierBy: flags.tier === rule.tier ? 'rule' : 'user',
@@ -550,6 +590,7 @@ function armLines(data, facts, plan, result) {
     row('feature', `${data.feature} "${data.extra.title}"  tier ${data.tier} (provisional${chosen})  depth ${data.depth}`),
   ];
   if (data.program) lines.push(row('program', `${data.program}, roadmap item ${data.extra.roadmapItem}`));
+  if (facts.program && facts.program.slot) lines.push(row('checkout', `feature checkout, slot ${facts.program.slot}`));
   if (data.extra.stackedOn) lines.push(row('stacked', `on ${data.extra.stackedOn.branch} at ${short(data.extra.stackedOn.tip)}. After that branch is merged, forgectl status prints the rebase command for the user.`));
   lines.push(row('branch', plan.branch.isNew
     ? `${data.branch} (new, from ${from}${result.committed ? ', first commit made' : ''})`
@@ -589,7 +630,6 @@ function runArm(ctx, argv) {
   data.base = { ref: facts.base.ref, sha: baseSha };
   const draft = takeDraft(ctx, flags.session || ctx.sessionId);
   let made = null;
-  let quickRow = null;
   try {
     if (draft) {
       result.idea = draft.text;
@@ -600,12 +640,9 @@ function runArm(ctx, argv) {
       gitStep(info.top, ['switch', '--quiet', '-c', plan.branch.name], `git switch -c ${plan.branch.name}`);
       made = plan.branch.name;
     }
-    quickRow = releaseQuick(ctx, plan.branch.name);
-    ctx.reload();
     store.arm(ctx, data);
-    if (quickRow) result.quick = quickRow.feature;
+    if (!plan.branch.isNew) result.quick = facts.quick;
   } catch (err) {
-    restoreQuick(ctx, plan.branch.name, quickRow);
     undoBranch(info.top, info.branch, made);
     if (draft) {
       try {

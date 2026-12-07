@@ -80,8 +80,7 @@ function matcher(globs) {
 }
 
 function stackOf(ctx) {
-  const control = ctx.feature.control;
-  return (control.extra && control.extra.stack) || 'generic';
+  return quality.recipeName(ctx.feature.control, ctx.pluginRoot);
 }
 
 /** The parsed recipes/<stack>/quality.json, or an empty recipe. */

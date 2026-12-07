@@ -112,7 +112,10 @@ const FOLD = {
     const t = taskOf(c, d.task, d.milestone);
     if (d.milestone !== undefined) t.m = d.milestone;
     t.state = 'started';
-    if (isObject(d.tests)) Object.assign(t.tests, d.tests);
+    if (isObject(d.tests) && Object.keys(d.tests).length > 0) {
+      Object.assign(t.tests, d.tests);
+      t.held = listOf(t.held).concat(Object.keys(d.tests).filter((file) => !listOf(t.held).includes(file)));
+    }
   },
   'task.red'(c, e, d) {
     const t = taskOf(c, d.task, d.milestone);
@@ -123,15 +126,23 @@ const FOLD = {
     const t = taskOf(c, d.task);
     if (d.verdict === 'pass') {
       t.state = 'green';
+      for (const file of Object.keys(t.tests)) {
+        if (!listOf(t.held).includes(file)) delete t.tests[file];
+      }
       c.evidence.task[d.task] = { verdict: 'green', tree: d.tree || null, seq: e.seq };
     } else {
       t.fails += 1;
     }
   },
+  'task.retried'(c, e, d) {
+    const t = c.tasks[d.task];
+    if (t) t.fails = 0;
+  },
   'test.reopened'(c, e, d) {
     const t = c.tasks[d.task];
     if (t) {
       delete t.tests[d.file];
+      if (t.held) t.held = t.held.filter((file) => file !== d.file);
       if (t.state === 'green' || t.state === 'red') t.state = 'started';
     }
     c.reopened.push({ file: d.file, task: d.task, reason: d.reason === undefined ? null : d.reason, seq: e.seq });

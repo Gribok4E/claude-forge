@@ -143,7 +143,17 @@ test('tasks, evidence, rework and counters', () => {
     ev(12, 'note.added', { text: 'n' }),
   ]);
   const c = control.fold(events, 0, null);
-  assert.deepStrictEqual(c.tasks['T-001'], { m: 1, state: 'green', fails: 1, tests: { 'tests/A.cs': 'sha256:9c' } });
+  assert.deepStrictEqual(c.tasks['T-001'], { m: 1, state: 'green', fails: 1, tests: {} });
+  const red = control.fold(events.slice(0, 4), 0, null);
+  assert.deepStrictEqual(red.tasks['T-001'], { m: 1, state: 'red', fails: 1, tests: { 'tests/A.cs': 'sha256:9c' } });
+  const held = control.fold(base().concat([
+    ev(2, 'task.started', { task: 'T-002', milestone: 1, tests: { 'tests/Held.cs': 'sha256:1a' } }),
+    ev(3, 'task.red', { task: 'T-002', milestone: 1, tests: { 'tests/Held.cs': 'sha256:1a', 'tests/B.cs': 'sha256:2b' } }),
+    ev(4, 'task.green', { task: 'T-002', verdict: 'fail', tree: 't0' }),
+    ev(5, 'task.retried', { task: 'T-002', decision: 'D-003' }),
+    ev(6, 'task.green', { task: 'T-002', verdict: 'pass', tree: 't1' }),
+  ]), 0, null);
+  assert.deepStrictEqual(held.tasks['T-002'], { m: 1, state: 'green', fails: 0, tests: { 'tests/Held.cs': 'sha256:1a' }, held: ['tests/Held.cs'] });
   assert.deepStrictEqual(c.evidence.task['T-001'], { verdict: 'green', tree: 't1', seq: 5 });
   assert.deepStrictEqual(c.evidence.milestone['1'], { verdict: 'green', tree: 't1', seq: 6, t: '2026-12-07T10:00:00.000Z' });
   assert.strictEqual(c.evidence.final.verdict, 'red');

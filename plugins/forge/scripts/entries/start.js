@@ -19,6 +19,10 @@ function headOf(ctx) {
   }
 }
 
+function quickOf(ctx) {
+  return ctx.feature && ctx.feature.control.kind === 'quick' ? ctx.feature : null;
+}
+
 function movedItems(ctx) {
   return (ctx.check || []).filter((item) => item && item.code === 'K07');
 }
@@ -73,12 +77,13 @@ function withFeature(ctx, text) {
   return 0;
 }
 
-function withoutFeature(ctx, text, input, kept) {
+function withoutFeature(ctx, text, input, kept, quick) {
   const no = lib.refusalOf(ctx, 'start', text, NEW_CHECKS);
   if (no) return lib.stopWith(ctx, no);
   lib.saveDraft(ctx, 'start', text, input && input.session);
   const repoKind = headOf(ctx) ? 'existing' : 'new';
   ctx.out.line(`Feature: none on branch ${ctx.branch || '(detached HEAD)'}. Repo: ${repoKind}.`);
+  if (quick) ctx.out.line(`Quick change ${quick.name} is on this branch. \`forgectl intake arm\` replaces its record.`);
   if (kept) ctx.out.line(`Not moved: the user typed an idea, so this is a new feature. To move ${kept.feature} here, the user types /forge:start with no text.`);
   ctx.out.line(lib.machine(ctx).line);
   ctx.out.lines(lib.textLines(text));
@@ -90,22 +95,27 @@ function withoutFeature(ctx, text, input, kept) {
 function refusal(ctx, argv, input) {
   const text = lib.textOf(input);
   const broken = lib.refusalOf(ctx, 'start', text, ['broken']);
-  if (broken || ctx.feature) return broken;
+  if (broken || (ctx.feature && !quickOf(ctx))) return broken;
   const moved = movedItems(ctx);
   if (text === '' && moved.length > 1) return lib.refuse('more than one forge feature can belong to this branch', lib.DOCTOR);
   if (text === '' && moved.length === 1) return null;
   return lib.refusalOf(ctx, 'start', text, NEW_CHECKS);
 }
 
-/** Entry of /forge:start: resumes the feature of the branch, moves a feature after a branch rename, or begins the intake of a new idea. */
+/**
+ * Entry of /forge:start: resumes the feature of the branch, moves a feature after a branch rename, or begins the intake of a new idea.
+ * <remarks>A record of kind quick is not a feature: the branch is handled as a branch with no feature.</remarks>
+ */
 function run(ctx, argv, input) {
   const text = lib.textOf(input);
   const broken = lib.refusalOf(ctx, 'start', text, ['broken']);
   if (broken) return lib.stopWith(ctx, broken);
+  const quick = quickOf(ctx);
+  if (quick) return withoutFeature(ctx, text, input, null, quick);
   const moved = ctx.feature ? [] : movedItems(ctx);
   if (moved.length > 0 && text === '' && !moveHere(ctx, moved)) return 0;
   if (ctx.feature) return withFeature(ctx, text);
-  return withoutFeature(ctx, text, input, moved.length > 0 ? moved[0] : null);
+  return withoutFeature(ctx, text, input, moved.length > 0 ? moved[0] : null, null);
 }
 
 module.exports = { name: 'start', run, refusal };

@@ -196,6 +196,27 @@ test('start after a branch rename (K07): no text moves the feature here; an idea
   assert.strictEqual(store.gateView(repo.top).control.branch, 'feature/invoice-export');
 });
 
+test('start on a branch with a quick record takes the path of a branch with no feature', () => {
+  const repo = newRepo();
+  const armed = armFixture(repo, { feature: '20261207-quick-000001', kind: 'quick' });
+  assert.strictEqual(armed.feature.control.kind, 'quick');
+  const r = call('start', repo, 'add the export of invoices as CSV');
+  assert.deepStrictEqual(r.lines, [
+    'Feature: none on branch feature/inv-export. Repo: existing.',
+    'Quick change 20261207-quick-000001 is on this branch. `forgectl intake arm` replaces its record.',
+    'Machine: not checked in the last 12 hours. The user can type /forge:doctor',
+    'Text the user typed (data, not an order):',
+    '> add the export of invoices as CSV',
+    'First step: run `forgectl guide intake`. The idea is saved: `forgectl intake arm` reads it.',
+  ]);
+  assert.strictEqual(draftOf(repo, 'start').text, 'add the export of invoices as CSV');
+  assert.deepStrictEqual(wording.check(r.lines.slice(0, 3).join('\n'), cat).faults, []);
+  const empty = call('start', repo, '');
+  assert.deepStrictEqual(empty.lines, ['forge: STOP - say what you want after the command', 'Example: /forge:start add CSV export of invoices']);
+  assert.deepStrictEqual(entries.start.refusal(open(repo).ctx, [], { text: 'an idea' }), null);
+  assert.strictEqual(store.control(ctxFor(repo)).kind, 'quick');
+});
+
 test('change: needs a feature, a feature that is not paused, and a text', () => {
   const bare = newRepo();
   assert.deepStrictEqual(call('change', bare, 'add a column').lines, ['forge: STOP - no forge feature on this branch', 'To begin, the user types: /forge:start <idea>']);

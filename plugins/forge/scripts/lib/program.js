@@ -127,26 +127,47 @@ function productRequirements(text) {
 
 // #region Program record
 
-/** The program of this branch: { name, control, dir, docsRel, docsRoot, own }, or null. A feature of a program finds the record of its program. */
-function programOf(ctx) {
-  if (!ctx || !ctx.feature || !ctx.repo) return null;
-  const own = ctx.feature.control;
-  let found = null;
-  if (own.kind === 'program') found = { name: ctx.feature.name, control: own, dir: ctx.feature.dir, own: true };
-  else if (typeof own.program === 'string' && own.program !== '') {
-    const dir = path.join(ctx.controlRoot, own.program);
-    let record = null;
-    try {
-      record = require('./control').loadInfo(dir).control;
-    } catch (err) {
-      record = null;
-    }
-    if (record && record.kind === 'program') found = { name: own.program, control: record, dir, own: false };
+function byName(ctx, name) {
+  if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) || !ctx.controlRoot) return null;
+  const dir = path.join(ctx.controlRoot, name);
+  let record = null;
+  try {
+    record = require('./control').loadInfo(dir).control;
+  } catch (err) {
+    record = null;
   }
+  return record && record.kind === 'program' ? { name, control: record, dir, own: false } : null;
+}
+
+/**
+ * The program of this branch: { name, control, dir, docsRel, docsRoot, own }, or null. A feature of a program finds the record of its program.
+ * @remarks options.program names the program. Use it on a branch that has no record of the program: a slot checkout, or the default branch with the model host.
+ */
+function programOf(ctx, options) {
+  if (!ctx || !ctx.repo) return null;
+  const wanted = options && options.program;
+  const own = ctx.feature ? ctx.feature.control : null;
+  let found = null;
+  if (own && own.kind === 'program' && (!wanted || wanted === ctx.feature.name)) found = { name: ctx.feature.name, control: own, dir: ctx.feature.dir, own: true };
+  else if (wanted) found = byName(ctx, wanted);
+  else if (own && typeof own.program === 'string' && own.program !== '') found = byName(ctx, own.program);
   if (!found || typeof found.control.docsPath !== 'string' || found.control.docsPath === '') return null;
   found.docsRel = found.control.docsPath;
   found.docsRoot = path.posix.dirname(found.docsRel);
   return found;
+}
+
+/** The names of the program records of this repository, sorted. */
+function programNames(ctx) {
+  if (!ctx || !ctx.repo) return [];
+  let rows = [];
+  try {
+    rows = require('./store').listFeatures(ctx.repo) || [];
+  } catch (err) {
+    rows = [];
+  }
+  const names = rows.filter((row) => row && row.kind === 'program' && typeof row.feature === 'string').map((row) => row.feature);
+  return [...new Set(names)].filter((name) => programOf(ctx, { program: name }) !== null).sort();
 }
 
 function relOf(program, file) {
@@ -183,8 +204,8 @@ function baseOf(program, roadmap) {
 }
 
 /** Hashes of product.md and architecture.md of the program at a commit (default HEAD): { product, architecture }, or null. */
-function programHashes(ctx, ref) {
-  const program = programOf(ctx);
+function programHashes(ctx, ref, options) {
+  const program = programOf(ctx, options);
   if (!program) return null;
   const out = {};
   for (const name of ['product', 'architecture']) {
@@ -379,8 +400,8 @@ function statesAt(ctx, program, roadmap, ref) {
 }
 
 /** The computed state of every roadmap item: [{ id, state, branch, title, tier, slug, stackedOn }]. Nothing is stored. */
-function itemStates(ctx) {
-  const program = programOf(ctx);
+function itemStates(ctx, options) {
+  const program = programOf(ctx, options);
   if (!program) return [];
   const roadmap = roadmapOf(ctx, program);
   if (!roadmap) return [];
@@ -388,8 +409,8 @@ function itemStates(ctx) {
 }
 
 /** Program documents at a commit (default HEAD) against the approval of the gate product: { ok, changed: [file], approved }. */
-function drift(ctx, ref) {
-  const program = programOf(ctx);
+function drift(ctx, ref, options) {
+  const program = programOf(ctx, options);
   const approved = program ? approval(program) : null;
   if (!approved) return { ok: false, changed: [], approved: false };
   const changed = [];
@@ -409,13 +430,17 @@ function refuse(msg, missing) {
 /**
  * May the roadmap item start from this commit: { ok, missing: [item IDs], msg }.
  * @remarks A dependency counts when its finished documents are in startSha. A stacked start passes this way: it starts from the tip of the dependency branch.
+ * options.program names the program when the branch has no record of it.
  */
-function checkStart(ctx, itemId, startSha) {
-  const program = programOf(ctx);
-  if (!program) return refuse('Only a program (tier L) has roadmap items. This branch has none.');
+function checkStart(ctx, itemId, startSha, options) {
+  const program = programOf(ctx, options);
+  if (!program) {
+    const named = options && options.program;
+    return refuse(named ? `${named} is not a program (tier L) of this repository.` : 'Only a program (tier L) has roadmap items. This branch has none.');
+  }
   if (!approval(program)) return refuse('The gate product is not approved. Run forgectl propose product. Then the user types /forge:approve product.');
   const ref = typeof startSha === 'string' && startSha !== '' ? startSha : 'HEAD';
-  const moved = drift(ctx, ref);
+  const moved = drift(ctx, ref, options);
   if (!moved.ok) return refuse(`${moved.changed.join(', ')} changed after the approval of the gate product. Approve the gate product again before the next item starts.`);
   const roadmap = roadmapOf(ctx, program);
   const item = roadmap ? roadmap.items.find((row) => row.id === itemId) : null;
@@ -465,5 +490,5 @@ function parallelSets(items) {
 // #endregion
 
 module.exports = {
-  FILES, parseRoadmap, productRequirements, lintProgram, itemStates, checkStart, drift, parallelSets, programOf, programHashes, baseOf, roadmapOf,
+  FILES, parseRoadmap, productRequirements, lintProgram, itemStates, checkStart, drift, parallelSets, programOf, programNames, programHashes, baseOf, roadmapOf,
 };

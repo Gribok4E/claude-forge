@@ -207,17 +207,35 @@ test('README and CLAUDE.md: the Node floor of engines, the browser switch, and a
   assert.deepStrictEqual(named.filter((name) => /^scripts\/[a-z-]+\.js$/.test(name)).map((name) => name.slice(8)).sort(), top, 'every program in scripts/ is in the layout');
 });
 
-test('the CI file, when it exists, starts by hand only and has no comment', repoCase, (t) => {
+test('the CI file starts by hand only, has no comment and runs the tests on three systems from the Node floor', repoCase, () => {
   const file = path.join(ROOT, '.github', 'workflows', 'test.yml');
-  if (!fs.existsSync(file)) return t.skip('.github/workflows/test.yml is not written yet');
+  assert.ok(fs.existsSync(file), '.github/workflows/test.yml is missing');
   const lines = linesOf(file);
+  const text = lines.join('\n');
   const start = lines.indexOf('on:');
   assert.ok(start >= 0, 'no "on:" block');
   assert.strictEqual(lines[start + 1].trim(), 'workflow_dispatch:');
   assert.match(lines[start + 2], /^\S/, 'workflow_dispatch is the only trigger');
-  assert.ok(lines.every((line) => !/^\s*#/.test(line)), 'a comment line');
-  assert.ok(lines.join('\n').includes('plugins/forge/tests'));
-  return undefined;
+  assert.doesNotMatch(text, /^\s*(push|pull_request|schedule):/m, 'a trigger that starts by itself');
+  assert.ok(lines.every((line) => !/#/.test(line)), 'a comment');
+  assert.match(text, /^\s+- run: node plugins\/forge\/tests\/run\.js$/m, 'the test command of CLAUDE.md');
+  for (const os of ['macos-latest', 'windows-latest', 'ubuntu-latest']) assert.ok(text.includes(os), 'no runner ' + os);
+  const floor = Number(/^>=(\d+)/.exec(readJson(path.join(PLUGIN, '.claude-plugin', 'plugin.json')).engines.node)[1]);
+  const versions = /^\s+node: \[([\d, ]+)\]$/m.exec(text)[1].split(',').map((item) => Number(item.trim()));
+  assert.strictEqual(Math.min(...versions), floor, 'the lowest Node of the matrix is the floor of engines');
+  assert.match(text, /^\s+fetch-depth: 0$/m, 'the version rule needs the full history');
+  assert.match(text, /^permissions:\n {2}contents: read$/m, 'the run may only read the repository');
+});
+
+test('CLAUDE.md names every switch that a test file reads', repoCase, () => {
+  const rules = readText(path.join(ROOT, 'CLAUDE.md'));
+  const found = new Set();
+  for (const name of fs.readdirSync(__dirname).filter((item) => item.endsWith('.test.js'))) {
+    const text = readText(path.join(__dirname, name));
+    for (const hit of text.matchAll(/process\.env\.(FORGE_[A-Z_]+) [!=]== '([01])'/g)) found.add(`${hit[1]}=${hit[2]}`);
+  }
+  assert.ok(found.size >= 3, [...found].join(', '));
+  for (const item of found) assert.ok(rules.includes('`' + item + '`'), 'CLAUDE.md, section "Tests", does not name ' + item);
 });
 
 test('claude plugin validate --strict passes for the marketplace and the plugin', repoCase, (t) => {

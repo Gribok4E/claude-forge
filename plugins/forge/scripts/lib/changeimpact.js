@@ -203,22 +203,31 @@ function milestonesHit(text, hit, tasks) {
   return out;
 }
 
+/**
+ * Test files to rewrite: the tests of every affected task and of a task.red record that names a changed AC.
+ * @remarks Read from the ledger, because a green task holds no frozen test any more. A file reopened after its record is left out.
+ */
 function frozenTests(ctx, tasks, hit) {
   const control = ctx.feature.control;
-  const held = (id) => Object.keys((control.tasks[id] && control.tasks[id].tests) || {});
-  const out = tasks.flatMap((task) => held(task.id));
+  const affected = new Set(tasks.map((task) => task.id));
+  const found = new Set(tasks.flatMap((task) => Object.keys((control.tasks[task.id] && control.tasks[task.id].tests) || {})));
   let events = [];
   try {
-    events = require('./store').events(ctx, { type: 'task.red' });
+    events = require('./store').events(ctx, { type: ['task.started', 'task.red', 'test.reopened'] });
   } catch (err) {
     events = [];
   }
   for (const event of events) {
     const d = event.data || {};
-    if (!Array.isArray(d.acs) || !d.acs.some(hit)) continue;
-    out.push(...Object.keys(d.tests || {}).filter((name) => held(d.task).includes(name)));
+    if (event.type === 'test.reopened') {
+      found.delete(d.file);
+      continue;
+    }
+    const named = event.type === 'task.red' && Array.isArray(d.acs) && d.acs.some(hit);
+    if (!named && !affected.has(d.task)) continue;
+    for (const name of Object.keys(d.tests || {})) found.add(name);
   }
-  return uniq(out).sort();
+  return [...found].sort();
 }
 
 function rebuildList(tasks, milestones) {

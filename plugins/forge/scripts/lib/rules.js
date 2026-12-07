@@ -10,6 +10,8 @@ const DEFAULT_EXPORT = 'tests/rules';
 const DEFAULT_DUMP = '.dev/routes.txt';
 const SENSITIVE_TAGS = ['money', 'permissions', 'state', 'personal-data'];
 const EXPORT_FILE = /^BR-\d{3}\.json$/;
+const BOOL_WORDS = { yes: 'true', no: 'false' };
+const ABUSE_ALIAS = { scenario: 'case', end: 'ends as' };
 
 function fail(code, message, extra) {
   return Object.assign(new Error(message), { code }, extra);
@@ -65,19 +67,26 @@ function bodyOf(sec) {
   return sec.lines.map((text, index) => ({ text, line: sec.offset + index })).filter((item) => !isComment(item.text));
 }
 
-/** Split a section into "### BR-nnn Title" blocks: [{ id, title, line, body }]. */
+/**
+ * Split a section into rule blocks: [{ id, title, line, body, form, calc }].
+ * @remarks Two forms open a block: the heading "### BR-nnn Title" and the marker "<!-- forge:rule BR-nnn -->" (with " calc": several results per combination).
+ */
 function blocks(sec) {
   const out = [];
   let current = null;
-  for (const item of bodyOf(sec)) {
-    const head = /^###\s+(BR-\d{3})\s+(.+?)\s*$/.exec(item.text);
-    if (head) {
-      current = { id: head[1], title: head[2], line: item.line, body: [] };
+  sec.lines.forEach((text, index) => {
+    const line = sec.offset + index;
+    const head = /^###\s+(BR-\d{3})\s+(.+?)\s*$/.exec(text);
+    const mark = /^<!--\s*forge:rule\s+(BR-\d{3})(\s+calc)?\s*-->$/.exec(text.trim());
+    if (head || mark) {
+      current = head
+        ? { id: head[1], title: head[2], line, body: [], form: 'heading', calc: false }
+        : { id: mark[1], title: mark[1], line, body: [], form: 'comment', calc: Boolean(mark[2]) };
       out.push(current);
-    } else if (current) {
-      current.body.push(item);
+    } else if (current && !isComment(text)) {
+      current.body.push({ text, line });
     }
-  }
+  });
   return out;
 }
 
@@ -171,8 +180,9 @@ function readCondition(row, err) {
   return cond;
 }
 
-function matchCell(cond, value) {
-  if (value === '*') return { match: cond.parts.map((_, index) => index), given: '*' };
+function matchCell(cond, cell) {
+  if (cell === '*') return { match: cond.parts.map((_, index) => index), given: '*' };
+  const value = cond.type === 'bool' && BOOL_WORDS[cell.toLowerCase()] ? BOOL_WORDS[cell.toLowerCase()] : cell;
   if (cond.type === 'range') {
     const n = Number(value);
     const index = value === '' || Number.isNaN(n) ? -1 : cond.parts.findIndex((part) => n >= part.lo && n <= part.hi);
@@ -193,9 +203,11 @@ function readExample(block, conds, col, row, seen, err) {
   const result = cellAt(row, col('result'));
   if (result === '') err(row.line, `${id}: the result is empty. Ask the user for it`);
   const given = {};
+  const shown = {};
   const match = [];
   for (const cond of conds) {
     const value = cellAt(row, col(cond.name));
+    shown[cond.name] = value;
     const found = matchCell(cond, value);
     if (!found) {
       err(row.line, `${id}: ${cond.name} = "${value}" is in no partition`);
@@ -205,16 +217,17 @@ function readExample(block, conds, col, row, seen, err) {
     match.push(found.match);
     given[cond.name] = found.given;
   }
-  return { id, given, match, result, kind, line: row.line };
+  return { id, given, shown, match, result, kind, line: row.line };
 }
 
 function comboProblems(block, conds, rows, err) {
+  const oneResult = !block.calc;
   const combos = conds.reduce((all, cond) => all.flatMap((combo) => cond.parts.map((_, index) => [...combo, index])), [[]]);
   for (const combo of combos) {
     const hit = rows.filter((row) => row.match.every((list, index) => list.includes(combo[index])));
     const name = combo.map((part, index) => `${conds[index].name}=${conds[index].parts[part].text}`).join(', ');
     if (hit.length === 0) err(block.line, `no row for: ${name}`);
-    else if (new Set(hit.map((row) => row.result)).size > 1) err(hit[1].line, `two results for: ${name} (${hit.map((row) => row.id).join(', ')})`);
+    else if (oneResult && new Set(hit.map((row) => row.result)).size > 1) err(hit[1].line, `two results for: ${name} (${hit.map((row) => row.id).join(', ')})`);
   }
 }
 
@@ -242,6 +255,38 @@ function readProperties(block, err) {
   return out;
 }
 
+function stepOf(parts) {
+  const bounds = parts.flatMap((part) => part.split('..')).filter((bound) => bound !== '');
+  const decimals = Math.max(0, ...bounds.map((bound) => (bound.split('.')[1] || '').length));
+  return decimals === 0 ? '1' : '0.' + '0'.repeat(decimals - 1) + '1';
+}
+
+function typeOf(parts) {
+  if (parts.length > 0 && parts.every((part) => parseRange(part))) return `range(${stepOf(parts)})`;
+  const words = parts.map((part) => BOOL_WORDS[part.toLowerCase()] || part.toLowerCase()).sort().join(',');
+  return words === 'false,true' ? 'bool' : 'enum';
+}
+
+/** The condition rows of a marker block: lines "- name: a | b" before the table. The type comes from the partitions. */
+function conditionLines(block) {
+  const out = [];
+  for (const item of block.body) {
+    if (item.text.trim().startsWith('|')) break;
+    const m = /^-\s+([\w-]+):\s*(.+)$/.exec(item.text.trim());
+    if (!m) continue;
+    const parts = m[2].split('|').map((part) => part.trim()).filter((part) => part !== '');
+    out.push({ cells: [m[1], typeOf(parts), parts.join(', ')], line: item.line });
+  }
+  return out;
+}
+
+function decisionTables(block) {
+  const found = tables(block.body);
+  if (block.form === 'comment') return { condRows: conditionLines(block), exampleTable: found[0] || null };
+  const condTable = found.find((table) => table.label === 'conditions');
+  return { condRows: condTable ? condTable.rows : null, exampleTable: found.find((table) => table.label === 'examples') || null };
+}
+
 function lintDecision(block, errors) {
   const own = [];
   const err = (line, msg) => own.push({ id: block.id, line, msg });
@@ -249,16 +294,14 @@ function lintDecision(block, errors) {
     errors.push(...own);
     return value;
   };
-  const found = tables(block.body);
-  const condTable = found.find((table) => table.label === 'conditions');
-  const exampleTable = found.find((table) => table.label === 'examples');
-  if (!condTable || !exampleTable) {
-    err(block.line, 'needs a "conditions:" table and an "examples:" table');
+  const { condRows, exampleTable } = decisionTables(block);
+  if (!condRows || !exampleTable) {
+    err(block.line, block.form === 'comment' ? 'needs lines "- <condition>: <a> | <b>" and one table' : 'needs a "conditions:" table and an "examples:" table');
     return done(null);
   }
-  const conds = condTable.rows.map((row) => readCondition(row, err)).filter(Boolean);
-  if (conds.length === 0) err(block.line, 'the conditions table has no row');
-  const col = (name) => exampleTable.header.indexOf(name);
+  const conds = condRows.map((row) => readCondition(row, err)).filter(Boolean);
+  if (conds.length === 0) err(block.line, block.form === 'comment' ? 'has no condition line' : 'the conditions table has no row');
+  const col = (name) => (name === 'id' && exampleTable.header.indexOf('id') < 0 ? exampleTable.header.indexOf('row') : exampleTable.header.indexOf(name));
   for (const need of ['id', 'result', 'kind', ...conds.map((cond) => cond.name)]) {
     if (col(need) < 0) err(block.line, `examples table has no column "${need}"`);
   }
@@ -436,7 +479,8 @@ function lintAbuse(sec, known, errors) {
   out.na = readNa(body, errors);
   const table = tables(body)[0];
   if (table) {
-    const missing = ['id', 'category', 'actor', 'case', 'touches', 'ends as'].filter((name) => table.header.indexOf(name) < 0);
+    table.header = table.header.map((name) => ABUSE_ALIAS[name] || name);
+    const missing = ['id', 'category', 'actor', 'case', 'ends as'].filter((name) => table.header.indexOf(name) < 0);
     for (const name of missing) errors.push({ id: 'AB', line: sec.offset, msg: `table has no column "${name}"` });
     if (missing.length > 0) return out;
     if (table.rows.length > MAX_ROWS) errors.push({ id: 'AB', line: sec.offset, msg: `${table.rows.length} rows; the limit is ${MAX_ROWS}` });
@@ -652,9 +696,20 @@ function gateLint(ctx, gate) {
   if (name === 'design') {
     const text = readOrNull(path.join(ctx.feature.docsAbs, 'design.md'));
     if (text === null) return { ok: false, problems: [`${docs}/design.md does not exist`], errors };
-    for (const item of require('./threat').lintSecurity(text, { specLint: result, tier: ctx.feature.control.tier })) errors.push({ id: item.table, line: item.line, msg: item.msg });
+    const options = { specLint: result, tier: ctx.feature.control.tier, architectureText: architectureText(ctx) };
+    for (const item of require('./threat').lintSecurity(text, options)) errors.push({ id: item.table, line: item.line, msg: item.msg });
   }
   return { ok: errors.length === 0, problems: errors.map(problemText), errors };
+}
+
+/** The working architecture.md of the program of the feature, or null (no program, no file). */
+function architectureText(ctx) {
+  try {
+    const program = require('./program').programOf(ctx);
+    return program ? readOrNull(path.join(ctx.repo.top, ...program.docsRel.split('/'), 'architecture.md')) : null;
+  } catch (err) {
+    return null;
+  }
 }
 
 function bestLint(ctx) {
@@ -681,7 +736,7 @@ function requiredIds(ctx) {
 
 function edgeLine(rule, row) {
   if (rule.kind === 'state') return `${row.id} ${row.kind}: ${row.from} + ${row.event} -> ${row.to}`;
-  const given = rule.conds.map((cond) => `${cond.name}=${row.given[cond.name]}`).join(', ');
+  const given = rule.conds.map((cond) => `${cond.name}=${row.given[cond.name] === undefined ? row.shown[cond.name] : row.given[cond.name]}`).join(', ');
   return `${row.id} ${row.kind}: ${given} -> ${row.result}`;
 }
 
@@ -953,6 +1008,6 @@ function routesCheck(ctx) {
 // #endregion
 
 module.exports = {
-  lint, gateLint, exportRules, requiredIds, requiredRows, gateSummary, sensitive, lintFeature, exportRun, exportCheck, routesRun, routesCheck,
+  lint, gateLint, exportRules, requiredIds, requiredRows, gateSummary, sensitive, lintFeature, architectureText, exportRun, exportCheck, routesRun, routesCheck,
   section, tables, linesOf, CATEGORIES, ACTORS, MAX_ROWS, MAX_CASES,
 };

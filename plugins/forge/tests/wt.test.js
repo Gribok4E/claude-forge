@@ -257,7 +257,7 @@ test('wt add: with a program module the CLI creates the checkout and prints the 
   assert.deepStrictEqual([made.code, made.lines], [0, [
     `checkout ready: ${target} (branch feature/pay-refunds, slot 1)`,
     'Open a new Claude Code session in that folder and type: /forge:start pay-refunds',
-    'Stack of slot 1: Compose project repo-s1, ports +100.',
+    `Stack of slot 1: its own Compose project (the name ends with -${require('../scripts/lib/launcher').instanceSuffix(target)}). Start it there with ./dev up --isolated: it takes free ports.`,
   ]]);
   assert.strictEqual(w.git(target, ['rev-parse', '--abbrev-ref', 'HEAD']), 'feature/pay-refunds');
   w.touch();

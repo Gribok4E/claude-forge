@@ -6,10 +6,10 @@ Exit: forgectl change status
 2. Run `forgectl change open D-nnn`. It prints the approved gates and the documents you may edit.
 3. Edit the documents from the top down: `spec.md`, then `design.md`, then `plan.md`. Change only what the request needs. Do not edit code: it stays locked.
 4. Commit the documents (tier M and L): `git add docs/<feature>` and `git commit -m "docs(<feature>): change D-nnn"`.
-5. Run `forgectl change impact`. Read the whole list. It names the changed IDs, the tasks and milestones whose proof is out of date, the frozen tests to rewrite and the gates to approve again.
+5. Run `forgectl change impact`. Read the whole list. It names the changed IDs, the tasks and milestones whose proof is out of date, the tests to rewrite and the gates to approve again.
 6. For each gate of the last line, in the printed order: run `forgectl propose <gate>`, show the summary, stop. The summary shows only the delta. The user types `/forge:approve <gate>`. A document edited after the impact run: run `forgectl change impact` again first, the gate asks for it.
 7. Run `forgectl change status`. It must print `closed`. Then run `forgectl next`.
-8. After the approvals do what the impact list named: `forgectl task reopen-test <file> --reason "D-nnn"` for each frozen test, then each affected task again through red and green. A new AC needs a coverage row and a task. An affected milestone is verified again. You write `test-guide.md` and the request file again. A script writes `verify.md`.
+8. After the approvals do what the impact list named: `forgectl task reopen-test <file> --reason "D-nnn"` for each test that the list marks `(frozen)`, then each affected task again through red and green. A new AC needs a coverage row and a task. An affected milestone is verified again. You write `test-guide.md` and the request file again. A script writes `verify.md`.
 
 Cases:
 - An edit made by mistake: `forgectl change revert <file>` writes the approved text back (`spec.md`, `design.md` or `plan.md`; for `plan.md` only the part above the marker). No change record is needed.

@@ -391,3 +391,47 @@ test('brief: modes by gate, the attack folder in tests mode, paper without a fea
   assert.strictEqual(brief.build(noFeature, {}).mode, 'paper');
   assert.throws(() => brief.build(noFeature, { mode: 'tests' }), { exit: 2 });
 });
+
+test('brief: the part ui-trace gives a read-only brief for the UI trace file; another part text is one input line', (t) => {
+  const { ctx, repo } = armed(t);
+  const missing = brief.build(ctx, { part: 'ui-trace' });
+  assert.strictEqual(missing.mode, 'spec');
+  assert.strictEqual(missing.sections.inputs[0], 'Attack this file: docs/feat/ui/handoff/trace.md (not written yet)');
+  put(ctx.feature.docsAbs, 'ui/handoff/trace.md', '# Trace\n');
+  const out = brief.build(ctx, { part: ' ui-trace ', gate: 'finish' });
+  assert.strictEqual(out.mode, 'spec', 'the part wins over the gate: no file is written');
+  assert.strictEqual(out.sections.inputs[0], 'Attack this file: docs/feat/ui/handoff/trace.md');
+  assert.match(out.sections.inputs.join('\n'), /docs\/feat\/design\.md/);
+  assert.match(out.sections.inputs.join('\n'), /- replay: The same request is sent twice/);
+  assert.match(out.sections.task[0], /^Attack the UI flows of the feature "feat"/);
+  assert.match(out.sections.limits[0], /^Read only/);
+  assert.match(out.sections.output[1], /<screen or flow of the trace file>/);
+  const all = [].concat(out.sections.task, out.sections.inputs, out.sections.limits, out.sections.output);
+  assert.ok(all.length <= 45, String(all.length));
+  assert.deepStrictEqual(brief.PARTS, { 'ui-trace': 'ui/handoff/trace.md' });
+  const other = brief.build(ctx, { gate: 'spec', part: 'the refund flow' });
+  assert.strictEqual(other.mode, 'spec');
+  assert.strictEqual(other.sections.inputs[other.sections.inputs.length - 1], 'Attack only this part: the refund flow');
+  assert.ok(!/Attack only this part/.test(brief.build(ctx, { gate: 'spec' }).sections.inputs.join('\n')));
+  const bare = helper.ctxFor(repo, { cwd: repo.top });
+  const noFeature = Object.assign(Object.create(Object.getPrototypeOf(bare)), bare, { feature: null });
+  assert.throws(() => brief.build(noFeature, { part: 'ui-trace' }), { exit: 2 });
+});
+
+test('gate lint: a feature of a program may inherit the security tables of architecture.md', (t) => {
+  const { ctx } = armed(t);
+  const head = DESIGN.slice(0, DESIGN.indexOf('## DS-07 Security'));
+  put(ctx.feature.docsAbs, 'design.md', head + '## DS-07 Security\n\ninherits: architecture\n');
+  assert.deepStrictEqual(rules.lint(ctx, 'design'), { ok: true, problems: [], errors: [] }, 'no program record: the tables cannot be read');
+  assert.strictEqual(rules.architectureText(ctx), null);
+  put(ctx.feature.docsAbs, 'design.md', head + '## DS-07 Security\n\nSome text.\n');
+  assert.strictEqual(rules.lint(ctx, 'design').problems.length, 7);
+  const own = armed(t, { kind: 'program' });
+  put(own.ctx.feature.docsAbs, 'design.md', head + '## DS-07 Security\n\ninherits: architecture\n');
+  put(own.ctx.feature.docsAbs, 'architecture.md', DESIGN);
+  assert.strictEqual(rules.architectureText(own.ctx), DESIGN);
+  assert.deepStrictEqual(rules.lint(own.ctx, 'design').problems, []);
+  put(own.ctx.feature.docsAbs, 'architecture.md', DESIGN.replace('| POST /orders | deny | allow | allow |', '| POST /orders | deny | yes | allow |'));
+  assert.deepStrictEqual(rules.lint(own.ctx, 'design').problems, ['Authorization matrix: architecture.md: POST /orders x user: the cell must be allow, deny, own or tenant']);
+  assert.strictEqual(own.run(['lint', '--gate', 'design']).code, 1);
+});

@@ -98,16 +98,22 @@ function taskStates(ctx) {
   return states;
 }
 
-/** The hot files of the stack recipe of the feature (`hotFiles` of recipes/<stack>/quality.json); [] when the recipe names none. */
+/**
+ * The hot files of the stack recipe of the feature: `hotFiles` of recipes/<stack>/quality.json plus the launcher files of the recipe (`launcher.recipeHot`).
+ * @remarks The recipe is `extra.recipe`, else `extra.stack` when it is one name. A list of stack tags names no recipe, so it gives the generic recipe.
+ */
 function recipeHot(ctx) {
   const extra = ctx.feature.control.extra || {};
-  const name = typeof extra.stack === 'string' && extra.stack !== '' ? extra.stack : 'generic';
+  const name = [extra.recipe, extra.stack].find((value) => typeof value === 'string' && value !== '') || 'generic';
+  let own = [];
   try {
     const recipe = require('../lib/quality').recipe(ctx.pluginRoot, name);
-    return Array.isArray(recipe.hotFiles) ? recipe.hotFiles.filter((glob) => typeof glob === 'string' && glob !== '') : [];
+    own = Array.isArray(recipe.hotFiles) ? recipe.hotFiles.filter((glob) => typeof glob === 'string' && glob !== '') : [];
   } catch (err) {
-    return [];
+    own = [];
   }
+  const root = ctx.pluginRoot ? path.join(ctx.pluginRoot, 'recipes') : undefined;
+  return [...new Set(own.concat(require('../lib/launcher').recipeHot(name, root)))];
 }
 
 function gateOpen(ctx, state, milestone) {

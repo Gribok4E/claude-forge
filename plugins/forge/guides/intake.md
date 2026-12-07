@@ -22,6 +22,7 @@ Words for the user: say "size" for tier. An ID always goes with its title.
 
 New product: the size is at least M. Steps 5 and 8 apply (`git init`, `--first-commit`).
 Size L: the same steps. `--tier L` writes a program record. Its features start later, one by one. The guide of the next phase is `forgectl guide discover-product`.
+A feature checkout of a program (`intake check` prints a `program` line): the `next` line holds `--item F-nn`. Forge keeps the branch of the checkout: pass no `--branch` and no `--stay`. The slug ends with the item title in small letters.
 A quick change on this branch (`intake check` prints a `quick` line): the feature replaces it when it stays on this branch.
 A dirty working tree is fine: forge stores the list of changed files and never stashes.
 After arming, code edits are blocked until the gates are approved. The off switch is `/forge:pause`, typed by the user.

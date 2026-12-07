@@ -41,7 +41,7 @@ function readOrNull(file) {
 function designProblems(ctx, result) {
   const text = readOrNull(path.join(ctx.feature.docsAbs, 'design.md'));
   if (text === null) throw refusal(2, `rules lint: ${ctx.feature.docsRel}/design.md does not exist. Use --gate spec.`);
-  return threat.lintSecurity(text, { specLint: result, tier: ctx.feature.control.tier })
+  return threat.lintSecurity(text, { specLint: result, tier: ctx.feature.control.tier, architectureText: rules.architectureText(ctx) })
     .map((item) => ({ id: item.table, line: item.line, msg: item.msg }));
 }
 

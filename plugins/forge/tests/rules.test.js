@@ -203,3 +203,56 @@ test('a pathological line does not hang the parser', () => {
   lint(SPEC + '\n' + long + '\n' + '<!--'.repeat(1000) + '\n');
   assert.ok(Date.now() - started < 500);
 });
+
+const MARKED = [
+  '## Rules by example', '',
+  '<!-- forge:rule BR-001 -->', '- member: yes | no', '- total: 0..99.99 | 100..', '',
+  '| row | member | total | result | kind |', '|---|---|---|---|---|',
+  '| BR-001.1 | * | 0 | 0% | edge |', '| BR-001.2 | * | 99.99 | 0% | edge |',
+  '| BR-001.3 | no | 100 | 0% | edge |', '| BR-001.4 | yes | 100 | 5% | edge |', '',
+  'property BR-001.90: the discount is never above 5%', '',
+  '## Abuse cases', '',
+  '| id | category | actor | scenario | end |', '|---|---|---|---|---|',
+  '| AB-001 | value-tamper | user | Sends a huge total | BR-001.4 |',
+  ...['replay', 'race', 'limit-bypass', 'time', 'reversal', 'audit-gap'].map((id) => `n/a: ${id} (one order, one owner)`), '',
+].join('\n');
+
+function lintMarked(text) {
+  return rules.lint(text, { domainTags: { 'BR-001': ['money'] }, answered: new Set() });
+}
+
+test('the marker form of a rule block is read like the heading form', () => {
+  const result = lintMarked(MARKED);
+  assert.deepStrictEqual(messages(result), []);
+  assert.deepStrictEqual(result.rules[0].conditions, [
+    { name: 'member', type: 'bool', partitions: ['true', 'false'] },
+    { name: 'total', type: 'range', step: 0.01, partitions: ['0..99.99', '100..'] },
+  ]);
+  assert.deepStrictEqual(result.rules[0].rows.map((row) => row.given.member), ['*', '*', 'false', 'true']);
+  assert.deepStrictEqual(result.abuse.rows.map((row) => `${row.id} ${row.text} ${row.ends}`), ['AB-001 Sends a huge total BR-001.4']);
+  const file = rules.exportRules(result.rules).files[0];
+  assert.deepStrictEqual(JSON.parse(file.json).rows[3].cases, [{ member: true, total: 100 }]);
+});
+
+test('the marker form keeps the checks: gap, missing combination, two results; "calc" allows several results', () => {
+  assert.ok(has(lintMarked(MARKED.replace('0..99.99 | 100..', '0..99.5 | 100..')), /gap between 99\.5 and 100 \(step 0\.1\)/));
+  assert.ok(has(lintMarked(MARKED.replace('| BR-001.3 | no | 100 | 0% | edge |\n', '')), /no row for: member=false, total=100\.\./));
+  const two = MARKED.replace('| BR-001.4 | yes | 100 | 5% | edge |', '| BR-001.4 | yes | 100 | 5% | edge |\n| BR-001.5 | yes | 500 | 7% | normal |');
+  assert.ok(has(lintMarked(two), /two results for: member=true, total=100\.\./));
+  assert.deepStrictEqual(messages(lintMarked(two.replace('forge:rule BR-001 -->', 'forge:rule BR-001 calc -->'))), []);
+  assert.ok(has(lintMarked(MARKED.replace('- member: yes | no\n- total: 0..99.99 | 100..\n', '')), /BR-001: has no condition line/));
+});
+
+test('a bool cell may be yes or no; the heading form reads the column "row" as the id', () => {
+  const text = swap('| id | member | total | result | kind |', '| row | member | total | result | kind |')
+    .replace('| BR-001.3 | false | 100 |', '| BR-001.3 | no | 100 |').replace('| BR-001.4 | true | 100 |', '| BR-001.4 | yes | 100 |');
+  assert.deepStrictEqual(messages(lint(text)), []);
+  assert.ok(has(lint(swap('| BR-001.3 | false | 100 |', '| BR-001.3 | maybe | 100 |')), /member = "maybe" is in no partition/));
+});
+
+test('the abuse table needs no column "touches"; "case" and "ends as" stay required', () => {
+  const header = '| id | category | actor | case | touches | ends as |';
+  assert.ok(has(lint(swap(header, '| id | category | actor | case | touches | result |')), /AB: table has no column "ends as"/));
+  assert.ok(has(lint(swap(header, '| id | category | actor | text | touches | ends as |')), /AB: table has no column "case"/));
+  assert.deepStrictEqual(messages(lint(swap(header, '| id | category | actor | scenario | touches | end |'))), []);
+});

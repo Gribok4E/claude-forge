@@ -103,7 +103,7 @@ test('change impact: the list of documents, IDs, tasks, frozen tests, milestones
     'documents changed: spec.md (gate spec), plan.md contract (gate plan)',
     'IDs changed: AC-002.1; added: AC-002.3; removed: none',
     'tasks affected: T-003 (done, evidence now out of date); new coverage row and task needed for AC-002.3',
-    `test to rewrite (frozen): ${TEST_FILE}  -> forgectl task reopen-test ${TEST_FILE} --reason "D-014"`,
+    `test to rewrite: ${TEST_FILE}`,
     'milestones affected: M2 (open)',
     'rebuild after the approvals: verify.md, test-guide.md#M2, http/m2.http',
     'approve again, in this order: forgectl propose spec, then forgectl propose plan',
@@ -112,6 +112,18 @@ test('change impact: the list of documents, IDs, tasks, frozen tests, milestones
   w.edit('plan', '| AC-001.1..2 | e2e | |', '| AC-001.1..2 | integration | |');
   const again = w.run(['impact']).lines;
   assert.ok(again.includes('milestones affected: M1 (approved: verify it again), M2 (open)'), again.join('\n'));
+});
+
+test('change impact: a test that is frozen now gets the reopen command; a reopened test is not listed', () => {
+  const w = approvedWorld();
+  w.approve('m1', 'plan', w.rel('plan') + '#contract');
+  w.run(['open', 'D-014']);
+  store.append(w.ctx, 'task.red', { task: 'T-003', milestone: 2, tests: { [TEST_FILE]: 'sha256:' + 'a'.repeat(64) }, run: 'r1', failed: [], acs: ['AC-002.1'] });
+  w.edit('spec', AC, AC_NEW);
+  const line = `test to rewrite (frozen): ${TEST_FILE}  -> forgectl task reopen-test ${TEST_FILE} --reason "D-014"`;
+  assert.ok(w.run(['impact']).lines.includes(line));
+  store.append(w.ctx, 'test.reopened', { task: 'T-003', file: TEST_FILE, reason: 'D-014 changes the filter' });
+  assert.strictEqual(w.run(['impact']).lines.some((text) => text.startsWith('test to rewrite')), false);
 });
 
 test('change impact: an empty change is closed and says so', () => {

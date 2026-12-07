@@ -53,6 +53,7 @@ function line(result, key) {
   return result.lines.find((item) => item.startsWith(key)) || null;
 }
 
+const NO_PROGRAM = 'intake arm --item works on the branch of a program (tier L), in a checkout that forgectl wt add made for the item or, for a stacked start, on the branch of a feature of that program. This branch has none of them.';
 const ARM_BASE = { '--slug': SLUG, '--title': 'Invoice export', '--tier': 'S', '--depth': 'standard', '--shape': SHAPE_S, '--ticket': 'FIN-1234' };
 
 /** The arm call of the sample; a flag of the base list in extra replaces its value. */
@@ -423,7 +424,7 @@ test('arm --item: needs the program module, a program on the branch and a start 
   const repo = repoWith();
   const itemBase = { '--slug': '20261206-invoices', '--title': 'Invoices', '--tier': 'M', '--depth': 'standard', '--shape': SHAPE_M, '--item': 'F-02' };
   const item = armArgs([], itemBase);
-  assert.strictEqual(run(repo, item).err, 'intake arm --item works on the branch of a program (tier L) or, for a stacked start, on the branch of a feature of that program. This branch has neither.');
+  assert.strictEqual(run(repo, item).err, NO_PROGRAM);
   assert.strictEqual(run(repo, ['arm', '--slug', '20261206-billing', '--title', 'Billing', '--tier', 'L', '--depth', 'standard', '--shape', SHAPE_L, '--stay']).code, 0);
   assert.strictEqual(run(repo, item.concat('--stay')).code, 2);
   assert.strictEqual(run(repo, armArgs(['--item', 'f2'], itemBase)).code, 2);
@@ -500,6 +501,55 @@ test('arm --item on the branch of a feature of the program: a stacked start stor
   assert.strictEqual(registryOf(repo)['feature/20261206-invoices'].feature, '20261206-invoices', 'the record of the dependency stays');
 });
 
+test('arm --item in a feature checkout of forgectl wt add: the program comes from slots.json and the branch is kept', () => {
+  const repo = repoWith();
+  assert.strictEqual(run(repo, ['arm', '--slug', '20261206-billing', '--title', 'Billing', '--tier', 'L', '--depth', 'standard', '--shape', SHAPE_L, '--stay']).code, 0);
+  const head = repo.git(['rev-parse', 'HEAD']);
+  const slotTop = path.join(repo.root, 'repo-invoices');
+  const strayTop = path.join(repo.root, 'repo-stray');
+  repo.git(['worktree', 'add', '-q', '-b', 'feature/invoices', slotTop, 'develop']);
+  repo.git(['worktree', 'add', '-q', '-b', 'feature/stray', strayTop, 'develop']);
+  const slot = { top: slotTop, root: repo.root };
+  const row = { slot: 1, path: slotTop, branch: 'feature/invoices', item: 'F-02', program: '20261206-billing' };
+  const slotsFile = path.join(ctxFor(repo).controlRoot, 'slots.json');
+  fs.writeFileSync(slotsFile, JSON.stringify({ v: 1, slots: [row] }));
+  const itemBase = { '--slug': '20261206-invoices', '--title': 'Invoices', '--tier': 'M', '--depth': 'standard', '--shape': SHAPE_M, '--item': 'F-02' };
+  const calls = [];
+  const checkedRun = run(slot, ['check', '--shape', SHAPE_M, '--title', 'Invoices']);
+  assert.strictEqual(checkedRun.code, 0, checkedRun.err);
+  assert.strictEqual(line(checkedRun, 'program'), 'program     20261206-billing: this is the feature checkout of the roadmap item F-02 (slot 1). Start it with --item F-02; its tier is S or M.');
+  assert.match(line(checkedRun, 'next'), / --item F-02$/);
+  assert.strictEqual(line(run({ top: strayTop, root: repo.root }, ['check', '--shape', SHAPE_M, '--title', 'Invoices']), 'program'), null);
+  assert.strictEqual(run(slot, armArgs([], itemBase)).err, 'The gate product is not approved. Run forgectl propose product. Then the user types /forge:approve product.', 'the real program module finds the program');
+  intake.deps.program = { checkStart: (ctx, id, sha) => { calls.push([ctx.feature.name, ctx.feature.control.kind, ctx.repo.top === fs.realpathSync(slotTop), id, sha]); return { ok: true, missing: [], msg: '' }; } };
+  let result;
+  try {
+    assert.strictEqual(run({ top: strayTop, root: repo.root }, armArgs([], itemBase)).err, NO_PROGRAM);
+    assert.strictEqual(run(slot, armArgs(['--item', 'F-03'], itemBase)).err, 'This checkout was made for the roadmap item F-02, not for F-03. Pass --item F-02, or start F-03 in its own checkout.');
+    assert.strictEqual(run(slot, armArgs(['--branch', 'feature/other'], itemBase)).err, 'This checkout already has the branch of F-02 (feature/invoices): do not pass --branch.');
+    fs.writeFileSync(slotsFile, JSON.stringify({ v: 1, slots: [Object.assign({}, row, { branch: 'feature/moved' })] }));
+    assert.strictEqual(run(slot, armArgs([], itemBase)).err, 'This checkout was made for the branch feature/moved, but it is on feature/invoices. Switch back to feature/moved first.');
+    fs.writeFileSync(slotsFile, JSON.stringify({ v: 1, slots: [Object.assign({}, row, { program: '20261206-gone' })] }));
+    assert.strictEqual(run(slot, armArgs([], itemBase)).err, NO_PROGRAM);
+    fs.writeFileSync(slotsFile, JSON.stringify({ v: 1, slots: [row] }));
+    assert.strictEqual(calls.length, 0);
+    assert.strictEqual(registryOf(repo)['feature/invoices'], undefined, 'no refusal wrote a record');
+    result = run(slot, armArgs([], itemBase));
+  } finally {
+    intake.deps.program = undefined;
+  }
+  assert.strictEqual(result.code, 0, result.err);
+  assert.deepStrictEqual(calls, [['20261206-billing', 'program', true, 'F-02', head]]);
+  assert.strictEqual(line(result, 'program'), 'program     20261206-billing, roadmap item F-02');
+  assert.strictEqual(line(result, 'checkout'), 'checkout    feature checkout, slot 1');
+  assert.match(line(result, 'branch'), /^branch      feature\/invoices \(current; base develop /);
+  const c = control(slot);
+  assert.deepStrictEqual([c.feature, c.kind, c.program, c.branch, c.extra.roadmapItem, c.extra.stackedOn, c.docsPath], ['20261206-invoices', 'feature', '20261206-billing', 'feature/invoices', 'F-02', undefined, 'docs/20261206-invoices']);
+  assert.strictEqual(c.home, fs.realpathSync(slotTop));
+  assert.deepStrictEqual([registryOf(repo).develop.kind, registryOf(repo)['feature/invoices'].feature], ['program', '20261206-invoices']);
+  assert.strictEqual(control(repo).kind, 'program', 'the program record of the main checkout stays');
+});
+
 test('a quick record on the branch: check names it, arm replaces it, a new branch leaves it', () => {
   const quick = require('../scripts/lib/quick');
   const repo = repoWith();
@@ -515,6 +565,13 @@ test('a quick record on the branch: check names it, arm replaces it, a new branc
   assert.deepStrictEqual([registryOf(repo).work.feature, registryOf(repo).work.kind], [SLUG, 'feature']);
   assert.deepStrictEqual([control(repo).feature, control(repo).kind, control(repo).branch], [SLUG, 'feature', 'work']);
   assert.match(run(repo, armArgs(['--slug', 'fin-1234-other'])).err, /^Branch work already has the feature fin-1234-invoice-export/);
+
+  const kept = repoWith();
+  kept.git(['switch', '-q', '-c', 'work']);
+  const before = quick.start(ctxFor(kept, { command: 'quick', origin: 'cli' }), {});
+  fs.mkdirSync(path.join(kept.top, 'docs', SLUG), { recursive: true });
+  assert.strictEqual(run(kept, armArgs()).code, 1, 'a refused arm');
+  assert.deepStrictEqual([registryOf(kept).work.feature, registryOf(kept).work.kind], [before.feature, 'quick'], 'the quick record stays after a refused arm');
 
   const other = repoWith();
   const onBase = quick.start(ctxFor(other, { command: 'quick', origin: 'cli' }), {});

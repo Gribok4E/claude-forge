@@ -260,9 +260,10 @@ test('guides and recipes: every forgectl command and skill exists, no cd, no two
 test('guides: the flags they name are the flags of the contracts file', () => {
   const stack = guide('local-stack');
   const obs = guide('observability');
-  for (const span of ['`forgectl coldstart --level`', '`forgectl coldstart --if-needed`', '`forgectl stacklint tools`', '`forgectl verify --milestone`', '`forgectl guide debug`']) {
+  for (const span of ['`forgectl coldstart --level`', '`forgectl coldstart --if-needed`', '`forgectl stacklint tools`', '`forgectl verify --milestone`', '`forgectl guide debug`', '`forgectl guide <stack>`']) {
     assert.ok(stack.includes(span), span);
   }
+  assert.ok(!stack.includes('recipes/<stack>/recipe.md'));
   for (const span of ['`forgectl signals lint --gate spec`', '`forgectl signals lint --gate design`', '`forgectl signals lint --gate plan`', '`forgectl signals observe`', '`forgectl signals drill`', '`forgectl signals trace <trace-id>`', '`/forge:change`']) {
     assert.ok(obs.includes(span), span);
   }

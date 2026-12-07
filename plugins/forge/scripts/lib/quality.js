@@ -163,6 +163,38 @@ function recipe(pluginRoot, name) {
   }
 }
 
+/**
+ * The recipe name of a feature record: recipeName(control, pluginRoot) -> string.
+ * @remarks Order: extra.recipe, then extra.stack when it is a name, then the first stack tag that a recipe lists in "stackTags", then "generic".
+ */
+function recipeName(control, pluginRoot) {
+  const extra = (control && control.extra) || {};
+  for (const value of [extra.recipe, extra.stack]) {
+    if (typeof value === 'string' && RECIPE_NAME.test(value)) return value;
+  }
+  const tags = Array.isArray(extra.stack) ? extra.stack : [];
+  const root = path.join(pluginRoot || path.join(__dirname, '..', '..'), 'recipes');
+  let names = [];
+  try {
+    names = fs.readdirSync(root).filter((name) => RECIPE_NAME.test(name)).sort();
+  } catch (err) {
+    names = [];
+  }
+  const claims = names.map((name) => {
+    try {
+      const list = readJson(path.join(root, name, 'quality.json')).stackTags;
+      return { name, tags: Array.isArray(list) ? list : [] };
+    } catch (err) {
+      return { name, tags: [] };
+    }
+  });
+  for (const tag of tags) {
+    const hit = claims.find((item) => item.tags.includes(tag));
+    if (hit) return hit.name;
+  }
+  return 'generic';
+}
+
 function commandText(command) {
   return Array.isArray(command) ? command.join(' ') : String(command || '');
 }
@@ -234,4 +266,4 @@ function practices() {
   return data().practices.map((item) => ({ id: item.id, text: item.text }));
 }
 
-module.exports = { CHECK_KEYS, DEFAULT_MIN, data, parseProfile, lintProfile, modeOf, defaults, coverageRow, practices, recipe };
+module.exports = { CHECK_KEYS, DEFAULT_MIN, data, parseProfile, lintProfile, modeOf, defaults, coverageRow, practices, recipe, recipeName };

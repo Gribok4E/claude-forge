@@ -227,6 +227,27 @@ test('wave: the hot files of the stack recipe come from hotFiles of its quality.
   assert.deepStrictEqual(wave.recipeHot(ctxOf('ts-node-react')), []);
   assert.deepStrictEqual(wave.recipeHot(ctxOf('no-such-recipe')), []);
   assert.deepStrictEqual(wave.recipeHot({ pluginRoot: root, feature: { control: {} } }), ['Makefile', '**/schema.sql']);
+  assert.deepStrictEqual(wave.recipeHot(ctxOf('../guides')), []);
+});
+
+test('wave: the hot files also hold the launcher files of the recipe table "Files to create"; extra.recipe wins over extra.stack', (t) => {
+  const os = require('node:os');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-wave-launcher-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const put = (name, hotFiles, rows) => {
+    fs.mkdirSync(path.join(root, 'recipes', name), { recursive: true });
+    fs.writeFileSync(path.join(root, 'recipes', name, 'quality.json'), JSON.stringify({ v: 1, hotFiles }));
+    fs.writeFileSync(path.join(root, 'recipes', name, 'recipe.md'), ['# ' + name, '', '## Files to create', '', '| File | Why |', '|---|---|'].concat(rows, ['']).join('\n'));
+  };
+  put('generic', ['dev'], ['| `dev` | launcher |', '| `ops/` | collector |']);
+  put('own', [], ['| `compose.yaml` | stack |']);
+  const ctxOf = (extra) => ({ pluginRoot: root, feature: { control: { extra } } });
+  assert.deepStrictEqual(wave.recipeHot(ctxOf({})), ['dev', 'ops/**']);
+  assert.deepStrictEqual(wave.recipeHot(ctxOf({ stack: ['dotnet', 'docker'] })), ['dev', 'ops/**']);
+  assert.deepStrictEqual(wave.recipeHot(ctxOf({ stack: 'own' })), ['compose.yaml']);
+  assert.deepStrictEqual(wave.recipeHot(ctxOf({ recipe: 'own', stack: ['dotnet'] })), ['compose.yaml']);
+  const real = wave.recipeHot({ feature: { control: { extra: { stack: 'ts-node-react' } } } });
+  assert.ok(real.includes('compose.yaml') && real.includes('dev'), real.join(', '));
 });
 
 test('wave: the guides of this area start with the three head lines and the Exit line names a forgectl command', () => {

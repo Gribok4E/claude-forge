@@ -121,7 +121,7 @@ function matrix(designText) {
 
 function matrixProblems(designText, add) {
   const found = matrix(designText);
-  if (found.operations.length === 0) return;
+  if (found.operations.length === 0) return false;
   if (!found.roles.includes('anonymous')) add('Authorization matrix', found.line, 'needs a column "anonymous"');
   const seen = new Set();
   for (const item of found.operations) {
@@ -133,6 +133,7 @@ function matrixProblems(designText, add) {
       if (!CELLS.includes(item.cells[role])) add('Authorization matrix', item.line, `${item.op} x ${role}: the cell must be allow, deny, own or tenant`);
     }
   }
+  return true;
 }
 
 /**
@@ -202,10 +203,12 @@ function criticalProblems(table, add) {
   }
 }
 
-function tableProblems(lines, security, spec, na, add) {
+function tableProblems(lines, security, spec, na, add, parent) {
   const part = partOf(lines, spec.name, security.start, security.end);
   if (!part) {
-    if (!na.has(spec.name.toLowerCase())) add(spec.name, security.line, `the table is missing. Add it or the line "n/a: ${spec.name} (reason)"`);
+    if (na.has(spec.name.toLowerCase())) return;
+    if (parent === undefined) add(spec.name, security.line, `the table is missing. Add it or the line "n/a: ${spec.name} (reason)"`);
+    else if (parent !== null) tableProblems(parent.lines, parent.security, spec, parent.na, (table, line, msg) => add(table, 0, 'architecture.md: ' + msg));
     return;
   }
   const table = rules.tables(bodyOf(lines, part))[0];
@@ -222,7 +225,28 @@ function tableProblems(lines, security, spec, na, add) {
   if (spec.name === 'Critical operations') criticalProblems(table, add);
 }
 
-/** Lint the "Security" tables of a design text: [{ table, line, msg }]. options: { specLint, tier }. Tier S has no design: no problem. */
+function contentOf(lines, part) {
+  return bodyOf(lines, part).map((item) => item.text.trim()).filter((text) => text !== '');
+}
+
+function wholeNa(content) {
+  if (content.length !== 1 || !/^n\/a:\s*\S/i.test(content[0])) return false;
+  const named = /^n\/a:\s*(.+?)\s*\(.*\)\s*$/i.exec(content[0]);
+  return !named || !TABLES.some((spec) => spec.name.toLowerCase() === named[1].toLowerCase());
+}
+
+function parentOf(text) {
+  if (typeof text !== 'string') return null;
+  const lines = rules.linesOf(text);
+  const security = partOf(lines, 'Security', 0, lines.length);
+  return security ? { lines, security, na: naTables(bodyOf(lines, security)), text } : null;
+}
+
+/**
+ * Lint the "Security" tables of a design text: [{ table, line, msg }]. options: { specLint, tier, architectureText }. Tier S has no design: no problem.
+ * @remarks A section with the one line "n/a: <reason>" has no problem. A section that starts with "inherits: architecture" holds only the differences:
+ * a table that is missing there is read from options.architectureText, and is not checked when that text is not given.
+ */
 function lintSecurity(designText, options) {
   const opts = options || {};
   const out = [];
@@ -234,9 +258,12 @@ function lintSecurity(designText, options) {
     add('Security', 0, 'the section "Security" is missing. Copy it from templates/parts/design-security.md');
     return out;
   }
+  const content = contentOf(lines, security);
+  if (wholeNa(content)) return out;
+  const parent = content.length > 0 && /^inherits:\s*architecture\s*$/i.test(content[0]) ? parentOf(opts.architectureText) : undefined;
   const na = naTables(bodyOf(lines, security));
-  for (const spec of TABLES) tableProblems(lines, security, spec, na, add);
-  matrixProblems(designText, add);
+  for (const spec of TABLES) tableProblems(lines, security, spec, na, add, parent);
+  if (!matrixProblems(designText, add) && parent) matrixProblems(parent.text, (table, line, msg) => add(table, 0, 'architecture.md: ' + msg));
   for (const error of (opts.specLint && opts.specLint.errors) || []) {
     if (/^AB-\d{3}$/.test(error.id) && /^(ends as|accepted risk)/.test(error.msg)) add('Abuse cases', error.line, `${error.id}: ${error.msg}`);
   }

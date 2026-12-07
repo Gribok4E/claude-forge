@@ -1,5 +1,9 @@
 {
   "v": 1,
+  "stackTags": [],
+  "hotFiles": [
+    "ops/otelcol.yaml"
+  ],
   "steps": [
     {
       "check": "secrets",

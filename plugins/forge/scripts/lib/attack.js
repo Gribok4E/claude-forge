@@ -8,6 +8,8 @@ const SABOTEUR = 'forge:saboteur';
 const FAULT_FILE = ['.forge-in', 'faults.json'];
 const PHASES = ['spec', 'design', 'milestone', 'finish'];
 const MAX_ROUNDS = 2;
+const LOCAL_MODE = 'local-production';
+const DEFAULT_DUMP = '.dev/routes.txt';
 const TEXTS = {
   attacker: 'You are the attacker. Goal: break business rules, not style. Read spec.md, design.md, docs/domain.md and the code. '
     + 'Each finding names the rule (BR-, R-, AB-), the actor, the exact steps and the expected wrong result. '
@@ -120,6 +122,39 @@ function checkInternalNetwork(name, options) {
   return { ok: internal, internal };
 }
 
+function routeDump(ctx) {
+  let rel = null;
+  try {
+    rel = insideRepo(require('./plandoc').loadContract(ctx, { approved: true }).verify['route-dump']);
+  } catch (err) {
+    rel = null;
+  }
+  return path.join(ctx.repo.top, ...(rel || DEFAULT_DUMP).split('/'));
+}
+
+/**
+ * The environment of an attack test run, read from the run file of the launcher: runEnv(ctx) -> { ok, env, problems }.
+ * env holds ATTACK_BASE_URL, ATTACK_DISPOSABLE_DB, ATTACK_LOCAL_MODE and ATTACK_ROUTE_DUMP. With a problem env is empty.
+ * @remarks ATTACK_DB_NAME is never set here. The product test configuration gives it, so the guard of the harness compares two sources.
+ */
+function runEnv(ctx) {
+  if (!ctx || !ctx.repo) return { ok: false, env: {}, problems: ['no repository'] };
+  const launcher = require('./launcher');
+  let run = null;
+  try {
+    run = launcher.readRun(ctx.repo.top);
+  } catch (err) {
+    return { ok: false, env: {}, problems: [String(err.message || err)] };
+  }
+  if (run === null) return { ok: false, env: {}, problems: ['the stack is not up: .dev/run.json is missing'] };
+  const problems = launcher.checkRunLocal(run, { checkoutPath: ctx.repo.top }).problems.slice();
+  if (typeof run.baseUrl !== 'string' || !isLocalUrl(run.baseUrl)) problems.push('baseUrl is missing or not local');
+  if (typeof run.database !== 'string' || run.database.trim() === '') problems.push('run.json names no disposable database');
+  if (problems.length > 0) return { ok: false, env: {}, problems: [...new Set(problems)] };
+  const env = { ATTACK_BASE_URL: run.baseUrl, ATTACK_DISPOSABLE_DB: run.database, ATTACK_LOCAL_MODE: LOCAL_MODE, ATTACK_ROUTE_DUMP: routeDump(ctx) };
+  return { ok: true, env, problems: [] };
+}
+
 // #endregion
 
 // #region Role text and passes
@@ -175,6 +210,6 @@ function secondRoundDue(passEvent) {
 // #endregion
 
 module.exports = {
-  writeLimit, denyText, attackFolder, isLocalHost, isLocalUrl, checkInternalNetwork, subagentRules, recordPass, secondRoundDue,
-  TEXTS, PHASES, MAX_ROUNDS,
+  writeLimit, denyText, attackFolder, isLocalHost, isLocalUrl, checkInternalNetwork, runEnv, subagentRules, recordPass, secondRoundDue,
+  TEXTS, PHASES, MAX_ROUNDS, LOCAL_MODE,
 };

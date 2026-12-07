@@ -1,5 +1,21 @@
 {
   "v": 1,
+  "stackTags": [
+    "typescript",
+    "javascript",
+    "node"
+  ],
+  "hotFiles": [
+    "tools/dev.mjs",
+    "tools/dev.config.json",
+    "ops/otelcol.yaml",
+    "instrumentation.ts",
+    "eslint.config.*",
+    ".prettierrc*",
+    "vitest.config.*",
+    "stryker.conf.*",
+    ".dependency-cruiser.*"
+  ],
   "steps": [
     {
       "check": "format",

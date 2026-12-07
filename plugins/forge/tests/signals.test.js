@@ -211,6 +211,46 @@ test('signals lint design: a cli product needs no health table', () => {
   assert.deepStrictEqual(texts(signals.lint(w.ctx, 'design')), []);
 });
 
+test('signals lint design: a section with "n/a: <reason>" or "inherits: architecture" is not red', () => {
+  const good = doc('design-good.md');
+  const na = good.replace(/(## DS-06 Observability\n)[\s\S]*?(## DS-07)/, '$1\nn/a: no signal changes in this feature\n\n$2');
+  const w = setup({ approve: false, design: na });
+  assert.deepStrictEqual(texts(signals.lint(w.ctx, 'design')), []);
+  assert.strictEqual(signals.parseSignalTable(na).na, true);
+  const inherits = good.replace(/(## DS-05 Local stack\n)[\s\S]*?(## DS-06 Observability\n)[\s\S]*?(## DS-07)/, '$1\ninherits: architecture\n\n$2\ninherits: architecture\n\n$3');
+  w.repo.write('docs/feat/design.md', inherits);
+  assert.deepStrictEqual(texts(signals.lint(w.ctx, 'design')), []);
+  assert.deepStrictEqual([signals.designSignals(w.ctx, inherits).inherits, signals.designSignals(w.ctx, inherits).merged], [true, false]);
+  w.repo.write('docs/feat/design.md', good.replace('Mode: build', 'n/a: later\nMode: build'));
+  assert.deepStrictEqual(texts(signals.lint(w.ctx, 'design')), []);
+  w.repo.write('docs/feat/design.md', good.replace('Mode: build\n', ''));
+  assert.deepStrictEqual(texts(signals.lint(w.ctx, 'design')), ['the line "Mode: build" or "Mode: adopt" is missing']);
+});
+
+test('signals lint design: "inherits: architecture" reads the tables of the program and checks the rows of the feature against them', (t) => {
+  const good = doc('design-good.md');
+  const inherits = good.replace(/(## DS-05 Local stack\n)[\s\S]*?(## DS-06 Observability\n)[\s\S]*?(## DS-07)/, '$1\ninherits: architecture\n\n$2\ninherits: architecture\n\n$3');
+  const w = setup({ approve: false, design: inherits });
+  w.repo.write('docs/prog/architecture.md', good);
+  const program = require('../scripts/lib/program');
+  const real = program.programOf;
+  program.programOf = () => ({ name: 'prog', dir: path.join(w.repo.top, 'no-control'), docsRel: 'docs/prog', own: false });
+  t.after(() => { program.programOf = real; });
+  const merged = signals.designSignals(w.ctx, inherits);
+  assert.strictEqual(merged.merged, true);
+  assert.strictEqual(merged.mode, 'build');
+  assert.deepStrictEqual(merged.rows.map((row) => row.id), ['S-001', 'S-002', 'S-003', 'S-004', 'S-005']);
+  assert.deepStrictEqual(merged.health.map((row) => row.service), ['shop-api', 'shop-worker']);
+  assert.deepStrictEqual(texts(signals.lint(w.ctx, 'design')), []);
+  const own = inherits.replace('## DS-07', '### Health\n\n| Service | Live | Ready | Hard dependencies |\n|---|---|---|---|\n| shop-api | /health/live | /health/ready | db, redis |\n\n## DS-07');
+  w.repo.write('docs/feat/design.md', own);
+  assert.deepStrictEqual(texts(signals.lint(w.ctx, 'design')), ['hard dependency "redis" of shop-api is not a component of "Local stack"']);
+  assert.deepStrictEqual(signals.designSignals(w.ctx, own).health.map((row) => [row.service, row.dependencies]), [['shop-worker', ['db']], ['shop-api', ['db', 'redis']]]);
+  w.repo.write('docs/prog/architecture.md', good.replace(/\| S-003 [^\n]*\n/, ''));
+  w.repo.write('docs/feat/design.md', inherits);
+  assert.notDeepStrictEqual(texts(signals.lint(w.ctx, 'design')), []);
+});
+
 test('signals lint plan: a signal without a milestone, missing tap lines and a late alert task are red', () => {
   const w = setup({ approve: false, plan: 'plan-bad.md' });
   const result = signals.lint(w.ctx, 'plan');

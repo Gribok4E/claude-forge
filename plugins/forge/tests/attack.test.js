@@ -147,3 +147,34 @@ test('recordPass appends attack.passed and checks the numbers', (t) => {
   assert.throws(() => attack.recordPass(ctx, { phase: 'spec', proposed: 1, confirmed: 2 }), { code: 'EVALUE' });
   assert.throws(() => attack.recordPass(ctx, { phase: 'spec', proposed: 1.5, confirmed: 0 }), { code: 'EVALUE' });
 });
+
+test('runEnv: the attack variables come from the run file of the launcher, and only for a local stack of this checkout', (t) => {
+  const launcher = require('../scripts/lib/launcher');
+  const { ctx, repo } = armed(t);
+  const write = (run) => put(repo.top, '.dev/run.json', typeof run === 'string' ? run : JSON.stringify(run));
+  const good = { schema: 1, instance: launcher.instanceName('shop', repo.top), baseUrl: 'http://127.0.0.1:5080', database: 'shop_dev_1a2b3c4d' };
+  assert.deepStrictEqual(attack.runEnv(ctx), { ok: false, env: {}, problems: ['the stack is not up: .dev/run.json is missing'] });
+  write(good);
+  assert.deepStrictEqual(attack.runEnv(ctx), {
+    ok: true, problems: [],
+    env: { ATTACK_BASE_URL: 'http://127.0.0.1:5080', ATTACK_DISPOSABLE_DB: 'shop_dev_1a2b3c4d', ATTACK_LOCAL_MODE: 'local-production', ATTACK_ROUTE_DUMP: path.join(repo.top, '.dev', 'routes.txt') },
+  });
+  assert.ok(!('ATTACK_DB_NAME' in attack.runEnv(ctx).env), 'the product test configuration gives the database name');
+  assert.ok(PLAN.includes('route-dump: .dev/routes.txt'), 'fixture holds the route-dump line');
+  approvePlan(ctx, PLAN.replace('route-dump: .dev/routes.txt', 'route-dump: out/routes.txt'));
+  assert.strictEqual(attack.runEnv(ctx).env.ATTACK_ROUTE_DUMP, path.join(repo.top, 'out', 'routes.txt'));
+  for (const [change, pattern] of [
+    [{ baseUrl: 'https://shop.example.com' }, /host shop\.example\.com is not local/],
+    [{ baseUrl: undefined }, /baseUrl is missing or not local/],
+    [{ database: '' }, /names no disposable database/],
+    [{ instance: 'shop-00000000' }, /instance is not made from the path of this checkout/],
+  ]) {
+    write(Object.assign({}, good, change));
+    const out = attack.runEnv(ctx);
+    assert.deepStrictEqual([out.ok, out.env], [false, {}]);
+    assert.ok(out.problems.some((line) => pattern.test(line)), out.problems.join(' | '));
+  }
+  write('{ not json');
+  assert.deepStrictEqual([attack.runEnv(ctx).ok, attack.runEnv(ctx).env], [false, {}]);
+  assert.deepStrictEqual(attack.runEnv(null), { ok: false, env: {}, problems: ['no repository'] });
+});

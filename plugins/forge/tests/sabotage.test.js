@@ -304,3 +304,14 @@ test('sabotage guide: head lines, size, the commands', () => {
   for (const word of ['forgectl sabotage plan', 'forgectl sabotage run --from', '--retry', 'forge:saboteur', 'Never plant a fault by hand']) assert.ok(text.includes(word), word);
   assert.ok(!/[^\x00-\x7F]/.test(text), 'plain ASCII');
 });
+
+test('sabotage: the recipe is found from the stack tags that intake stores', () => {
+  const root = path.join(__dirname, '..');
+  const of = (extra) => sabotage.recipe({ pluginRoot: root, feature: { control: { extra } } });
+  assert.deepStrictEqual(of({ stack: ['dotnet', 'docker'] }).worktreePrepare, ['dotnet', 'restore', '--locked-mode']);
+  assert.deepStrictEqual(of({ stack: ['typescript', 'node'] }).worktreePrepare, ['npm', 'ci', '--ignore-scripts']);
+  assert.deepStrictEqual(of({ stack: 'ts-node-react' }).canaries.map((c) => c.step), ['format', 'lint', 'unit-tests']);
+  assert.deepStrictEqual(of({ recipe: 'generic', stack: ['dotnet'] }).canaries, []);
+  assert.deepStrictEqual(of({ stack: ['go'] }).canaries, []);
+  assert.deepStrictEqual(of(undefined).steps.map((step) => step.check), ['secrets']);
+});

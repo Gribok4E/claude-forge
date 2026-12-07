@@ -47,7 +47,7 @@ const TEST_DATA = {
 /** Hosts that a test passes to forge to see the refusal. Nothing may connect to them: file -> { hosts, why }. */
 const TEST_HOSTS = {
   'tests/httpfile.test.js': { hosts: ['example.invalid', 'api.example.com', 'localhost.example.invalid', '10.0.0.1', 'x.example.com'], why: 'requests that the runner must refuse as not local' },
-  'tests/launcher.test.js': { hosts: ['10.0.0.5'], why: 'a run file that checkRunLocal must refuse' },
+  'tests/launcher.test.js': { hosts: ['10.0.0.5', 'shop.example.com'], why: 'run files that checkRunLocal and baseUrl must refuse' },
   'tests/signals.test.js': { hosts: ['shop.example.com'], why: 'a stack URL that observe must refuse' },
   'tests/ui-compare.test.js': { hosts: ['example.com', '127.0.0.1.evil.test'], why: 'base URLs that the loopback check must refuse' },
   'tests/ui-server.test.js': { hosts: ['evil.test'], why: 'Host and Origin headers that the review server must refuse' },

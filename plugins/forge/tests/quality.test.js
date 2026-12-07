@@ -184,3 +184,32 @@ test('quality: doctor check quality-tools', () => {
   assert.deepStrictEqual(check.judge([{ id: 'a', use: 'x', present: true }]), { status: 'ok', line: 'optional quality tools: a', fix: '' });
   assert.notStrictEqual(check.run({ env: { PATH: '' } }).status, 'fail');
 });
+
+test('quality: the recipe name of a feature record', () => {
+  const name = (extra) => quality.recipeName({ extra }, ROOT);
+  assert.strictEqual(name({ recipe: 'ts-node-react', stack: ['dotnet'] }), 'ts-node-react', 'extra.recipe wins');
+  assert.strictEqual(name({ stack: 'dotnet-sqlserver' }), 'dotnet-sqlserver', 'a name in extra.stack is used as it is');
+  assert.strictEqual(name({ stack: ['dotnet', 'docker'] }), 'dotnet-sqlserver');
+  assert.strictEqual(name({ stack: ['typescript', 'node', 'docker'] }), 'ts-node-react');
+  assert.strictEqual(name({ stack: ['dotnet', 'typescript'] }), 'dotnet-sqlserver', 'the first tag that a recipe lists decides');
+  assert.strictEqual(name({ stack: ['python', 'docker'] }), 'generic');
+  assert.strictEqual(name({ stack: [] }), 'generic');
+  assert.strictEqual(name({ recipe: '../rules', stack: 7 }), 'generic');
+  assert.strictEqual(quality.recipeName(null, ROOT), 'generic');
+  assert.strictEqual(quality.recipeName({ extra: { stack: ['dotnet'] } }, path.join(ROOT, 'no-such-root')), 'generic');
+});
+
+test('quality: each recipe lists its stack tags and its hot files as repo globs', () => {
+  const seen = new Set();
+  for (const name of ['dotnet-sqlserver', 'ts-node-react', 'generic']) {
+    const recipe = quality.recipe(ROOT, name);
+    assert.ok(Array.isArray(recipe.stackTags) && Array.isArray(recipe.hotFiles) && recipe.hotFiles.length > 0, name);
+    for (const tag of recipe.stackTags) {
+      assert.ok(!seen.has(tag), `${name}: the tag ${tag} is in two recipes`);
+      seen.add(tag);
+    }
+    for (const glob of recipe.hotFiles) assert.ok(typeof glob === 'string' && glob !== '' && !glob.startsWith('/') && !glob.includes('\\') && !glob.split('/').includes('..'), `${name}: ${glob}`);
+    assert.strictEqual(new Set(recipe.hotFiles).size, recipe.hotFiles.length, name);
+  }
+  assert.deepStrictEqual(quality.recipe(ROOT, 'generic').stackTags, []);
+});

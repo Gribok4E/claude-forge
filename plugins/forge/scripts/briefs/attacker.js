@@ -5,6 +5,7 @@ const attack = require('../lib/attack');
 const rules = require('../lib/rules');
 
 const MODES = ['spec', 'design', 'tests', 'paper'];
+const PARTS = { 'ui-trace': 'ui/handoff/trace.md' };
 const MAX_ROWS = 15;
 const MAX_LIST = 12;
 const LIMITS = [
@@ -84,6 +85,32 @@ function documentLines(ctx, mode) {
   const lines = names.map((name) => `- ${docs}/${name}${exists(ctx, `${docs}/${name}`) ? '' : ' (not written yet)'}`);
   lines.push(`- ${domainRel(ctx)}: the rules and their tags`);
   return lines;
+}
+
+function partOf(args) {
+  const part = args && typeof args.part === 'string' ? args.part.trim() : '';
+  return part === '' ? null : part;
+}
+
+function traceBrief(ctx, result) {
+  const rel = `${ctx.feature.docsRel}/${PARTS['ui-trace']}`;
+  return {
+    task: [
+      `Attack the UI flows of the feature "${ctx.feature.name}". Think like each actor: ${rules.ACTORS.join(', ')}.`,
+      'For each screen, action and state of the trace file ask: can this actor open it, send it or reach it when the spec says no?',
+      'Look for an action with no rule or requirement behind it, a role that sees a screen of another role, a step that can be skipped, a field the client may not set.',
+      'You write no file. You return rows as text.',
+    ],
+    inputs: [
+      `Attack this file: ${rel}${exists(ctx, rel) ? '' : ' (not written yet)'}`,
+      'Documents (read them in full):', ...documentLines(ctx, 'design'), ...ruleLines(ctx, result), ...categoryLines(result),
+    ],
+    output: [
+      'Rows only:',
+      'AB | <category> | <actor> | <screen or flow of the trace file> | <attack, exact steps> | <wrong result expected> | <blocker|default|note>',
+      'Questions: <one per line, or none>',
+    ],
+  };
 }
 
 function newRoutes(ctx) {
@@ -171,15 +198,28 @@ function paperBrief(ctx) {
   };
 }
 
-/** The brief of forge:attacker. Modes: spec (default), design, tests (milestone and finish), paper (no feature). args.gate picks the mode when --mode is not given. */
+function partsOf(ctx, mode, result) {
+  if (mode === 'paper') return paperBrief(ctx);
+  if (mode === 'design') return designBrief(ctx, result);
+  return mode === 'tests' ? testsBrief(ctx, result) : specBrief(ctx, result);
+}
+
+/**
+ * The brief of forge:attacker. Modes: spec (default), design, tests (milestone and finish), paper (no feature). args.gate picks the mode when --mode is not given.
+ * @remarks args.part "ui-trace" gives the read-only brief for ui/handoff/trace.md. It needs a feature and replaces the mode text; the mode stays "spec".
+ * Another part text narrows the brief of the mode by one input line.
+ */
 function build(ctx, args) {
-  const mode = modeOf(ctx, args);
+  const part = partOf(args);
+  const trace = part !== null && Object.prototype.hasOwnProperty.call(PARTS, part);
+  const mode = trace ? 'spec' : modeOf(ctx, args);
   if (mode !== 'paper' && !ctx.feature) throw refusal(`forgectl brief: attacker mode "${mode}" needs a forge feature. Without one use --mode paper.`);
   const result = mode === 'paper' ? null : lintOrNull(ctx);
-  const parts = mode === 'paper' ? paperBrief(ctx) : mode === 'design' ? designBrief(ctx, result) : mode === 'tests' ? testsBrief(ctx, result) : specBrief(ctx, result);
+  const parts = trace ? traceBrief(ctx, result) : partsOf(ctx, mode, result);
+  if (part !== null && !trace) parts.inputs.push(`Attack only this part: ${part}`);
   const limits = LIMITS.slice();
   if (mode !== 'tests') limits.unshift('Read only: Read, Grep, Glob. You write no file in this mode.');
   return { mode, sections: { task: parts.task, inputs: parts.inputs, limits, output: parts.output } };
 }
 
-module.exports = { role: 'attacker', build, MODES, LIMITS, MAX_ROWS };
+module.exports = { role: 'attacker', build, MODES, PARTS, LIMITS, MAX_ROWS };

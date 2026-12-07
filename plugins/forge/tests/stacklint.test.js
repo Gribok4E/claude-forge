@@ -256,5 +256,7 @@ test('stacklint: readExceptions and readTools', () => {
   });
   assert.deepEqual(tools.map(stacklint.imageRef), [null, 'postgres:17-alpine', 'otel/opentelemetry-collector:0.166.0', null, null]);
   assert.deepEqual(stacklint.readTools('# nothing'), []);
+  const old = '## DS-11 Tools and downloads\n\n| Name | Version | Size | Needed for | Sends out | Licence | Install command | If declined |\n|---|---|---|---|---|---|---|---|\n| postgres:17-alpine | 17-alpine | 100 MB | database | nothing | PostgreSQL Licence | docker pull postgres:17-alpine | no database proof |\n';
+  assert.deepEqual(stacklint.readTools(old).map((row) => [row.name, row.neededFor]), [['postgres:17-alpine', 'database']]);
   assert.equal(stacklint.RULES.length, 14);
 });

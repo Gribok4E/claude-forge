@@ -51,6 +51,8 @@ This file is for people, and for Claude, who change the plugin. Users of forge d
 - A test works in a temp folder (`tests/helpers/repo.js`, `tests/helpers/store.js`).
 - A test never touches this repository, the real home folder or the network. Point `HOME` and `CLAUDE_CONFIG_DIR` to a temp folder.
 - A test that needs `claude` or `docker` skips with a printed reason.
+- Switches for a test run: `FORGE_DOCKER_TESTS=0` skips the tests that start real containers. `FORGE_TEST_CLAUDE=1` also runs the tests that start the `claude` CLI. `FORGE_STAGE_CHECK=1` fails when a file that the catalogue lists up to the stage of `plugin.json` is missing: use it at the end of a stage.
+- `tests/walk.test.js` walks one feature through the real CLI and the real hooks. Add a step there when a new command or gate is built. Its last test lists the built steps that are not walked yet.
 - Break the module on purpose and see the test fail before you trust it.
 
 ## Sessions

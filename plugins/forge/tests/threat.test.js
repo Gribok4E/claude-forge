@@ -122,3 +122,24 @@ test('compare: new since the last milestone', () => {
   assert.deepStrictEqual(out.newSince, ['POST /orders/{}/refund']);
   assert.deepStrictEqual(out.unknown, []);
 });
+
+test('a section with the one line "n/a: <reason>" has no problem; "n/a: <table> (reason)" alone still asks for the other tables', () => {
+  const head = DESIGN.slice(0, DESIGN.indexOf('## DS-07 Security'));
+  assert.ok(DESIGN.includes('## DS-07 Security'), 'fixture holds the Security heading');
+  assert.deepStrictEqual(lines(head + '## DS-07 Security\n\nn/a: the feature adds no operation and stores no data\n', { tier: 'M' }), []);
+  assert.strictEqual(lines(head + '## DS-07 Security\n\nn/a: Secrets (none are used here)\n', { tier: 'M' }).length, 6);
+});
+
+test('"inherits: architecture": a missing table is read from the architecture text; a table of the design is still checked', () => {
+  const at = DESIGN.indexOf('## DS-07 Security');
+  const head = DESIGN.slice(0, at);
+  const own = head + '## DS-07 Security\n\ninherits: architecture\n';
+  assert.deepStrictEqual(lines(own, { tier: 'M' }), [], 'without the architecture text nothing is checked');
+  assert.deepStrictEqual(lines(own, { tier: 'M', architectureText: DESIGN }), []);
+  const bad = DESIGN.replace('| POST /orders | deny | allow | allow |', '| POST /orders | deny | yes | allow |');
+  assert.deepStrictEqual(lines(own, { tier: 'M', architectureText: bad }), ['Authorization matrix: architecture.md: POST /orders x user: the cell must be allow, deny, own or tenant']);
+  assert.deepStrictEqual(lines(own, { tier: 'M', architectureText: '# Architecture\n\n## DS-10 Security\n\nn/a: Secrets (none are used here)\n' }).length, 6);
+  const diff = own + '\n### Secrets\n\n| secret | where it lives locally | where in production | never in |\n|---|---|---|---|\n';
+  assert.deepStrictEqual(lines(diff, { tier: 'M', architectureText: DESIGN }), ['Secrets: the table has no row. Fill it or write "n/a: Secrets (reason)"']);
+  assert.strictEqual(lines(head + '## DS-07 Security\n\nSome text.\n', { tier: 'M', architectureText: DESIGN }).length, 7, 'no inherits line: the tables are needed');
+});

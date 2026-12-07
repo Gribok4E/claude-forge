@@ -1,5 +1,6 @@
 'use strict';
 const changeimpact = require('../lib/changeimpact');
+const state = require('../lib/state');
 const tiercheck = require('../lib/tiercheck');
 
 const USAGE = 'forgectl change open <D-nnn> | impact | status | revert <spec.md|design.md|plan.md> | tier <M|L>';
@@ -84,10 +85,12 @@ function impactLines(ctx, result) {
   if (impact.cards.length > 0) lines.push(`cards changed (not under the hash): ${listText(impact.cards)}`);
   const needed = impact.uncovered.length > 0 ? `; new coverage row and task needed for ${listText(impact.uncovered)}` : '';
   lines.push(`tasks affected: ${listText(impact.tasks.map(taskText))}${needed}`);
+  const frozenNow = Object.keys(state.frozen(ctx.feature.control));
   for (const file of impact.frozenTests.slice(0, 5)) {
-    lines.push(`test to rewrite (frozen): ${file}  -> forgectl task reopen-test ${file} --reason "${record.id}"`);
+    if (frozenNow.includes(file)) lines.push(`test to rewrite (frozen): ${file}  -> forgectl task reopen-test ${file} --reason "${record.id}"`);
+    else lines.push(`test to rewrite: ${file}`);
   }
-  if (impact.frozenTests.length > 5) lines.push(`... and ${impact.frozenTests.length - 5} more frozen tests: forgectl change status`);
+  if (impact.frozenTests.length > 5) lines.push(`... and ${impact.frozenTests.length - 5} more tests: forgectl change status`);
   lines.push(`milestones affected: ${listText(impact.milestones.map((id) => milestoneText(ctx, id)))}`);
   if (impact.rebuild.length > 0) lines.push(`rebuild after the approvals: ${impact.rebuild.join(', ')}`);
   lines.push(`approve again, in this order: ${proposeOrder(impact.gates)}`);
@@ -117,7 +120,7 @@ function statusLines(ctx, info) {
   lines.push(`gates closed by a changed document: ${listText(info.waiting.map(waitingText))}`);
   if (!info.fresh.ok) lines.push(info.fresh.msg);
   const frozen = (record.impact && record.impact.frozenTests) || [];
-  if (frozen.length > 0) lines.push(`frozen tests to rewrite: ${listText(frozen)}`);
+  if (frozen.length > 0) lines.push(`tests to rewrite: ${listText(frozen)}`);
   lines.push(`next: ${nextOf(ctx, info)}`);
   return lines;
 }

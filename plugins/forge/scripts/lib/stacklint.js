@@ -422,12 +422,15 @@ function cell(cells, prefix) {
   return key ? cells[key] : '';
 }
 
-/** Rows of the "Tools and downloads" table: [{ name, version, size, neededFor, sendsOut, licence, install, ifDeclined }]. No section or no table gives []. */
+/**
+ * Rows of the "Tools and downloads" table: [{ name, version, size, neededFor, sendsOut, licence, install, ifDeclined }]. No section or no table gives [].
+ * @remarks The first column may have the old header `Name`.
+ */
 function readTools(designText) {
   const part = sectiontable.section(designText, 'Tools and downloads');
   if (!part) return [];
   return sectiontable.table(part.lines).map(({ cells }) => ({
-    name: cell(cells, 'tool'), version: cell(cells, 'version'), size: cell(cells, 'size'), neededFor: cell(cells, 'needed'),
+    name: cell(cells, 'tool') || cell(cells, 'name'), version: cell(cells, 'version'), size: cell(cells, 'size'), neededFor: cell(cells, 'needed'),
     sendsOut: cell(cells, 'sends'), licence: cell(cells, 'licen'), install: cell(cells, 'install'), ifDeclined: cell(cells, 'if declined'),
   }));
 }

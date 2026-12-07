@@ -1,5 +1,17 @@
 {
   "v": 1,
+  "stackTags": [
+    "dotnet"
+  ],
+  "hotFiles": [
+    "tools/Dev/**",
+    "tools/Seed/**",
+    "ops/otelcol.yaml",
+    "**/packages.lock.json",
+    ".config/dotnet-tools.json",
+    "stryker-config.json",
+    ".editorconfig"
+  ],
   "steps": [
     {
       "check": "format",
