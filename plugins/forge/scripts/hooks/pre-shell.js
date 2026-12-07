@@ -289,7 +289,7 @@ function decide(h, load) {
   return selfApproved(h, command, get) ? verdict('allow', ALLOW_TEXT) : verdict('pass');
 }
 
-/** PreToolUse for Bash and PowerShell: the shell guard, the liveness file, the secret scan, self-approval. */
+/** PreToolUse for Bash, PowerShell and Monitor (a Monitor with ws and no command passes): the shell guard, the liveness file, the secret scan, self-approval. */
 function run(h, load) {
   const result = decide(h, load);
   if (result.kind !== 'pass' && result.kind !== 'allow') return h.out[result.kind](result.text);

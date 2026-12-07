@@ -228,6 +228,9 @@ test('launcher: noteDevFolder writes one entry for an ignored .dev folder', (t) 
   assert.equal(devEntries().length, 0, 'a folder that git does not ignore is not noted');
   repo.write('.gitignore', '.dev/\n');
   launcher.noteDevFolder(ctx);
+  assert.equal(devEntries().length, 0, 'an ignored .dev without the launcher marker is the user\'s');
+  repo.write(`.dev/${launcher.DEV_MARKER}`, '{}');
+  launcher.noteDevFolder(ctx);
   launcher.noteDevFolder(ctx);
   const entries = devEntries();
   assert.equal(entries.length, 1);
@@ -243,6 +246,7 @@ test('launcher: the noted .dev folder can be removed by forge, an old entry with
   const ctx = armFixture(repo);
   const dir = path.join(repo.top, '.dev');
   repo.write('.dev/run.json', '{}');
+  repo.write(`.dev/${launcher.DEV_MARKER}`, '{}');
   created.add(ctx, { kind: 'dev-folder', path: dir, scope: 'feature' });
   launcher.noteDevFolder(ctx);
   const entries = created.list(ctx).filter((e) => e.ref === dir);

@@ -74,7 +74,7 @@ function budgetMs() {
 function eventOf(name, input) {
   if (name !== 'PreToolUse') return name;
   const tool = String((input && input.tool_name) || '');
-  if (tool === 'Bash' || tool === 'PowerShell') return 'pre-shell';
+  if (tool === 'Bash' || tool === 'PowerShell' || tool === 'Monitor') return 'pre-shell';
   return tool === 'Skill' ? 'pre-skill' : 'pre-write';
 }
 
@@ -121,6 +121,8 @@ function writeScope(input, cwd, personalDir) {
   const targets = gate.targetsOf(input.tool_input, rules).map((target) => gate.followLinks(path.resolve(cwd, slashed(target))));
   const deps = { pluginRoot, personalDir, check: armed.check };
   if (targets.some((target) => gate.isForgePath(target, cwd, deps))) return { protected: true };
+  const values = targets.length === 0 ? gate.pathLike(input.tool_input).map((value) => gate.followLinks(gate.absOf(value, cwd))) : [];
+  if (values.some((value) => gate.isForgePath(value, cwd, deps))) return { protected: true };
   return { found: targets.map((target) => gate.scope(target, cwd, armed.check)) };
 }
 

@@ -36,6 +36,30 @@ claude plugin install forge@forge
 
 Auto-update stays off. That is the default.
 
+Then turn on the sandbox for Bash. Only then is an approval protected against the model.
+Forge writes no settings file. You add the block yourself:
+
+1. In the repository, type `/forge:doctor`. The line `sandbox` prints the block with the exact paths of this machine.
+2. Put the block in `.claude/settings.local.json` of the project (this project only) or in `~/.claude/settings.json` (every project). Merge it with what the file holds.
+3. Open a new session. `/forge:doctor` must print `sandbox on`.
+
+The block has this form. `<git common dir>` is the output of `git rev-parse --git-common-dir`, as an absolute path. `<personal>` is `~/.claude/forge`, written as an absolute path:
+
+```
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "denyWrite": ["<git common dir>/forge/approvals", "<personal>/approved"]
+    }
+  }
+}
+```
+
+Without the block forge still runs, but status and every gate proposal print `Weakened: sandbox off`. Windows has no sandbox: there the line is always printed.
+
 ## Verify
 
 Open a new session and type `/forge:doctor`. It is not the built-in `/doctor`.

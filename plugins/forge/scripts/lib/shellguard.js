@@ -29,10 +29,11 @@ const RUNNER = new RegExp('^(?:'
   + '|parallel(?:\\s+-[jPSL]\\s+\\S+|\\s+-\\S+)*'
   + ')\\s+');
 const FIND_EXEC = /\s-(?:exec|execdir|ok|okdir)\s+(.+?)\s+(?:\\;|';'|";"|\+)(?=\s|$|[;&|)])/g;
-const QUOTED = '("(?:[^"\\\\]|\\\\.)*"|\'[^\']*\')';
+const WORD = String.raw`((?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;&|"'\\]|\\.)+)`;
+const WORD_PART = /"(?:[^"\\]|\\.)*"|'[^']*'|(?:[^\s;&|"'\\]|\\.)+/g;
 const INLINE = [
-  new RegExp(`(?:^|[\\s;&|(/\\\\])(?:(?:ba|z|da|k)?sh|pwsh|powershell)(?:\\.exe)?\\s+(?:\\S+\\s+)*?-(?:[A-Za-z]*c|command)\\s+${QUOTED}`, 'gi'),
-  new RegExp(`(?:^|[\\s;&|(])eval\\s+${QUOTED}`, 'g'),
+  new RegExp(`(?:^|[\\s;&|(/\\\\])(?:(?:ba|z|da|k)?sh|pwsh|powershell)(?:\\.exe)?\\s+(?:\\S+\\s+)*?-(?:[A-Za-z]*c|command)\\s+${WORD}`, 'gi'),
+  new RegExp(`(?:^|[\\s;&|(])eval\\s+(${WORD}(?:[ \\t]+${WORD})*)`, 'g'),
 ];
 const CD = /^(?:cd|pushd|chdir|Set-Location|sl)\s+(?:--\s+)?(\S.*)$/i;
 const ROOTED = /^(?:[/~$-]|[A-Za-z]:)/;
@@ -98,6 +99,19 @@ function unquote(text) {
   return text[0] === '"' ? text.slice(1, -1).replace(/\\(["\\$`])/g, '$1') : text.slice(1, -1);
 }
 
+/** Shell words of adjacent quoted and bare parts, without the quotes and joined by one space: "a b"'c'd "e" gives a bcd e. */
+function unquoteWords(text) {
+  let out = '';
+  let end = 0;
+  for (const match of text.matchAll(WORD_PART)) {
+    const part = match[0];
+    if (match.index > end && out !== '') out += ' ';
+    out += part[0] === '"' || part[0] === "'" ? unquote(part) : part.replace(/\\(.)/g, '$1');
+    end = match.index + part.length;
+  }
+  return out;
+}
+
 function nested(command) {
   const found = [];
   for (let i = 0; i < command.length; i += 1) {
@@ -112,7 +126,7 @@ function nested(command) {
     }
   }
   for (const pattern of INLINE) {
-    for (const match of command.matchAll(pattern)) found.push(unquote(match[1]));
+    for (const match of command.matchAll(pattern)) found.push(unquoteWords(match[1]));
   }
   for (const match of command.matchAll(FIND_EXEC)) found.push(match[1].replace(/\s*\{\}/g, ''));
   return found;

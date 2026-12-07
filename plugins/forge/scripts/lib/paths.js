@@ -6,7 +6,7 @@ const path = require('node:path');
 const gitdir = require('./gitdir');
 
 const FEATURE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const RESERVED = new Set(['tickets', 'logs', 'cache', 'tmp', 'alive', 'registry', 'adopt', 'locks']);
+const RESERVED = new Set(['tickets', 'logs', 'cache', 'tmp', 'alive', 'registry', 'adopt', 'locks', 'approvals']);
 const DOC_EXT = new Set(['.md', '.json', '.http', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.pdf']);
 const UI_EXT = new Set(['.html', '.css', '.woff2']);
 

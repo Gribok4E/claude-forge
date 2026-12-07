@@ -1,7 +1,9 @@
 'use strict';
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { withLockSync } = require('./lock');
+const { isTypedOnly } = require('./events');
 
 const FILE = 'ledger.jsonl';
 const TAIL_BYTES = 65536;
@@ -37,17 +39,23 @@ function seqDamage(line, seq, expected) {
   return { line, why: `event ${seq} is repeated or out of order at line ${line}` };
 }
 
-/** Read a ledger: { events, size, damage, tail, keep, missing }. A last line that does not parse is a leftover (tail). */
+/**
+ * Read a ledger: { events, size, damage, tail, keep, missing, marks }. A last line that does not parse is a leftover (tail).
+ * <remarks>marks: seq -> SHA-256 of the ledger bytes before the line, for each typed-only event. A seal must name the same bytes.</remarks>
+ */
 function read(file) {
   let buffer;
   try {
     buffer = fs.readFileSync(file);
   } catch (err) {
     if (err.code !== 'ENOENT' && err.code !== 'ENOTDIR') throw err;
-    return { events: [], size: 0, damage: null, tail: false, keep: 0, missing: true };
+    return { events: [], size: 0, damage: null, tail: false, keep: 0, missing: true, marks: {} };
   }
   const lines = splitLines(buffer);
   const events = [];
+  const marks = {};
+  const running = crypto.createHash('sha256');
+  let hashed = 0;
   let damage = null;
   let tail = false;
   let keep = buffer.length;
@@ -56,6 +64,11 @@ function read(file) {
     const item = lines[i];
     if (item.text.trim() === '' && item.complete) continue;
     const event = item.complete ? parseLine(item.text) : null;
+    if (event && isTypedOnly(event.type)) {
+      running.update(buffer.subarray(hashed, item.start));
+      hashed = item.start;
+      marks[event.seq] = running.copy().digest('hex');
+    }
     if (!event) {
       if (i === lines.length - 1) {
         tail = true;
@@ -73,7 +86,7 @@ function read(file) {
     }
     events.push(event);
   }
-  return { events, size: buffer.length, damage, tail, keep, missing: false, last };
+  return { events, size: buffer.length, damage, tail, keep, missing: false, last, marks };
 }
 
 function fastTail(file) {
@@ -122,6 +135,18 @@ function stamp(seq, event) {
   };
 }
 
+function prefixesOf(file, keep, texts, written) {
+  const out = {};
+  if (!written.some((event) => isTypedOnly(event.type))) return out;
+  const running = crypto.createHash('sha256');
+  if (keep > 0) running.update(fs.readFileSync(file).subarray(0, keep));
+  written.forEach((event, i) => {
+    if (isTypedOnly(event.type)) out[event.seq] = running.copy().digest('hex');
+    running.update(texts[i] + '\n');
+  });
+  return out;
+}
+
 function appendLocked(featureDir, events, options) {
   const file = path.join(featureDir, FILE);
   const info = tailInfo(file);
@@ -131,7 +156,9 @@ function appendLocked(featureDir, events, options) {
   const written = [];
   if (dropped > 0) written.push(stamp(seq += 1, Object.assign({}, events[0], { type: 'ledger.repaired', data: { bytes: dropped } })));
   for (const event of events) written.push(stamp(seq += 1, event));
-  const text = written.map((event) => JSON.stringify(event)).join('\n') + '\n';
+  const texts = written.map((event) => JSON.stringify(event));
+  const prefixes = prefixesOf(file, info.keep, texts, written);
+  const text = texts.join('\n') + '\n';
   const fd = fs.openSync(file, 'a', 0o600);
   try {
     fs.writeSync(fd, text);
@@ -139,12 +166,12 @@ function appendLocked(featureDir, events, options) {
   } finally {
     fs.closeSync(fd);
   }
-  const result = { seq, written, before: info.keep, size: info.keep + Buffer.byteLength(text, 'utf8'), repaired: dropped };
+  const result = { seq, written, prefixes, before: info.keep, size: info.keep + Buffer.byteLength(text, 'utf8'), repaired: dropped };
   if (typeof options.then === 'function') result.value = options.then(result);
   return result;
 }
 
-/** Append events under the feature lock: drops a cut last line, sets v and seq. options: { fsync, timeoutMs, then(result) }. */
+/** Append events under the feature lock: drops a cut last line, sets v and seq. options: { fsync, timeoutMs, then(result) }; result.prefixes holds the marks of typed-only events. */
 function appendRaw(featureDir, events, options) {
   const opts = options || {};
   fs.mkdirSync(featureDir, { recursive: true, mode: 0o700 });

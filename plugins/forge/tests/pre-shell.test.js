@@ -215,6 +215,17 @@ test('a shell MCP tool goes through the same guard', () => {
   assert.strictEqual(out.permissionDecision, 'ask');
 });
 
+test('the Monitor tool goes through the same guard; a Monitor with ws and no command passes', () => {
+  const s = samples();
+  const monitor = (command, more) => harness.runHook('pre-shell', input(command, Object.assign({ tool_name: 'Monitor' }, more)), { env: world.env });
+  denied(monitor(['git', 'push', 'origin', 'HEAD'].join(' '), { permission_mode: 'bypassPermissions' }), 'forge: blocked: ' + PUBLISH, 'monitor push');
+  denied(monitor(s.control, { cwd: plain.top }), CONTROL, 'monitor control folder');
+  denied(monitor(s.typed), 'forge: typed.js runs only from a command typed by the user.', 'monitor typed');
+  assert.strictEqual(decisionOf(monitor(s.guard), 'monitor guard').permissionDecision, 'ask');
+  const ws = Object.assign(input(''), { tool_name: 'Monitor', tool_input: { ws: { url: 'wss://example.test/stream' }, description: 'd', timeout_ms: 1000 } });
+  silent(harness.runHook('pre-shell', ws, { env: world.env }), 'monitor ws');
+});
+
 test('self-approval: switch on and a plain call give one allow JSON', () => {
   const s = samples();
   setConfig({ v: 1, selfApprove: true });

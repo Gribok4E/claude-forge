@@ -8,6 +8,7 @@ const specdoc = require('./specdoc');
 const diff = require('./diff');
 
 const MARKER = '<!-- forge:tasks -->';
+const FIXES = 'fixes.md';
 const FENCE = /^(```|~~~)\s*([\w-]*)\s*$/;
 const LEVELS = ['e2e', 'integration', 'unit', 'manual', 'nv'];
 const DEMO_VIA = ['http', 'ui', 'cli', 'job'];
@@ -420,7 +421,7 @@ function listCell(value) {
 
 function newTask(id, title, line) {
   return {
-    id, title, milestone: null, covers: [], enabling: null, design: [], rules: [], files: [], tests: null, size: null, risk: null,
+    id, title, milestone: null, covers: [], enabling: null, finding: [], design: [], rules: [], files: [], tests: null, size: null, risk: null,
     parallelSafe: null, kit: false, example: null, stub: true, line, done: null, keys: [],
   };
 }
@@ -436,6 +437,7 @@ function readTaskKey(task, key, raw) {
   if (key === 'milestone') task.milestone = value;
   else if (key === 'covers') task.covers = docdelta.expandIds(value);
   else if (key === 'enabling') task.enabling = value;
+  else if (key === 'finding') task.finding = docdelta.expandIds(value);
   else if (key === 'design') task.design = listCell(value);
   else if (key === 'rules') task.rules = listCell(value);
   else if (key === 'files') task.files = listCell(value);
@@ -506,6 +508,22 @@ function cardProblems(task) {
   if (!/^(low|high)$/.test(task.risk || '')) out.push('risk is not low or high');
   if (task.parallelSafe === null) out.push('parallel-safe is not yes or no');
   return out;
+}
+
+/**
+ * What a card of the tier S file fixes.md misses, as short texts. Empty = the card may start.
+ * @remarks The spec gate does not hash fixes.md, so a card there may only fix findings: a full card, milestone finish, covers only FD-nnn, or an enabling card with "finding: FD-nnn".
+ */
+function fixCardProblems(task) {
+  if (!task) return ['the task does not exist'];
+  if (task.short) return ['a card of fixes.md is a full card "### T-nnn" with the keys of a plan card'];
+  const out = cardProblems(task);
+  if (task.milestone !== 'finish') out.push('the milestone of a card of fixes.md is finish');
+  const other = task.covers.filter((id) => !/^FD-\d{3}$/.test(id));
+  if (other.length > 0) out.push(`a card of fixes.md covers only findings FD-nnn, not ${other.join(', ')}. New behaviour: the user types /forge:change`);
+  const named = task.covers.concat(task.finding).filter((id) => /^FD-\d{3}$/.test(id));
+  if (named.length === 0) out.push('a card of fixes.md names its finding: "covers: FD-nnn", or "finding: FD-nnn" for an enabling card');
+  return [...new Set(out)];
 }
 
 /** One task of a plan text by its ID, or null. */
@@ -942,6 +960,6 @@ function summaryLines(text) {
 // #endregion
 
 module.exports = {
-  MARKER, LEVELS, split, contractHash, tokenize, commandProblem, verifyBlock, parseVerify, parseMilestones, coverage, parseProtected, parseBudgets,
-  parseGapTable, parseM1Scope, noTaskSections, parseTasks, cardProblems, task, sizeProblem, lintPlan, loadContract, lastGapChoices, weakened, summaryLines,
+  MARKER, FIXES, LEVELS, split, contractHash, tokenize, commandProblem, verifyBlock, parseVerify, parseMilestones, coverage, parseProtected, parseBudgets,
+  parseGapTable, parseM1Scope, noTaskSections, parseTasks, cardProblems, fixCardProblems, task, sizeProblem, lintPlan, loadContract, lastGapChoices, weakened, summaryLines,
 };

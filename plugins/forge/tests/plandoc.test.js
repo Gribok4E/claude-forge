@@ -220,6 +220,17 @@ test('plandoc: parseTasks reads full cards, stubs and tier S list items; cardPro
   const fixCard = plandoc.parseTasks(`${M}\n### T-007 Fix total\n- milestone: finish\n- enabling: T-002\n- files: test/x.test.js\n- tests: total is never below 0\n- size: S\n- risk: low\n- parallel-safe: no\n`)[0];
   assert.deepStrictEqual([fixCard.milestone, plandoc.cardProblems(fixCard)], ['finish', []], 'a fix card of the finish phase is a full card');
   assert.deepStrictEqual(plandoc.cardProblems(null), ['the task does not exist']);
+  const fixOf = (keys) => plandoc.parseTasks(`### T-008 Fix\n${keys}- files: src/**\n- tests: t\n- size: S\n- risk: low\n- parallel-safe: no\n`)[0];
+  assert.deepStrictEqual(plandoc.fixCardProblems(fixOf('- milestone: finish\n- covers: FD-001, FD-002\n')), [], 'a fixes.md card covers findings');
+  const named = fixOf('- milestone: finish\n- enabling: T-001\n- finding: FD-003\n');
+  assert.deepStrictEqual([named.finding, plandoc.fixCardProblems(named)], [['FD-003'], []], 'an enabling fixes.md card names its finding');
+  assert.deepStrictEqual(plandoc.fixCardProblems(fixOf('- milestone: M1\n- covers: AC-001.1\n')), [
+    'the milestone of a card of fixes.md is finish',
+    'a card of fixes.md covers only findings FD-nnn, not AC-001.1. New behaviour: the user types /forge:change',
+    'a card of fixes.md names its finding: "covers: FD-nnn", or "finding: FD-nnn" for an enabling card',
+  ]);
+  assert.deepStrictEqual(plandoc.fixCardProblems(plandoc.parseTasks('- [ ] T-009 Short (files: src/**)\n')[0]), ['a card of fixes.md is a full card "### T-nnn" with the keys of a plan card']);
+  assert.deepStrictEqual([plandoc.FIXES, plandoc.fixCardProblems(null)], ['fixes.md', ['the task does not exist']]);
   const small = plandoc.parseTasks(docs.SPEC_S);
   assert.deepStrictEqual(small.map((item) => [item.id, item.title, item.files, item.done]), [['T-001', 'Round per line', ['src/Reports/**', 'tests/Reports.Tests/**'], false]]);
   assert.strictEqual(plandoc.parseTasks('## Plan\n- [x] T-002 Done thing\n- T-003: plain form\n').map((item) => `${item.id}:${item.done}`).join(' '), 'T-002:true T-003:null');

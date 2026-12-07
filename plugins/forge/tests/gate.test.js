@@ -181,6 +181,28 @@ test('rules: class of a tool, targets of an input, the MCP matcher', () => {
   assert.throws(() => gate.loadRules(path.join(harness.PLUGIN_ROOT, 'tests')), { code: 'ERULES' });
 });
 
+test('pathLike reads every string that looks like a path; absOf expands ~', () => {
+  const input = { filename: '/a/b', name_path: 'App/Run', body: 'return 1;', list: ['x\\y', 'plain'], deep: { to: '~/z' }, text: 'a/b\nc', n: 3 };
+  assert.deepStrictEqual(gate.pathLike(input), ['/a/b', 'App/Run', 'x\\y', '~/z']);
+  assert.deepStrictEqual(gate.pathLike(null), []);
+  assert.strictEqual(gate.absOf('~/z', '/w'), path.join(require('node:os').homedir(), 'z'));
+  assert.strictEqual(gate.absOf('a\\b', path.resolve('/w')), path.resolve('/w/a/b'));
+});
+
+test('a tool with no path field is denied G-PROTECTED when a value names a forge path, in every phase', () => {
+  for (const phase of ['open', 'locked']) {
+    world.enter(phase);
+    const control = path.join(world.top, '.git', 'forge', 'feat', 'ledger.jsonl');
+    for (const value of [control, '.git/forge/feat/ledger.jsonl', path.join(harness.PLUGIN_ROOT, 'hooks', 'hooks.json'), path.join(world.personal, 'config.json')]) {
+      const req = { tool: 'mcp__fs__write_file', targets: [], values: [value], cwd: world.top, agentType: null, isSubagent: false };
+      const result = gate.decide(req, depsOf());
+      assert.deepStrictEqual([phase, value, result.code, result.row], [phase, value, 'G-PROTECTED', 1]);
+    }
+    const plain = gate.decide({ tool: 'mcp__fs__write_file', targets: [], values: ['App/Run'], cwd: world.top, agentType: null, isSubagent: false }, depsOf());
+    assert.strictEqual(plain.code === 'G-PROTECTED', false, phase);
+  }
+});
+
 test('explain names the rule and the decision', () => {
   const lines = gate.explain(path.join(world.top, 'docs', 'feat', 'verify.md'), Object.assign(depsOf(), { cwd: world.top }));
   assert.ok(lines.some((line) => line === 'rule: row 8 (verify.md is written by a script)'), lines.join('\n'));
@@ -197,7 +219,7 @@ test('deny tail starts at the third deny', () => {
 
 test('gate.js loads no heavy module', () => {
   const text = fs.readFileSync(path.join(harness.PLUGIN_ROOT, 'scripts', 'lib', 'gate.js'), 'utf8');
-  assert.deepStrictEqual(text.match(/require\('[^']+'\)/g), ["require('node:fs')", "require('node:path')", "require('./paths')", "require('./roles')", "require('./state')"]);
+  assert.deepStrictEqual(text.match(/require\('[^']+'\)/g), ["require('node:fs')", "require('node:os')", "require('node:path')", "require('./paths')", "require('./roles')", "require('./state')"]);
 });
 
 test('fromView: a damaged record names the way back with the feature name', () => {

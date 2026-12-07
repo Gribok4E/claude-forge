@@ -24,19 +24,21 @@ function featureDir(fixture) {
 }
 const good = () => ledger.read(path.join(FIX, 'ledger-good.jsonl'));
 const ev = (seq, type, data, by) => ({ v: 1, seq, t: '2026-12-07T10:00:00.000Z', type, by: by || 'cli', cmd: 'test', session: 's1', head: 'abc', forge: '1.0.0', data: data || {} });
+/** Test verifier: an event by 'typed' counts as sealed. Production folds use the seals of the protected store. */
+const TRUST = (event) => (event.by === 'typed' ? event : null);
 const base = () => [ev(1, 'feature.armed', { feature: 'f', branch: 'feature/f', kind: 'feature', tier: 'M', depth: 'standard', docsPath: 'docs/f', home: '/tmp/x', extra: { a: 1 } })];
 
 test('fold is a pure function of the events', () => {
   const { events, size } = good();
   const copy = JSON.parse(JSON.stringify(events));
-  const first = control.fold(events, size, null);
-  assert.deepStrictEqual(first, control.fold(copy, size, null));
+  const first = control.fold(events, size, null, TRUST);
+  assert.deepStrictEqual(first, control.fold(copy, size, null, TRUST));
   assert.deepStrictEqual(events, copy);
 });
 
 test('fold of the good fixture gives the record of 4.4', () => {
   const { events, size } = good();
-  const c = control.fold(events, size, null);
+  const c = control.fold(events, size, null, TRUST);
   assert.strictEqual(c.v, 1);
   assert.strictEqual(c.feature, 'inv-export');
   assert.strictEqual(c.branch, 'feature/inv-export');
@@ -55,25 +57,25 @@ test('fold of the good fixture gives the record of 4.4', () => {
 test('gate.approved with by: "cli" is ignored: the typed rule holds for a hand-written line', () => {
   const { events, size, damage } = ledger.read(path.join(FIX, 'ledger-forged-approval.jsonl'));
   assert.strictEqual(damage, null);
-  const c = control.fold(events, size, null);
+  const c = control.fold(events, size, null, TRUST);
   assert.strictEqual(c.gates.spec.approved, null);
   assert.strictEqual(c.gates.spec.proposals, 1);
   assert.strictEqual(c.ledger.seq, 4);
   assert.strictEqual(state.lock(c, { spec: SPEC }).code, 'locked');
   for (const by of ['hook', 'test', undefined]) {
-    const forged = control.fold(base().concat([Object.assign(ev(2, 'gate.approved', { gate: 'spec', hashes: SPEC }), { by })]), 0, null);
+    const forged = control.fold(base().concat([Object.assign(ev(2, 'gate.approved', { gate: 'spec', hashes: SPEC }), { by })]), 0, null, TRUST);
     assert.strictEqual(forged.gates.spec, undefined, String(by));
   }
 });
 
 test('the other loosening events also count only with by: "typed"', () => {
-  const paused = control.fold(base().concat([ev(2, 'feature.paused', {})]), 0, null);
+  const paused = control.fold(base().concat([ev(2, 'feature.paused', {})]), 0, null, TRUST);
   assert.strictEqual(paused.state, 'armed');
-  assert.strictEqual(control.fold(base().concat([ev(2, 'feature.paused', {}, 'typed')]), 0, null).state, 'paused');
-  const retiered = control.fold(base().concat([ev(2, 'feature.retiered', { tier: 'S' })]), 0, null);
+  assert.strictEqual(control.fold(base().concat([ev(2, 'feature.paused', {}, 'typed')]), 0, null, TRUST).state, 'paused');
+  const retiered = control.fold(base().concat([ev(2, 'feature.retiered', { tier: 'S' })]), 0, null, TRUST);
   assert.strictEqual(retiered.tier, 'M');
-  assert.strictEqual(control.fold(base().concat([ev(2, 'feature.retiered', { tier: 'S', depth: 'deep' }, 'typed')]), 0, null).tier, 'S');
-  const adopted = control.fold([ev(1, 'feature.adopted', { feature: 'f', branch: 'b', tier: 'S', approvals: [{ gate: 'spec', hashes: SPEC }] })], 0, null);
+  assert.strictEqual(control.fold(base().concat([ev(2, 'feature.retiered', { tier: 'S', depth: 'deep' }, 'typed')]), 0, null, TRUST).tier, 'S');
+  const adopted = control.fold([ev(1, 'feature.adopted', { feature: 'f', branch: 'b', tier: 'S', approvals: [{ gate: 'spec', hashes: SPEC }] })], 0, null, TRUST);
   assert.strictEqual(adopted.state, null);
 });
 
@@ -81,7 +83,7 @@ test('feature.adopted (typed) arms and applies its approvals', () => {
   const c = control.fold([ev(1, 'feature.adopted', {
     feature: 'f', branch: 'feature/f', kind: 'feature', tier: 'M', docsPath: 'docs/f',
     approvals: [{ gate: 'spec', hashes: SPEC, ui: false }, { gate: 'design', hashes: { d: 'x' } }, { gate: 'plan', hashes: { p: 'y' }, milestones: 2 }],
-  }, 'typed')], 0, null);
+  }, 'typed')], 0, null, TRUST);
   assert.strictEqual(c.state, 'armed');
   assert.strictEqual(c.milestones, 2);
   assert.strictEqual(c.ui, false);
@@ -90,7 +92,7 @@ test('feature.adopted (typed) arms and applies its approvals', () => {
 
 test('a second feature.armed does not re-arm or change the record', () => {
   const events = base().concat([ev(2, 'feature.paused', {}, 'typed'), ev(3, 'feature.armed', { feature: 'g', tier: 'S', kind: 'feature' })]);
-  const c = control.fold(events, 0, null);
+  const c = control.fold(events, 0, null, TRUST);
   assert.strictEqual(c.state, 'paused');
   assert.strictEqual(c.feature, 'f');
   assert.strictEqual(c.tier, 'M');
@@ -101,12 +103,12 @@ test('state moves: paused, resumed, done by the finish approval, reopened', () =
     ev(2, 'feature.resumed'), ev(3, 'feature.paused', {}, 'typed'), ev(4, 'feature.reopened', { reason: 'x' }), ev(5, 'feature.resumed'),
     ev(6, 'gate.proposed', { gate: 'finish', hashes: {}, tree: 't1' }), ev(7, 'gate.approved', { gate: 'finish', hashes: {}, tree: 't1' }, 'typed'),
   ]);
-  const steps = events.map((_, i) => control.fold(events.slice(0, i + 1), 0, null).state);
+  const steps = events.map((_, i) => control.fold(events.slice(0, i + 1), 0, null, TRUST).state);
   assert.deepStrictEqual(steps, ['armed', 'armed', 'paused', 'paused', 'armed', 'armed', 'done']);
-  const reopened = control.fold(events.concat([ev(8, 'feature.reopened', { reason: 'fix' })]), 0, null);
+  const reopened = control.fold(events.concat([ev(8, 'feature.reopened', { reason: 'fix' })]), 0, null, TRUST);
   assert.strictEqual(reopened.state, 'armed');
   assert.strictEqual(reopened.gates.finish.approved, null);
-  assert.strictEqual(control.fold([ev(1, 'feature.armed', { feature: 'q', kind: 'quick' })], 0, null).state, 'quick');
+  assert.strictEqual(control.fold([ev(1, 'feature.armed', { feature: 'q', kind: 'quick' })], 0, null, TRUST).state, 'quick');
 });
 
 test('sessions keep the last 5; extra is merged; rebranch, change and playback are stored', () => {
@@ -116,15 +118,15 @@ test('sessions keep the last 5; extra is merged; rebranch, change and playback a
   events.push(ev(events.length + 1, 'feature.updated', { extra: { b: 2 }, tier: 'S' }));
   events.push(ev(events.length + 1, 'feature.rebranched', { from: 'feature/f', to: 'feature/g' }));
   events.push(ev(events.length + 1, 'change.requested', { text: 'add a column' }));
-  const c = control.fold(events, 0, null);
+  const c = control.fold(events, 0, null, TRUST);
   assert.deepStrictEqual(c.sessions, ['s3', 's5', 's6', 's7', 's4']);
   assert.deepStrictEqual(c.extra, { a: 1, b: 2 });
   assert.strictEqual(c.tier, 'M');
   assert.strictEqual(c.branch, 'feature/g');
   assert.deepStrictEqual(c.change, { seq: events.length, text: 'add a column', id: null });
-  const withId = control.fold(events.concat([ev(events.length + 1, 'change.requested', { text: 'drop it', id: 'D-007', approved: ['spec'] })]), 0, null);
+  const withId = control.fold(events.concat([ev(events.length + 1, 'change.requested', { text: 'drop it', id: 'D-007', approved: ['spec'] })]), 0, null, TRUST);
   assert.deepStrictEqual(withId.change, { seq: events.length + 1, text: 'drop it', id: 'D-007' });
-  const approved = control.fold(events.concat([ev(events.length + 1, 'gate.approved', { gate: 'spec', hashes: SPEC }, 'typed')]), 0, null);
+  const approved = control.fold(events.concat([ev(events.length + 1, 'gate.approved', { gate: 'spec', hashes: SPEC }, 'typed')]), 0, null, TRUST);
   assert.strictEqual(approved.change, null);
 });
 
@@ -142,9 +144,9 @@ test('tasks, evidence, rework and counters', () => {
     ev(11, 'agent.started', { role: 'builder' }, 'hook'),
     ev(12, 'note.added', { text: 'n' }),
   ]);
-  const c = control.fold(events, 0, null);
+  const c = control.fold(events, 0, null, TRUST);
   assert.deepStrictEqual(c.tasks['T-001'], { m: 1, state: 'green', fails: 1, tests: {} });
-  const red = control.fold(events.slice(0, 4), 0, null);
+  const red = control.fold(events.slice(0, 4), 0, null, TRUST);
   assert.deepStrictEqual(red.tasks['T-001'], { m: 1, state: 'red', fails: 1, tests: { 'tests/A.cs': 'sha256:9c' } });
   const held = control.fold(base().concat([
     ev(2, 'task.started', { task: 'T-002', milestone: 1, tests: { 'tests/Held.cs': 'sha256:1a' } }),
@@ -152,14 +154,14 @@ test('tasks, evidence, rework and counters', () => {
     ev(4, 'task.green', { task: 'T-002', verdict: 'fail', tree: 't0' }),
     ev(5, 'task.retried', { task: 'T-002', decision: 'D-003' }),
     ev(6, 'task.green', { task: 'T-002', verdict: 'pass', tree: 't1' }),
-  ]), 0, null);
+  ]), 0, null, TRUST);
   assert.deepStrictEqual(held.tasks['T-002'], { m: 1, state: 'green', fails: 0, tests: { 'tests/Held.cs': 'sha256:1a' }, held: ['tests/Held.cs'] });
   assert.deepStrictEqual(c.evidence.task['T-001'], { verdict: 'green', tree: 't1', seq: 5 });
   assert.deepStrictEqual(c.evidence.milestone['1'], { verdict: 'green', tree: 't1', seq: 6, t: '2026-12-07T10:00:00.000Z' });
   assert.strictEqual(c.evidence.final.verdict, 'red');
   assert.deepStrictEqual(c.counters, { denied: 1, incidents: 1, agents: 1, notes: 1 });
   assert.strictEqual(c.gates.m1.proposals, 1);
-  const after = control.fold(events.concat([ev(13, 'rework.started', { milestone: 1, reason: 'r' }), ev(14, 'rework.started', { milestone: 'finish', reason: 'r' })]), 0, null);
+  const after = control.fold(events.concat([ev(13, 'rework.started', { milestone: 1, reason: 'r' }), ev(14, 'rework.started', { milestone: 'finish', reason: 'r' })]), 0, null, TRUST);
   assert.deepStrictEqual(after.rework, { 1: 1, finish: 1 });
   assert.strictEqual(after.evidence.milestone['1'], undefined);
   assert.strictEqual(after.evidence.final, null);
@@ -167,8 +169,8 @@ test('tasks, evidence, rework and counters', () => {
 });
 
 test('an unknown event type changes only seq, head and forge', () => {
-  const before = control.fold(base(), 0, null);
-  const after = control.fold(base().concat([Object.assign(ev(2, 'wave.started', { gate: 'spec', state: 'done' }), { head: 'def', forge: '1.1.0' })]), 0, null);
+  const before = control.fold(base(), 0, null, TRUST);
+  const after = control.fold(base().concat([Object.assign(ev(2, 'wave.started', { gate: 'spec', state: 'done' }), { head: 'def', forge: '1.1.0' })]), 0, null, TRUST);
   assert.deepStrictEqual(Object.assign({}, after, { head: 'abc', forge: '1.0.0', ledger: before.ledger }), before);
   assert.strictEqual(after.head, 'def');
   assert.strictEqual(after.forge, '1.1.0');
@@ -209,7 +211,7 @@ test('load: a missing or empty ledger is damage, never "no feature"', () => {
   assert.strictEqual(state.lock(missing, {}).code, 'locked');
   const dir = featureDir(null);
   fs.writeFileSync(path.join(dir, 'ledger.jsonl'), '');
-  fs.writeFileSync(path.join(dir, 'control.json'), JSON.stringify(control.fold([], 0, null)));
+  fs.writeFileSync(path.join(dir, 'control.json'), JSON.stringify(control.fold([], 0, null, TRUST)));
   const emptyLedger = control.load(dir);
   assert.ok(emptyLedger.damaged);
   assert.strictEqual(state.lock(emptyLedger, {}).code, 'locked');
@@ -225,7 +227,7 @@ test('load: damage of the ledger is carried into the record', () => {
 });
 
 test('feature.raised only raises: a higher tier, and the depth deep', () => {
-  const fold = (list) => control.fold(base().concat(list.map((item, i) => ev(i + 2, item[0], item[1], item[2]))), 0, null);
+  const fold = (list) => control.fold(base().concat(list.map((item, i) => ev(i + 2, item[0], item[1], item[2]))), 0, null, TRUST);
   assert.strictEqual(fold([['feature.raised', { tier: 'L', from: 'M', reasons: ['new screens'] }]]).tier, 'L');
   assert.strictEqual(fold([['feature.raised', { tier: 'S' }]]).tier, 'M', 'a lower tier is ignored');
   assert.strictEqual(fold([['feature.raised', { tier: 'M' }]]).tier, 'M');
@@ -235,7 +237,7 @@ test('feature.raised only raises: a higher tier, and the depth deep', () => {
   assert.deepStrictEqual([deep.tier, deep.depth], ['M', 'deep']);
   assert.strictEqual(fold([['feature.raised', { depth: 'deep' }], ['feature.raised', { depth: 'standard' }]]).depth, 'deep', 'the depth never goes back');
   assert.strictEqual(fold([['feature.raised', { depth: 'huge' }]]).depth, 'standard');
-  const fromNone = control.fold([ev(1, 'feature.armed', { feature: 'f', branch: 'b', kind: 'feature' }), ev(2, 'feature.raised', { tier: 'S' })], 0, null);
+  const fromNone = control.fold([ev(1, 'feature.armed', { feature: 'f', branch: 'b', kind: 'feature' }), ev(2, 'feature.raised', { tier: 'S' })], 0, null, TRUST);
   assert.strictEqual(fromNone.tier, 'S', 'a first tier counts as a raise');
   const lowered = fold([['feature.raised', { tier: 'L' }], ['feature.retiered', { tier: 'S' }, 'typed']]);
   assert.strictEqual(lowered.tier, 'S', 'only the typed event lowers');
@@ -250,7 +252,7 @@ test('task.committed marks a task done; a refused green run is no failed run; a 
     ev(6, 'task.committed', { task: 'T-001', commit: 'abc1234', tree: 't1' }),
     ev(7, 'task.committed', { task: 'T-404', commit: 'abc1234' }),
   ]);
-  const c = control.fold(events, 0, null);
+  const c = control.fold(events, 0, null, TRUST);
   assert.deepStrictEqual(c.tasks['T-001'], { m: 1, state: 'done', fails: 0, tests: {} });
   assert.strictEqual(c.tasks['T-404'], undefined);
   const held = control.fold(base().concat([
@@ -258,7 +260,7 @@ test('task.committed marks a task done; a refused green run is no failed run; a 
     ev(3, 'task.green', { task: 'T-002', verdict: 'pass', tree: 't1' }),
     ev(4, 'task.committed', { task: 'T-002', commit: 'abc1234' }),
     ev(5, 'test.reopened', { task: 'T-002', file: 'tests/Held.cs', reason: 'wrong' }),
-  ]), 0, null);
+  ]), 0, null, TRUST);
   assert.strictEqual(held.tasks['T-002'].state, 'started');
 });
 
@@ -268,7 +270,7 @@ test('task.started merges its held tests into the frozen tests of the task', () 
     ev(3, 'task.red', { task: 'T-001', milestone: 1, tests: { 'tests/A.cs': 'sha256:bb' } }),
     ev(4, 'task.started', { task: 'T-001', milestone: 1, tests: { 'tests/Held2.cs': 'sha256:cc' } }),
     ev(5, 'task.started', { task: 'T-002', milestone: 1, tests: ['not', 'an', 'object'] }),
-  ]), 0, null);
+  ]), 0, null, TRUST);
   assert.deepStrictEqual(c.tasks['T-001'].tests, { 'tests/Held.cs': 'sha256:aa', 'tests/A.cs': 'sha256:bb', 'tests/Held2.cs': 'sha256:cc' });
   assert.deepStrictEqual(c.tasks['T-002'].tests, {});
   assert.deepStrictEqual(Object.keys(state.frozen(c)).sort(), ['tests/A.cs', 'tests/Held.cs', 'tests/Held2.cs']);
@@ -284,8 +286,8 @@ test('evidence.staled removes the named evidence and the open milestone proposal
     ev(7, 'gate.proposed', { gate: 'm1', hashes: {}, tree: 't1' }),
     ev(8, 'gate.proposed', { gate: 'm2', hashes: {}, tree: 't1' }),
   ]);
-  const start = control.fold(before, 0, null);
-  const c = control.fold(before.concat([ev(9, 'evidence.staled', { tasks: ['T-001', 'T-404'], milestones: [1, 3], reason: 'change D-007' })]), 0, null);
+  const start = control.fold(before, 0, null, TRUST);
+  const c = control.fold(before.concat([ev(9, 'evidence.staled', { tasks: ['T-001', 'T-404'], milestones: [1, 3], reason: 'change D-007' })]), 0, null, TRUST);
   assert.deepStrictEqual(Object.keys(c.evidence.task), ['T-002']);
   assert.deepStrictEqual(Object.keys(c.evidence.milestone), ['2']);
   assert.notStrictEqual(c.evidence.final, null, 'final stays without final: true');
@@ -296,8 +298,8 @@ test('evidence.staled removes the named evidence and the open milestone proposal
   assert.deepStrictEqual(c.counters, start.counters);
   assert.deepStrictEqual(c.rework, {});
   assert.strictEqual(c.tasks['T-001'].state, 'green', 'the task state is not touched');
-  const all = control.fold(before.concat([ev(9, 'evidence.staled', { final: true, reason: 'x' })]), 0, null);
+  const all = control.fold(before.concat([ev(9, 'evidence.staled', { final: true, reason: 'x' })]), 0, null, TRUST);
   assert.strictEqual(all.evidence.final, null);
   assert.deepStrictEqual(Object.keys(all.evidence.milestone), ['1', '2']);
-  assert.doesNotThrow(() => control.fold(before.concat([ev(9, 'evidence.staled', { tasks: 'T-001', milestones: 2 })]), 0, null));
+  assert.doesNotThrow(() => control.fold(before.concat([ev(9, 'evidence.staled', { tasks: 'T-001', milestones: 2 })]), 0, null, TRUST));
 });

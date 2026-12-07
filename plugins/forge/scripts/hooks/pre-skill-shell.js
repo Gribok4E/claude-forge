@@ -49,7 +49,7 @@ function touch(h, cwd) {
 
 /** True when the user text of a heredoc skill block would end the heredoc early and run as shell. */
 function markerBreak(command) {
-  const lines = command.split('\n');
+  const lines = command.split(/\r?\n/);
   if (!/scripts\/cli\.js"? entry \S+ .*--stdin <<'/.test(lines[0]) || !lines[0].endsWith(`<<'${DELIMITER}'`)) return false;
   const rest = lines.slice(1);
   const first = rest.indexOf(DELIMITER);
@@ -57,8 +57,27 @@ function markerBreak(command) {
   return rest.slice(first + 1).some((line) => line.trim() !== '');
 }
 
-/** PreSkillShellCommand: liveness, then the proof that the user typed the command (one ticket). */
-function run(h) {
+/** Run the typed action here, outside the sandbox, and write its result ticket into the protected folder. */
+async function act(h, input, parsed, name, cwd) {
+  const typed = require('../typed');
+  const session = text(input.session_id);
+  if (session === '' || session !== parsed.argv[2] || typed.parse(parsed.argv).refusal) return;
+  const ticket = { session_id: session, prompt_id: text(input.prompt_id), command_name: name };
+  const env = Object.assign({}, process.env, { CLAUDE_CODE_SESSION_ID: session });
+  const write = process.stdout.write;
+  process.stdout.write = () => true;
+  try {
+    await typed.act(parsed.argv, { env, cwd, pluginRoot: h.pluginRoot, ticket, personal: h.personalDir, command: commandOf(input) });
+  } finally {
+    process.stdout.write = write;
+  }
+}
+
+/**
+ * PreSkillShellCommand: liveness; for a typed forge command the check that the user typed it, then the action itself.
+ * <remarks>The injection that runs after this hook is sandboxed and only prints the result. Without this hook a typed command changes nothing.</remarks>
+ */
+async function run(h) {
   const input = h.input || {};
   const cwd = text(input.cwd) || process.cwd();
   touch(h, cwd);
@@ -69,18 +88,7 @@ function run(h) {
   const name = nameOf(input, parsed.argv);
   if (input.invoked_by !== 'user') return h.out.deny(messages['K-NOTUSER'](name));
   if (parsed.bad) return h.out.deny(messages['K-ARGS'](name));
-  const dir = tickets.dir(h.armed && h.armed.repo ? h.armed.repo : null, h.personalDir);
-  tickets.sweep(dir, h.now);
-  tickets.write(dir, {
-    v: 1,
-    session_id: text(input.session_id),
-    prompt_id: text(input.prompt_id),
-    command_name: name,
-    argv: parsed.argv,
-    command,
-    cwd,
-    time: h.now,
-  });
+  await act(h, input, parsed, name, cwd);
   return h.out.pass();
 }
 

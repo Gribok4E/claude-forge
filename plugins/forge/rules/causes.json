@@ -55,6 +55,7 @@
     {"rule":"finding-escape","match":{"type":"finding.judged","verdict":"confirmed","source":["bug","ci"]},"kind":"escape","cause":"review.missed","key":["id"]},
     {"rule":"finding-human-closed","match":{"type":"finding.closed","missedBy":"*","source":"human"},"kind":"human","cause":"review.missed","key":["id"]},
     {"rule":"finding-escape-closed","match":{"type":"finding.closed","missedBy":"*","source":["bug","ci"]},"kind":"escape","cause":"review.missed","key":["id"]},
+    {"rule":"finding-review-fixed","match":{"type":"finding.closed","end":"fixed","test":"*","source":"review","severity":["blocker","major"]},"kind":"finding","cause":"test.missing","key":["id"]},
     {"rule":"sabotage-survivor","match":{"type":"sabotage.run","survived":">=1"},"kind":"proof","cause":"test.weak","key":["milestone"]},
     {"rule":"wave-failed","match":{"type":"wave.merged","result":["conflict","red"]},"kind":"wave","cause":"plan.wrong-order","key":["wave"]},
     {"rule":"agent-stuck","match":{"type":"agent.stopped","status":"no-green"},"kind":"agent","cause":"plan.thin-card","key":["task"]},

@@ -396,11 +396,18 @@ function recipeHot(stack, root) {
 
 // #endregion
 
-/** Write the `dev-folder` entry (meta.ignored, so forge may clean it) once, when `<top>/.dev` exists and git ignores it. */
+/** File the template launcher writes in `.dev` when it makes the folder itself. */
+const DEV_MARKER = '.forge-made';
+
+/**
+ * Write the `dev-folder` entry (meta.ignored, so forge may clean it) once, when `<top>/.dev` exists, git ignores it and holds `DEV_MARKER`.
+ * @remarks Without the marker the folder is the user's: forge never records it, so no clean deletes it.
+ */
 function noteDevFolder(ctx) {
   if (!ctx || !ctx.repo) return;
   const dir = path.join(ctx.repo.top, '.dev');
   if (!fs.existsSync(dir)) return;
+  if (!fs.existsSync(path.join(dir, DEV_MARKER))) return;
   if (git(ctx.repo.top, ['check-ignore', '-q', '.dev']).code !== 0) return;
   let created;
   try {
@@ -422,5 +429,5 @@ module.exports = {
   findLauncher, launcherInCommit, runVerb, readRun, checkRunLocal, runUrls, instanceName, instanceSuffix, readResults,
   groupsOf, listFiles, changedFiles, startupFiles, startupFilesChanged, changedE2eFiles, freePort, portClosed, noteDevFolder,
   isUp, baseUrl, recipeHot,
-  LOOPBACK, TIMEOUT_CODE, NOT_STARTED_CODE,
+  LOOPBACK, TIMEOUT_CODE, NOT_STARTED_CODE, DEV_MARKER,
 };

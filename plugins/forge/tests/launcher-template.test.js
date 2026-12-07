@@ -315,6 +315,24 @@ test('test and check need no stack and no container', async () => {
   }
 });
 
+test('.dev/.forge-made: written only when the launcher makes .dev, never in a .dev the user had', async () => {
+  const p = await makeProduct({ docker: false });
+  const marker = path.join(p.top, '.dev', '.forge-made');
+  try {
+    await p.run(['doctor']);
+    assert.strictEqual(fs.existsSync(path.join(p.top, '.dev')), false, 'doctor makes no .dev');
+    assert.strictEqual((await p.run(['test'])).code, 0);
+    assert.strictEqual(JSON.parse(fs.readFileSync(marker, 'utf8')).by, 'dev.mjs');
+    fs.rmSync(path.join(p.top, '.dev'), { recursive: true, force: true });
+    fs.mkdirSync(path.join(p.top, '.dev'));
+    fs.writeFileSync(path.join(p.top, '.dev', 'mine.txt'), 'user data');
+    assert.strictEqual((await p.run(['test'])).code, 0);
+    assert.strictEqual(fs.existsSync(marker), false, 'a user .dev gets no marker');
+  } finally {
+    await p.close();
+  }
+});
+
 test('reset runs the seed; down removes the instance, run.json and the secrets, and works when nothing runs', async () => {
   const p = await makeProduct();
   try {

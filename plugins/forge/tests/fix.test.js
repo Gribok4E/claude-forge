@@ -136,6 +136,8 @@ test('fix: tier S counts as delivered only after the gate finish', async (t) => 
   const result = await s.fix('open', 'comments');
   assert.strictEqual(result.code, 0, result.message);
   assert.strictEqual(s.state(), 'armed');
+  assert.match(result.lines[3], /^tier S: the fix cards go into docs\/[^/]+\/fixes\.md \(milestone finish, covers: FD-nnn\); spec\.md stays as approved$/);
+  assert.strictEqual(result.lines[4], 'next: forgectl guide fix   (record each comment as a finding first)');
 });
 
 test('fix: a human finding is closed as fixed only with --missed-by and --cause', async (t) => {

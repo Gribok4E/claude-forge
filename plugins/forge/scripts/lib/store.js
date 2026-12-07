@@ -13,6 +13,7 @@ const live = require('./live');
 const alive = require('./alive');
 const config = require('./config');
 const cache = require('./cache');
+const protectedStore = require('./protected');
 const { createCtx } = require('./ctx');
 
 const MAX_EVENT_CHARS = 4000;
@@ -74,15 +75,24 @@ function refresh(ctx, feature, featurePaths, result) {
   } catch (err) {
     record = null;
   }
-  if (control.isCurrent(record, result.before) && !record.damaged) {
+  const typed = result.written.some((event) => eventList.isTypedOnly(event.type));
+  if (!typed && control.isCurrent(record, result.before, featurePaths.dir) && !record.damaged) {
     for (const event of result.written) control.apply(record, event);
     record.ledger.size = result.size;
   } else {
-    record = control.loadInfo(featurePaths.dir).control;
+    record = control.loadInfo(featurePaths.dir, { fresh: true }).control;
   }
   jsonfile.writeJsonAtomic(featurePaths.control, record);
   copyState(ctx.controlRoot, feature, record);
   return record;
+}
+
+/** Seal the typed-only events of an append in the protected store. Under the sandbox a Bash call cannot: the line then stays unsealed and counts for nothing. */
+function sealWritten(ctx, feature, written) {
+  const records = written.written
+    .filter((event) => written.prefixes[event.seq] !== undefined)
+    .map((event) => ({ seq: event.seq, type: event.type, prefix: written.prefixes[event.seq], event }));
+  protectedStore.seal(ctx.controlRoot, feature, records);
 }
 
 function appendTo(ctx, feature, events, options) {
@@ -91,7 +101,10 @@ function appendTo(ctx, feature, events, options) {
   const result = ledger.appendRaw(featurePaths.dir, events, {
     fsync: events.some((event) => eventList.needsFsync(event.type)),
     timeoutMs: waitMs,
-    then: (written) => refresh(ctx, feature, featurePaths, written),
+    then: (written) => {
+      sealWritten(ctx, feature, written);
+      return refresh(ctx, feature, featurePaths, written);
+    },
   });
   if (ctx.feature && ctx.feature.name === feature) {
     ctx.feature.control = result.value;
@@ -179,12 +192,22 @@ function adopt(ctx, data) {
   return create(ctx, 'feature.adopted', data);
 }
 
-/** Events of the feature, oldest first. filter: { type, since, where, last }. */
+/** Ledger events with each typed-only event replaced by its sealed copy; an unsealed one is left out. */
+function trustedEvents(featureDir, ledgerFile) {
+  const read = ledger.read(ledgerFile);
+  const verify = protectedStore.verifier(featureDir, read.marks);
+  return read.events.map((event) => (eventList.isTypedOnly(event.type) ? verify(event) : event)).filter(Boolean);
+}
+
+/**
+ * Events of the feature, oldest first. filter: { type, since, where, last }.
+ * <remarks>Gate approvals, pauses and the other typed-only events come from the protected store only.</remarks>
+ */
 function events(ctx, filter) {
   const feature = needFeature(ctx);
   const f = filter || {};
   const types = f.type === undefined ? null : [].concat(f.type);
-  let list = ledger.read(feature.paths.ledger).events;
+  let list = trustedEvents(feature.dir, feature.paths.ledger);
   if (types) list = list.filter((event) => types.includes(event.type));
   if (typeof f.since === 'number') list = list.filter((event) => event.seq > f.since);
   if (typeof f.where === 'function') list = list.filter((event) => f.where(event));
@@ -201,7 +224,7 @@ function lastEvent(ctx, type, where) {
 
 /** The control record, loaded fresh. */
 function loadControl(ctx) {
-  return control.load(needFeature(ctx).dir);
+  return control.load(needFeature(ctx).dir, { fresh: true });
 }
 
 function inCodePhase(computed) {
@@ -252,7 +275,7 @@ function gateView(startPath) {
   };
   if (found.ambiguous) return view;
   view.featureDir = path.join(controlRoot, found.feature);
-  view.control = control.load(view.featureDir);
+  view.control = control.load(view.featureDir, { fresh: true });
   view.docsRel = view.control.docsPath || null;
   view.domainRel = view.control.domainPath || null;
   view.lock = state.lock(view.control, live.hashesFor(repo.top, view.control));
@@ -272,7 +295,7 @@ function setState(ctx, to, data) {
   const move = MOVES[to];
   if (!move) throw fail('ESTATE', `"${to}" is not a state a feature can be moved to`);
   if (move.type === 'feature.paused' && !isTyped(ctx)) throw fail('ETYPED', 'only a command the user types can pause');
-  const current = control.load(feature.dir);
+  const current = control.load(feature.dir, { fresh: true });
   if (current.damaged || current.state !== move.from) throw fail('ESTATE', `the feature is "${current.state}", not "${move.from}"`);
   return { seq: append(ctx, move.type, data || {}).seq };
 }
@@ -417,10 +440,10 @@ function removeFeature(ctx, options) {
 
 module.exports = {
   arm, adopt, append, events, lastEvent, control: loadControl, computed, lockState, evidenceState, gateView, setState,
-  rebranch, addChild, removeChild, bindSession, isBound, listFeatures, removeFeature, homeFeatures, createCtx,
+  rebranch, addChild, removeChild, bindSession, isBound, listFeatures, removeFeature, homeFeatures, createCtx, trustedEvents,
   readJson: jsonfile.readJson, writeJsonAtomic: jsonfile.writeJsonAtomic, appendLine: jsonfile.appendLine,
   lookup: registry.lookup, effectiveBranch: registry.effectiveBranch,
   gatesFor: state.gatesFor, own: state.own, lock: state.lock, compute: state.compute, frozen: state.frozen, LIMITS: state.LIMITS,
   hashKey: live.hashKey, hashesFor: live.hashesFor,
-  paths, registry, ledger, controlLib: control, state, live, alive, config, cache, eventList, jsonfile,
+  paths, registry, ledger, controlLib: control, state, live, alive, config, cache, eventList, jsonfile, protectedStore,
 };

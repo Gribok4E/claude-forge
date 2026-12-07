@@ -72,6 +72,7 @@ function run(ctx, argv) {
     ? `branch ${ctx.branch || '(detached)'}, finished${finished ? ' on ' + finished : ''}, reopened: the fix ends with a new /forge:approve finish`
     : `branch ${ctx.branch || '(detached)'}, not finished yet: the fix is recorded and the build goes on`);
   ctx.out.line(baseLine(ctx));
+  if (control.tier === 'S') ctx.out.line(`tier S: the fix cards go into ${ctx.feature.docsRel}/fixes.md (milestone finish, covers: FD-nnn); spec.md stays as approved`);
   ctx.out.line('next: forgectl guide fix   (record each comment as a finding first)');
   return 0;
 }

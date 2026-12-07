@@ -269,7 +269,26 @@ function planFile(ctx) {
   return isSmall(ctx) ? 'spec.md' : 'plan.md';
 }
 
-/** The task cards of the feature, in plan order. Throws ENOPLAN when the document is missing. */
+function fixCards(ctx, list) {
+  let text;
+  try {
+    text = fs.readFileSync(path.join(ctx.feature.docsAbs, plandoc.FIXES), 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return [];
+    throw err;
+  }
+  const seen = new Set(list.map((card) => card.id));
+  return plandoc.parseTasks(text).map((card) => {
+    const twice = seen.has(card.id);
+    seen.add(card.id);
+    return Object.assign(card, { fixes: true, twice });
+  });
+}
+
+/**
+ * The task cards of the feature, in plan order. Throws ENOPLAN when the document is missing.
+ * @remarks Tier S adds the cards of fixes.md (marked fixes: true) after the cards of spec.md.
+ */
 function cards(ctx) {
   const feature = needFeature(ctx);
   let text;
@@ -278,7 +297,30 @@ function cards(ctx) {
   } catch (err) {
     throw fail('ENOPLAN', `${feature.docsRel}/${planFile(ctx)} does not exist`);
   }
-  return plandoc.parseTasks(text);
+  const list = plandoc.parseTasks(text);
+  return isSmall(ctx) ? list.concat(fixCards(ctx, list)) : list;
+}
+
+function cardProblemsOf(card) {
+  if (!card.fixes) return card.short ? [] : plandoc.cardProblems(card);
+  const out = plandoc.fixCardProblems(card);
+  if (card.twice) out.unshift(`${card.id} is used twice: give the card of ${plandoc.FIXES} a new id`);
+  return out;
+}
+
+/**
+ * The refusal text while code is locked, or null. It is the text of the pre-write gate.
+ * @remarks A gate that was never approved or proposed (why "none") is left to approvedContract.
+ */
+function lockProblem(ctx) {
+  const lock = store.lockState(ctx);
+  if (lock.code !== 'locked' || lock.why === 'none') return null;
+  const messages = require('./gate').messages;
+  if (lock.why === 'stale') return messages['G-CHANGED']({ file: lock.doc || 'a document', gate: lock.gate });
+  if (!lock.gate) return `forge: code is locked (${lock.why}). Run: forgectl status`;
+  const control = ctx.feature.control;
+  const open = store.gatesFor(control).filter((name) => !(control.gates[name] && control.gates[name].approved));
+  return messages['G-LOCKED']({ slug: ctx.feature.name, gates: (open.length > 0 ? open : [lock.gate]).join(', '), next: lock.gate });
 }
 
 function cardOf(ctx, id, list) {
@@ -307,7 +349,11 @@ function runContract(ctx) {
   } catch (err) {
     if (err.code !== 'EPLAN_NOFILE') throw err;
   }
-  if (working !== contract.hash) throw refuse('the verify commands changed after the plan approval: the user types /forge:change');
+  if (working !== contract.hash) {
+    const rel = `${ctx.feature.docsRel}/${contract.source}`;
+    const part = isSmall(ctx) ? '' : ' (the part above the marker)';
+    throw refuse(`${rel}${part} changed after the approval of gate ${contract.gate}. Wanted: forgectl propose ${contract.gate}, the user types /forge:approve ${contract.gate}. By mistake: forgectl change revert ${rel}`);
+  }
   return contract;
 }
 
@@ -631,10 +677,10 @@ function start(ctx, id) {
   if (own && OPEN_STATES.includes(own.state)) throw refuse(`task ${id} is open (${own.state}) in the checkout ${own.checkout}. Finish it there: forgectl task green ${id}`);
   const lost = !own ? settleLost(ctx, id) : null;
   if (lost) throw refuse(`${id} is done (commit ${short(lost)})`);
-  if (!card.short) {
-    const problems = plandoc.cardProblems(card);
-    if (problems.length > 0) throw refuse(`the card of ${id} is not complete: ${problems.join('; ')}`);
-  }
+  const problems = cardProblemsOf(card);
+  if (problems.length > 0) throw refuse(`the card of ${id} is not complete: ${problems.join('; ')}`);
+  const locked = lockProblem(ctx);
+  if (locked) throw refuse(locked);
   milestoneLock(ctx, card);
   const added = ignoreResults(ctx);
   const dirty = dirtyCode(ctx.repo.top, docsOf(ctx));
@@ -755,7 +801,9 @@ function scopeProblem(ctx, card, st, changed) {
   const tests = new Set(testFiles(card, changed));
   const outside = changed.filter((file) => !globMatch(file, card.files) && !tests.has(file) && !own.has(lower(file)));
   if (outside.length === 0) return null;
-  const way = isSmall(ctx)
+  const way = card.fixes
+    ? `or add the path to the card of ${card.id} in ${plandoc.FIXES}`
+    : isSmall(ctx)
     ? 'or the user types /forge:change (the plan part of spec.md is approved)'
     : `or add the path to the card of ${card.id} in plan.md (card changes are listed at the gate)`;
   return `files outside the card: ${listed(outside, 8)}. Remove the change, ${way}.`;

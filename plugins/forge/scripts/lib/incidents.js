@@ -115,7 +115,8 @@ function closeFinding(incident, event, vocab) {
  * The incidents of a window of ledger events. allEvents = every event of the feature (default: the window).
  * Events of one machine rule with the same key are one incident with a count. An incident.recorded event with a ref
  * explains its machine incident, also when it was written after the window.
- * @remarks A finding is one incident: finding.closed with missedBy adds to the incident of its confirmed verdict, and makes one when there was no verdict.
+ * @remarks A finding is one incident with count 1: its close adds to the incident of its confirmed verdict, and makes one when there was no verdict
+ * (missedBy, or a review blocker or major fixed with a test).
  */
 function build(events, allEvents) {
   const all = Array.isArray(allEvents) && allEvents.length > 0 ? allEvents : events;
@@ -141,7 +142,7 @@ function build(events, allEvents) {
     if (bursts.has(key)) {
       const known = bursts.get(key);
       if (closed) closeFinding(known, full, vocab);
-      else known.count += 1;
+      else if (!FINDING_EVENTS.includes(event.type)) known.count += 1;
       known.seqs.push(event.seq);
       bySeq.set(event.seq, known);
       continue;

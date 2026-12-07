@@ -14,7 +14,7 @@ const EXPECTED = {
   PreToolUse: [
     ['Edit|Write|MultiEdit|NotebookEdit', 'pre-write', 10, true],
     ['<mcp>', 'pre-write', 10, true],
-    ['Bash|PowerShell', 'pre-shell', 10, true],
+    ['Bash|PowerShell|Monitor', 'pre-shell', 10, true],
     ['Skill', 'pre-skill', 10, true],
   ],
   PreSkillShellCommand: [['Bash|PowerShell', 'pre-skill-shell', 10, true]],

@@ -69,11 +69,36 @@ test('sync: a live lock times out with ELOCKED and stays in place', () => {
   });
 });
 
-test('sync: an old lock of a live process is not broken', () => {
+test('sync: an old lock of a live process that started before it is not broken', () => {
+  const wait = 3500 - process.uptime() * 1000;
+  if (wait > 0) sleep(wait);
   const lock = nextLock();
-  fakeLock(lock, process.pid, 600000);
+  fakeLock(lock, process.pid, 1500);
   assert.throws(() => withLockSync(lock, () => 1, { timeoutMs: 80, staleMs: 1000 }), { code: 'ELOCKED' });
   assert.ok(fs.existsSync(lock));
+});
+
+test('sync: a lock older than maxHoldMs is broken even when its pid is alive', { skip: process.platform === 'win32' }, () => {
+  const young = nextLock();
+  fakeLock(young, 1, 2000);
+  assert.throws(() => withLockSync(young, () => 1, { timeoutMs: 80, staleMs: 1000 }), { code: 'ELOCKED' });
+  const lock = nextLock();
+  fakeLock(lock, 1, 5000);
+  assert.strictEqual(withLockSync(lock, () => 'taken', { timeoutMs: 2000, staleMs: 100, maxHoldMs: 1000 }), 'taken');
+  const old = nextLock();
+  fakeLock(old, 1, 2 * 3600 * 1000);
+  assert.strictEqual(withLockSync(old, () => 'taken', { timeoutMs: 2000 }), 'taken');
+});
+
+test('sync: a lock whose pid was reused by a younger process is broken', { skip: process.platform === 'win32' }, async () => {
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'ignore' });
+  try {
+    const lock = nextLock();
+    fakeLock(lock, child.pid, 60000);
+    assert.strictEqual(withLockSync(lock, () => 'taken', { timeoutMs: 2000, staleMs: 1000 }), 'taken');
+  } finally {
+    child.kill();
+  }
 });
 
 test('sync: a fresh lock of a dead process is not broken before staleMs', () => {

@@ -41,27 +41,38 @@ function envOf(repo, more) {
   return helper.envFor(repo, more);
 }
 
+/** A result ticket written by hand, as a script of the model would: no action ran. */
 function ticketFor(repo, argv, more) {
   const env = envOf(repo);
   const dir = tickets.dir(gitdir.findRepo(repo.top), env.FORGE_HOME);
   promptNo += 1;
   return tickets.write(dir, Object.assign({
     v: 1, session_id: SESSION, prompt_id: 'p-' + promptNo, command_name: 'forge:' + argv[0], argv, command: 'x', cwd: repo.top, time: Date.now(),
+    text: 'FORGE OK written by hand\n',
   }, more));
 }
 
-/** Run typed.js in this process, as the injection of a typed command does. opts: { ticket, mods, libs, env, now, cwd }. */
+/**
+ * The user types the command: the hook runs the action (typed.act), then the injection prints the result (typed.main).
+ * opts: { ticket: false (no hook) | { prompt_id }, mods, libs, env, now (clock of the action), cwd }.
+ */
 async function call(w, words, opts) {
   const o = opts || {};
   const repo = w.repo || w;
   const argv = [words[0], '--session', SESSION, ...words.slice(1)];
-  if (o.ticket !== false) ticketFor(repo, argv, o.ticket);
-  const box = world.collector();
+  const env = o.env || envOf(repo);
+  const cwd = o.cwd || repo.top;
   const mods = o.mods || world.modules();
-  const code = await typed.main(argv, {
-    env: o.env || envOf(repo), cwd: o.cwd || repo.top, stream: box.stream, now: o.now,
-    load: (kind) => mods[kind] || null, loadLib: (name) => (o.libs && o.libs[name]) || null,
-  });
+  if (o.ticket !== false) {
+    promptNo += 1;
+    const ticket = Object.assign({ session_id: SESSION, prompt_id: 'p-' + promptNo, command_name: 'forge:' + words[0] }, o.ticket);
+    await typed.act(argv, {
+      env: Object.assign({}, envOf(repo), { CLAUDE_CODE_SESSION_ID: SESSION }), cwd: repo.top, now: o.now, ticket, personal: envOf(repo).FORGE_HOME,
+      load: (kind) => mods[kind] || null, loadLib: (name) => (o.libs && o.libs[name]) || null,
+    });
+  }
+  const box = world.collector();
+  const code = await typed.main(argv, { env, cwd, stream: box.stream });
   return { code, lines: box.lines };
 }
 
@@ -121,26 +132,39 @@ test('T10: more than one gate or a bad token', async () => {
   refused(await call(w, ['lessons', 'accept', 'a;b']), 'T10', 'takes only names and IDs. Example: /forge:lessons accept 14');
 });
 
-test('T01: no ticket, a ticket of another session, an old one, a used one, another session in the environment', async () => {
+test('T01: no result, a result of another session, an old one, a used one, another session in the environment; typed.js alone writes nothing', async () => {
   const w = build({ tier: 'S' });
   await proposeGate(w, 'spec');
+  const argv = ['approve', '--session', SESSION, 'spec'];
+  const handMade = async (more, env) => {
+    ticketFor(w.repo, argv, more);
+    return (await call(w, ['approve', 'spec'], { ticket: false, env })).lines;
+  };
   assert.deepStrictEqual((await call(w, ['approve', 'spec'], { ticket: false })).lines, [NO_TICKET]);
-  assert.deepStrictEqual((await call(w, ['approve', 'spec'], { ticket: { session_id: 'other-session' } })).lines, [NO_TICKET]);
-  assert.deepStrictEqual((await call(w, ['approve', 'spec'], { ticket: { time: Date.now() - 31000 } })).lines, [NO_TICKET]);
-  assert.deepStrictEqual((await call(w, ['approve', 'spec'], { ticket: { argv: ['approve', '--session', SESSION, 'design'] } })).lines, [NO_TICKET]);
-  assert.deepStrictEqual((await call(w, ['approve', 'spec'], { ticket: { cwd: os.tmpdir() } })).lines, [NO_TICKET]);
-  assert.deepStrictEqual((await call(w, ['approve', 'spec'], { env: envOf(w.repo, { CLAUDE_CODE_SESSION_ID: 'not-this-one' }) })).lines, [NO_TICKET]);
+  const dir = tickets.dir(gitdir.findRepo(w.top), envOf(w.repo).FORGE_HOME);
+  for (const more of [{ session_id: 'other-session' }, { time: Date.now() - 31000 }, { argv: ['approve', '--session', SESSION, 'design'] }, { cwd: os.tmpdir() }]) {
+    assert.deepStrictEqual(await handMade(more), [NO_TICKET], JSON.stringify(more));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  assert.deepStrictEqual(await handMade({}, envOf(w.repo, { CLAUDE_CODE_SESSION_ID: 'not-this-one' })), [NO_TICKET]);
   const noEnv = envOf(w.repo);
   delete noEnv.CLAUDE_CODE_SESSION_ID;
-  assert.deepStrictEqual((await call(w, ['approve', 'spec'], { env: noEnv })).lines, [NO_TICKET]);
+  assert.deepStrictEqual((await call(w, ['approve', 'spec'], { ticket: false, env: noEnv })).lines, [NO_TICKET]);
+  fs.rmSync(dir, { recursive: true, force: true });
   assert.deepStrictEqual(approvals(w), []);
   assert.strictEqual(w.typed.state().lock.code, 'locked');
-  const refusedEvents = w.events('typed.refused');
-  assert.ok(refusedEvents.length >= 1);
-  assert.deepStrictEqual([refusedEvents[0].by, refusedEvents[0].data], ['cli', { command: 'approve', code: 'T01' }]);
-  fs.rmSync(path.join(w.top, '.git', 'forge', 'tickets'), { recursive: true, force: true });
+  assert.deepStrictEqual(w.events('typed.refused'), [], 'typed.js without the hook writes nothing');
   assert.match((await call(w, ['approve', 'spec'])).lines[0], /^FORGE OK approve spec/);
   assert.deepStrictEqual((await call(w, ['approve', 'spec'], { ticket: false })).lines, [NO_TICKET], 'the ticket was used');
+});
+
+test('a result ticket made by hand only prints: it approves nothing', async () => {
+  const w = build({ tier: 'S' });
+  await proposeGate(w, 'spec');
+  ticketFor(w.repo, ['approve', '--session', SESSION, 'spec'], { text: 'FORGE OK approve spec  feature feat\n' });
+  assert.deepStrictEqual((await call(w, ['approve', 'spec'], { ticket: false })).lines, ['FORGE OK approve spec  feature feat']);
+  assert.deepStrictEqual(approvals(w), []);
+  assert.strictEqual(store.gateView(w.top).lock.code, 'locked');
 });
 
 test('approve OK: the printed minute is the minute of the ledger event, also when the clock moves on', async () => {
@@ -152,8 +176,7 @@ test('approve OK: the printed minute is the minute of the ledger event, also whe
     tick += 61000;
     return at;
   };
-  ticketFor(w.repo, ['approve', '--session', SESSION, 'spec'], { time: tick });
-  const r = await call(w, ['approve', 'spec'], { ticket: false, now: clock });
+  const r = await call(w, ['approve', 'spec'], { now: clock });
   assert.strictEqual(r.code, 0, r.lines.join('\n'));
   const event = approvals(w).pop();
   const line = r.lines.find((item) => item.startsWith('Approved by a typed command at '));
@@ -166,8 +189,7 @@ test('approve OK: ledger event by a typed command, approved copy, presented copy
   const key = 'docs/feat/spec.md';
   const full = live.hashKey(w.top, key);
   const now = new Date('2026-12-06T14:02:11.000Z');
-  ticketFor(w.repo, ['approve', '--session', SESSION, 'spec'], { prompt_id: '737d47d8', time: now.getTime() });
-  const r = await call(w, ['approve', 'spec'], { ticket: false, now: () => now });
+  const r = await call(w, ['approve', 'spec'], { ticket: { prompt_id: '737d47d8' }, now: () => now });
   assert.strictEqual(r.code, 0);
   assert.deepStrictEqual(r.lines, [
     'FORGE OK approve spec  feature feat',
@@ -186,7 +208,9 @@ test('approve OK: ledger event by a typed command, approved copy, presented copy
   assert.strictEqual(fs.existsSync(path.join(dir, 'presented', 'spec')), false);
   assert.strictEqual(w.typed.state().lock.code, 'open');
   assert.strictEqual(w.typed.feature.control.ui, false);
-  assert.deepStrictEqual(fs.readdirSync(path.join(w.top, '.git', 'forge', 'tickets')), []);
+  assert.deepStrictEqual(fs.readdirSync(path.join(w.top, '.git', 'forge', 'approvals', 'results')), []);
+  const sealed = fs.readFileSync(path.join(w.top, '.git', 'forge', 'approvals', 'feat.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepStrictEqual(sealed.map((row) => [row.seq, row.type]), [[events[0].seq, 'gate.approved']]);
 });
 
 test('T02, T08, T14: no feature, a paused feature, a damaged record', async () => {
@@ -401,9 +425,10 @@ test('lessons: the older library shape (report, accept, retire) works, also outs
   } };
   const run = async (words) => {
     const argv = ['lessons', '--session', SESSION, ...words];
-    tickets.write(tickets.dir(null, personal), { v: 1, session_id: SESSION, prompt_id: 'p-out-' + words.join('-'), argv, cwd: outside, time: Date.now() });
+    const ticket = { session_id: SESSION, prompt_id: 'p-out-' + words.join('-') };
+    await typed.act(argv, { env, cwd: outside, personal, ticket, loadLib: (name) => libs[name] || null });
     const box = world.collector();
-    const code = await typed.main(argv, { env, cwd: outside, stream: box.stream, loadLib: (name) => libs[name] || null });
+    const code = await typed.main(argv, { env, cwd: outside, stream: box.stream });
     return { code, lines: box.lines };
   };
   assert.deepStrictEqual((await run([])).lines, ['FORGE OK lessons list', '2 lessons, 1 waiting']);
@@ -412,7 +437,9 @@ test('lessons: the older library shape (report, accept, retire) works, also outs
   assert.deepStrictEqual((await run(['accept', '99'])).lines, ['FORGE REFUSED T12: unknown id 99', '99: saved']);
   refused(await run(['accept']), 'T00', 'usage: /forge:lessons [list | accept <ids> | retire <ids>]');
   assert.deepStrictEqual(seen.slice(0, 2), [['report', personal], ['accept', personal, ['14', '16']]]);
-  assert.deepStrictEqual(fs.readdirSync(path.join(personal, 'cache', 'tickets')), []);
+  assert.deepStrictEqual(fs.readdirSync(path.join(personal, 'approved', 'results')), []);
+  const decisions = require('../scripts/lib/protected').lessonDecisions(personal);
+  assert.deepStrictEqual(decisions.map((row) => [row.sub, row.ids, row.session]), [['accept', ['14', '16'], SESSION], ['retire', ['L-1'], SESSION]]);
 });
 
 function adoptModule(seen) {

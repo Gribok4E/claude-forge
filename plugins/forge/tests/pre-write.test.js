@@ -153,6 +153,26 @@ test('a shell MCP tool goes to the shell guard; without the guard it is denied w
 
 test('hook, phase open: every case, stdout always empty', () => runPhase('open'));
 
+test('while open, a write tool with no path field is denied when a value names a forge path; not armed too', () => {
+  world.enter('open');
+  const target = path.join(world.top, '.git', 'forge', 'feat', 'ledger.jsonl');
+  const result = hook(input('McpNoPath', { tool_name: 'mcp__fs__write_file', tool_input: { filename: target, content: 'x' } }));
+  assert.deepStrictEqual([result.status, result.stdout], [2, ''], result.stderr);
+  assert.ok(result.stderr.startsWith(STARTS['G-PROTECTED']), result.stderr);
+  const nested = hook(input('McpNoPath', { tool_name: 'mcp__fs__write_file', tool_input: { args: { to: '.git/forge/feat/ledger.jsonl' } } }));
+  assert.strictEqual(nested.status, 2, nested.stderr);
+  const outside = fs.realpathSync(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'forge plain ')));
+  try {
+    const far = hook(input('McpNoPath', { cwd: outside, tool_name: 'mcp__fs__write_file', tool_input: { filename: target } }));
+    assert.deepStrictEqual([far.status, far.stdout], [2, ''], far.stderr);
+    assert.ok(far.stderr.startsWith(STARTS['G-PROTECTED']), far.stderr);
+    const home = hook(input('McpNoPath', { cwd: outside, tool_name: 'mcp__fs__write_file', tool_input: { filename: path.join(world.personal, 'config.json') } }));
+    assert.strictEqual(home.status, 2, home.stderr);
+  } finally {
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
 test('tool samples while open pass with no output', () => {
   for (const name of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'McpRelative', 'McpNoPath', 'WriteDoc']) {
     const result = hook(input(name));

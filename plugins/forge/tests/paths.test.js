@@ -97,7 +97,7 @@ test('findDir: two folders that differ by case only are a clash', () => {
 
 test('validFeatureName: pattern and reserved names', () => {
   for (const name of ['inv-export', 'a', '9lives', 'x'.repeat(64)]) assert.ok(paths.validFeatureName(name), name);
-  for (const name of ['', 'Inv', '-a', 'a_b', 'a/b', 'x'.repeat(65), 'tickets', 'logs', 'cache', 'tmp', 'alive', 'registry', 'adopt', 'locks', null, 7]) {
+  for (const name of ['', 'Inv', '-a', 'a_b', 'a/b', 'x'.repeat(65), 'tickets', 'logs', 'cache', 'tmp', 'alive', 'registry', 'adopt', 'locks', 'approvals', null, 7]) {
     assert.ok(!paths.validFeatureName(name), String(name));
   }
 });

@@ -39,6 +39,8 @@ const runFile = path.join(dev, 'run.json');
 const controlFile = path.join(dev, 'run.control.json');
 const secretsDir = path.join(dev, 'secrets');
 const envFile = path.join(secretsDir, 'compose.env');
+const madeFile = path.join(dev, '.forge-made');
+const WRITERS = ['up', 'reset', 'test', 'e2e', 'check', 'verify'];
 const config = loadConfig();
 const instance = `${config.product}-${crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 8)}`;
 
@@ -325,6 +327,12 @@ function doctor() {
   return missing.length === 0 ? EXIT.ok : EXIT.fail;
 }
 
+function markDev() {
+  if (fs.existsSync(dev)) return;
+  fs.mkdirSync(dev, { recursive: true });
+  fs.writeFileSync(madeFile, JSON.stringify({ schema: 1, by: 'dev.mjs', at: new Date().toISOString() }) + '\n');
+}
+
 function usage() {
   warn(`usage: ./dev <${VERBS.join('|')}> [--isolated] [--repeat N] [--only <path>...]`);
   return EXIT.usage;
@@ -332,5 +340,6 @@ function usage() {
 
 const actions = { doctor, up, down, reset, test, e2e, check, verify };
 const verb = process.argv[2];
+if (WRITERS.includes(verb)) markDev();
 const code = VERBS.includes(verb) ? await actions[verb](process.argv.slice(3)) : usage();
 process.exit(code);

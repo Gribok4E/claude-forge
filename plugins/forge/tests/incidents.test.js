@@ -86,6 +86,24 @@ test('finding-closed: the close of a finding with a confirmed verdict adds to th
   assert.strictEqual(I.build(told, told)[0].cause, 'spec.ambiguous', 'an incident with --ref wins over the cause of the close');
 });
 
+test('finding-review-fixed: a milestone review major fixed with a test and never judged is one incident', () => {
+  fresh();
+  const events = [
+    ev('finding.added', { id: 'FD-001', source: 'review', severity: 'major' }),
+    ev('finding.closed', { id: 'FD-001', end: 'fixed', commit: 'abc1234', test: 'export keeps the header' }),
+    ev('finding.added', { id: 'FD-002', source: 'review', severity: 'minor' }),
+    ev('finding.closed', { id: 'FD-002', end: 'fixed', commit: 'abc1234', test: 't' }),
+    ev('finding.added', { id: 'FD-003', source: 'review', severity: 'blocker' }),
+    ev('finding.closed', { id: 'FD-003', end: 'fixed', commit: 'abc1234', noTest: 'wording' }),
+  ];
+  const list = I.build(events, events);
+  assert.deepStrictEqual(list.map((i) => [i.rule, i.kind, i.cause, i.count, i.seqs]), [['finding-review-fixed', 'finding', 'test.missing', 1, [2]]]);
+  const judged = events.slice(0, 2).concat([ev('finding.judged', { id: 'FD-001', verdict: 'confirmed' })]);
+  assert.deepStrictEqual(I.build(judged, judged).map((i) => [i.rule, i.count, i.seqs]), [['finding-review-fixed', 1, [2, 7]]], 'a later verdict joins it and never counts twice');
+  const first = [events[0], ev('finding.judged', { id: 'FD-001', verdict: 'confirmed' }), events[1]];
+  assert.deepStrictEqual(I.build(first, first).map((i) => [i.rule, i.count]), [['finding-review', 1]]);
+});
+
 test('incidents: an incident with --ref explains its machine incident, also when it was written after the window', () => {
   const list = I.build(m1, m1);
   const second = list.find((incident) => incident.rule === 'task-second-red');

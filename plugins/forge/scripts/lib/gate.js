@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const paths = require('./paths');
 const roles = require('./roles');
@@ -80,6 +81,31 @@ function targetsOf(toolInput, rules) {
     if (typeof value === 'string' && value.trim() !== '' && !found.includes(value)) found.push(value);
   }
   return found;
+}
+
+const MAX_VALUE = 4096;
+const MAX_NEST = 4;
+
+/** String values of a tool input that look like paths: absolute, or with a slash or a backslash. Nested objects and arrays are read too. */
+function pathLike(toolInput) {
+  const found = [];
+  const walk = (value, depth) => {
+    if (typeof value === 'string') {
+      const text = value.trim();
+      if (text !== '' && text.length <= MAX_VALUE && !/[\r\n\0]/.test(text) && /^~|[/\\]/.test(text) && !found.includes(text)) found.push(text);
+    } else if (value && typeof value === 'object' && depth < MAX_NEST) {
+      for (const item of Object.values(value)) walk(item, depth + 1);
+    }
+  };
+  walk(toolInput, 0);
+  return found;
+}
+
+/** The absolute path of a value of a tool input: ~ is the home folder, a relative path starts at cwd. */
+function absOf(value, cwd) {
+  const text = String(value).replace(/\\/g, '/');
+  const home = /^~(?=\/|$)/.test(text) ? os.homedir() + text.slice(1) : text;
+  return path.resolve(cwd || process.cwd(), home);
 }
 
 function relOf(abs, top) {
@@ -307,6 +333,10 @@ function judgeNoPath(req, deps) {
   const info = { target: null, rel: null, top: found.repo ? found.repo.top : null, controlRoot: found.controlRoot };
   if (found.record) info.feature = found.record.feature;
   try {
+    for (const value of Array.isArray(req.values) ? req.values : []) {
+      const abs = followLinks(absOf(value, req.cwd));
+      if (isForgePath(abs, req.cwd, deps)) return deny('G-PROTECTED', 1, null, Object.assign(info, { target: abs, feature: info.feature || null }));
+    }
     const early = entryChecks(found, req);
     if (early) return Object.assign(early, info, { feature: info.feature || null });
     const state = deps.loadState(found);
@@ -323,7 +353,10 @@ function judgeNoPath(req, deps) {
   }
 }
 
-/** The gate decision for one tool call: { decision: 'pass'|'deny', code, row, message, feature, target, rel, top, controlRoot }. */
+/**
+ * The gate decision for one tool call: { decision: 'pass'|'deny', code, row, message, feature, target, rel, top, controlRoot }.
+ * @remarks req.values (pathLike of the tool input) are checked for forge paths when the call has no target.
+ */
 function decide(req, given) {
   try {
     const seen = new Map();
@@ -387,5 +420,5 @@ const ROWS = {
 };
 
 module.exports = {
-  decide, explain, messages, denyTail, fromView, loadRules, mcpMatcher, classOf, remoteDecision, targetsOf, scope, isForgePath, followLinks, ERROR_TAIL, ROWS,
+  decide, explain, messages, denyTail, fromView, loadRules, mcpMatcher, classOf, remoteDecision, targetsOf, pathLike, absOf, scope, isForgePath, followLinks, ERROR_TAIL, ROWS,
 };

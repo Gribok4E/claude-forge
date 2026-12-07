@@ -640,7 +640,7 @@ test('taskloop: the verify commands must be the approved ones', async () => {
   const file = path.join(toy.top, 'docs', 'toy', 'plan.md');
   const text = fs.readFileSync(file, 'utf8');
   fs.writeFileSync(file, text.replace('task: ./dev check', 'task: ./dev check --fast'));
-  assert.strictEqual(await message(() => taskloop.red(toy.fresh(), 'T-002')), 'the verify commands changed after the plan approval: the user types /forge:change');
+  assert.strictEqual(await message(() => taskloop.red(toy.fresh(), 'T-002')), 'docs/toy/plan.md (the part above the marker) changed after the approval of gate plan. Wanted: forgectl propose plan, the user types /forge:approve plan. By mistake: forgectl change revert docs/toy/plan.md');
   fs.writeFileSync(file, text.replace('- tests: tests/**\n- size: S', '- tests: tests/**, more/**\n- size: S'));
   const red = await taskloop.red(toy.fresh(), 'T-002');
   assert.match(red.lines[0], /^T-002 red/, 'a card may change below the marker');
@@ -679,6 +679,59 @@ test('taskloop: tier S short tasks need a red record and no held tests', async (
   toy.commit('T-001 store the value');
   assert.deepStrictEqual(taskloop.settleCommit(ctx), { settled: 'T-001', problem: null });
   assert.deepStrictEqual(taskloop.nextStep(ctx), { guide: 'build', line: 'All tasks are done. Next: forgectl verify --final' });
+});
+
+test('taskloop: tier S fix cards live in fixes.md, and task start refuses while gate spec is stale', async () => {
+  const spec = `${loop.SPEC}\n## Plan\n\n### Coverage\n\n| covers | level | note |\n|---|---|---|\n| AC-001.1 | unit | |\n\n### Verify commands\n\n\`\`\`forge-verify\ntask: ./dev check\nmilestone: ./dev check\nfinal: ./dev check\nresults: out/**/*.xml junit\n\`\`\`\n\n### Tasks\n\n- [ ] T-001 Store the value (files: src/**, tests/**)\n`;
+  const toy = make({ plan: false, tier: 'S', docs: false });
+  const { ctx } = toy;
+  const rel = 'docs/toy/spec.md';
+  toy.write(rel, spec);
+  const copy = path.join(ctx.feature.paths.approved, 'spec', ...rel.split('/'));
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  fs.writeFileSync(copy, spec);
+  require('./helpers/store').approveFixture(ctx, 'spec', [rel]);
+  ctx.reload();
+  taskloop.start(ctx, 'T-001');
+  toy.write('tests/value.cases', 'AC-001.1 stores the value | src/value.txt | new\n');
+  await taskloop.red(ctx, 'T-001');
+  toy.write('src/value.txt', 'new\n');
+  await taskloop.green(ctx, 'T-001');
+  toy.commit('T-001 store the value');
+  taskloop.settleCommit(ctx);
+
+  const card = (id, keys) => `### ${id} Fix\n- milestone: finish\n${keys}- files: src/**, tests/**\n- tests: the empty text is refused\n- size: S\n- risk: low\n- parallel-safe: no\n`;
+  const fixes = (text) => toy.write('docs/toy/fixes.md', `# Fixes\n\n${text}`);
+  fixes(`${card('T-001', '- covers: FD-001\n')}\n${card('T-002', '- covers: AC-001.1\n')}\n${card('T-003', '- enabling: T-001\n')}\n- [ ] T-004 Short (files: src/**)\n`);
+  assert.match(await message(() => taskloop.start(ctx, 'T-001')), /^T-001 is done/);
+  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-002')),
+    'the card of T-002 is not complete: a card of fixes.md covers only findings FD-nnn, not AC-001.1. New behaviour: the user types /forge:change; a card of fixes.md names its finding: "covers: FD-nnn", or "finding: FD-nnn" for an enabling card');
+  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-003')),
+    'the card of T-003 is not complete: a card of fixes.md names its finding: "covers: FD-nnn", or "finding: FD-nnn" for an enabling card');
+  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-004')),
+    'the card of T-004 is not complete: a card of fixes.md is a full card "### T-nnn" with the keys of a plan card');
+
+  fixes(`${card('T-001', '- covers: FD-001\n')}`);
+  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-001')), 'T-001 is done (commit ' + taskloop.state(ctx).tasks['T-001'].commit.slice(0, 7) + ')');
+
+  fixes(`${card('T-002', '- covers: FD-001\n')}\n${card('T-003', '- enabling: T-001\n- finding: FD-002\n')}`);
+  toy.commit('docs fixes');
+  assert.strictEqual(taskloop.nextStep(ctx).line, 'Next task: forgectl task start T-002 (1 of 3 done)');
+  toy.write(rel, spec + '- [ ] T-005 More (files: src/**)\n');
+  const refused = await message(() => taskloop.start(toy.fresh(), 'T-002'));
+  assert.match(refused, /^forge: code is locked again\. docs\/toy\/spec\.md changed after the user approved gate spec\./);
+  assert.strictEqual(store.lastEvent(ctx, 'task.started').data.task, 'T-001', 'no task starts while code is locked');
+  toy.write(rel, spec);
+  const started = taskloop.start(toy.fresh(), 'T-002');
+  assert.deepStrictEqual(started.lines.slice(1, 3), ['T-002 Fix', 'milestone: finish']);
+  toy.write('tests/value.cases', 'AC-001.1 stores the value | src/value.txt | new\nFD-001 refuses empty | src/refuse.txt | yes\n');
+  toy.write(rel, spec + '\n');
+  assert.strictEqual(await message(() => taskloop.red(toy.fresh(), 'T-002')),
+    'docs/toy/spec.md changed after the approval of gate spec. Wanted: forgectl propose spec, the user types /forge:approve spec. By mistake: forgectl change revert docs/toy/spec.md');
+  toy.write(rel, spec);
+  toy.write('other/file.txt', 'x\n');
+  const red = await loop.refusalOf(() => taskloop.red(toy.fresh(), 'T-002'));
+  assert.ok(!red || !/changed after the approval/.test(red.message), 'fixes.md does not reopen gate spec');
 });
 
 test('hook helpers: commitCheck, builderStop, testAuthorMayWrite, nextStep at the end of a milestone', async () => {

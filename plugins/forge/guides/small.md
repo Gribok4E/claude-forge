@@ -18,6 +18,18 @@ Tier S has one document, `docs/<feature>/spec.md`. It has no `design.md`, no `pl
 8. Finish (`forgectl guide finish`): one review, `test-guide.md` from `templates/test-guide.md` (section `## Final`), the report, one commit of the documents, then `forgectl propose finish`. The user types `/forge:approve finish`. The user pushes by hand.
 
 Cases:
+- A fix after the build (review finding, `/forge:fix`): the card goes into `docs/<feature>/fixes.md`, not into `spec.md`. The gate `spec` does not hash `fixes.md`. Example:
+  ```
+  ### T-002 Refuse an empty name
+  - milestone: finish
+  - covers: FD-001
+  - files: src/Names/**, tests/Names.Tests/**
+  - tests: an empty name is refused
+  - size: S
+  - risk: low
+  - parallel-safe: no
+  ```
+- `task start` refuses while code is locked. A card added to `spec.md` by mistake: `forgectl change revert spec.md`.
 - `spec.md` must change after its approval: the user types `/forge:change <text>` (`forgectl guide change`). An edit by mistake: `forgectl change revert spec.md`.
 - The change is even smaller (a rename, a text, a few lines): tell the user about `/forge:quick`. It has no document and no gate.
 - A new screen forces tier M. A small UI change stays in tier S and is part of the gate `spec`.

@@ -261,6 +261,7 @@ test('the event name PreToolUse is mapped by the tool name', () => {
   const call = (input) => run('PreToolUse', input, { entry: copy.entry }).stdout;
   assert.ok(call(inputFor('pre-write', armed.top)).startsWith('event=pre-write '));
   assert.ok(call(inputFor('pre-shell', armed.top)).startsWith('event=pre-shell '));
+  assert.ok(call(Object.assign(inputFor('pre-shell', armed.top), { tool_name: 'Monitor', tool_input: { command: 'tail -f x.log', description: 'd', timeout_ms: 1000 } })).startsWith('event=pre-shell '));
   assert.ok(call(Object.assign(inputFor('pre-skill', armed.top), { tool_input: { skill: 'forge:approve' } })).startsWith('event=pre-skill '));
   for (const skill of ['approve', 'pause', 'lessons', '/Approve']) {
     assert.ok(call(Object.assign(inputFor('pre-skill', armed.top), { tool_input: { skill } })).startsWith('event=pre-skill '), 'the short name reaches the handler: ' + skill);

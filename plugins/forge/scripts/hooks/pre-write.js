@@ -126,6 +126,7 @@ function run(h, load) {
   const req = {
     tool: String(h.input.tool_name || 'tool'),
     targets: gate.targetsOf(h.input.tool_input, rules),
+    values: gate.pathLike(h.input.tool_input),
     cwd: h.input.cwd || process.cwd(),
     agentType: h.actor.agentType,
     isSubagent: h.actor.isSubagent,

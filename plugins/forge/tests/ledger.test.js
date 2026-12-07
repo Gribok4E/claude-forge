@@ -25,7 +25,7 @@ const event = (type, data) => ({ t: '2026-12-07T10:00:00.000Z', type, by: 'cli',
 const fixture = (name) => ledger.read(path.join(FIX, name));
 
 test('read: a missing file has no events and no damage', () => {
-  assert.deepStrictEqual(ledger.read(path.join(root, 'none.jsonl')), { events: [], size: 0, damage: null, tail: false, keep: 0, missing: true });
+  assert.deepStrictEqual(ledger.read(path.join(root, 'none.jsonl')), { events: [], size: 0, damage: null, tail: false, keep: 0, missing: true, marks: {} });
 });
 
 test('read: the good fixture', () => {
@@ -172,4 +172,19 @@ test('8 processes x 50 appends: seq 1..400, no gap, no loss, no leftover files',
     assert.deepStrictEqual(mine, Array.from({ length: 50 }, (_, i) => i), 'worker ' + id);
   }
   assert.deepStrictEqual(fs.readdirSync(dir), ['ledger.jsonl']);
+});
+
+test('marks: the append gives each typed-only event the hash of the ledger bytes before it; read finds the same hash', () => {
+  const dir = featureDir(null);
+  const file = path.join(dir, 'ledger.jsonl');
+  const first = ledger.appendRaw(dir, [event('feature.armed', { feature: 'f' }), event('gate.proposed', { gate: 'spec' })]);
+  assert.deepStrictEqual(first.prefixes, {});
+  const approved = ledger.appendRaw(dir, [event('note.added'), event('gate.approved', { gate: 'spec' }), event('feature.paused')]);
+  const sha = (bytes) => require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+  const text = fs.readFileSync(file);
+  const lineStart = (seq) => text.indexOf(Buffer.from(`{"v":1,"seq":${seq},`));
+  assert.deepStrictEqual(approved.prefixes, { 4: sha(text.subarray(0, lineStart(4))), 5: sha(text.subarray(0, lineStart(5))) });
+  assert.deepStrictEqual(ledger.read(file).marks, approved.prefixes);
+  fs.writeFileSync(file, text.toString('utf8').replace('"gate":"spec"}}\n{"v":1,"seq":3', '"gate":"spec2"}}\n{"v":1,"seq":3'));
+  assert.notStrictEqual(ledger.read(file).marks[4], approved.prefixes[4], 'an edit before the line changes its mark');
 });

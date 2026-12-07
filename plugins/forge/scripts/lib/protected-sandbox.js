@@ -1,0 +1,117 @@
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const paths = require('./paths');
+const gitdir = require('./gitdir');
+const protectedStore = require('./protected');
+
+const WEAKENED = 'Weakened: sandbox off, approvals are not protected against a model';
+
+function readSettings(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    return { data: null, broken: false };
+  }
+  try {
+    const data = JSON.parse(text.replace(/^﻿/, ''));
+    return { data: data !== null && typeof data === 'object' && !Array.isArray(data) ? data : null, broken: false };
+  } catch (err) {
+    return { data: null, broken: true };
+  }
+}
+
+/** The user config folder: CLAUDE_CONFIG_DIR, else <home>/.claude. */
+function configDirOf(env) {
+  const vars = env || process.env;
+  return vars.CLAUDE_CONFIG_DIR ? path.resolve(vars.CLAUDE_CONFIG_DIR) : path.join(os.homedir(), '.claude');
+}
+
+/** The three settings files, weakest first: [{ label, file, base, data, broken }]. */
+function sources(configDir, top) {
+  const list = [{ label: 'user settings.json', file: path.join(configDir, 'settings.json'), base: os.homedir() }];
+  if (top) {
+    list.push({ label: '.claude/settings.json', file: path.join(top, '.claude', 'settings.json'), base: top });
+    list.push({ label: '.claude/settings.local.json', file: path.join(top, '.claude', 'settings.local.json'), base: top });
+  }
+  return list.map((item) => Object.assign(item, readSettings(item.file)));
+}
+
+function resolveEntry(entry, base) {
+  if (entry.startsWith('//')) return path.resolve(entry.slice(1));
+  if (entry === '~' || entry.startsWith('~/')) return path.join(os.homedir(), entry.slice(1));
+  return path.resolve(base, entry);
+}
+
+/** Merge as Claude Code does: a later file wins for a value, the lists of all files are joined. */
+function merge(found) {
+  const out = { enabled: undefined, failIfUnavailable: undefined, allowUnsandboxedCommands: undefined, denyWrite: [], broken: [] };
+  for (const item of found) {
+    if (item.broken) out.broken.push(item.label);
+    const box = item.data && item.data.sandbox !== null && typeof item.data.sandbox === 'object' ? item.data.sandbox : null;
+    if (!box) continue;
+    for (const key of ['enabled', 'failIfUnavailable', 'allowUnsandboxedCommands']) {
+      if (box[key] !== undefined) out[key] = box[key];
+    }
+    const list = box.filesystem && Array.isArray(box.filesystem.denyWrite) ? box.filesystem.denyWrite : [];
+    for (const entry of list) if (typeof entry === 'string' && entry !== '') out.denyWrite.push(resolveEntry(entry, item.base));
+  }
+  return out;
+}
+
+/** The folders the sandbox must deny to Bash: the protected folder of the repo (when in one) and of the personal folder. */
+function protectedFolders(repo, personal) {
+  const list = [];
+  if (repo) list.push(protectedStore.repoDir(gitdir.controlRoot(repo)));
+  list.push(protectedStore.personalDir(personal));
+  return list;
+}
+
+/** The settings block to add, as one JSON text. */
+function block(folders) {
+  return JSON.stringify({ sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, filesystem: { denyWrite: folders } } }, null, 2);
+}
+
+/** What is missing: a list of short texts; empty when the sandbox protects every folder. */
+function problems(merged, folders) {
+  const out = [];
+  if (merged.enabled !== true) out.push('the sandbox is off');
+  if (merged.failIfUnavailable !== true) out.push('"failIfUnavailable" is not true');
+  if (merged.allowUnsandboxedCommands !== false) out.push('"allowUnsandboxedCommands" is not false');
+  for (const folder of folders) {
+    if (!merged.denyWrite.some((entry) => paths.isInside(folder, entry))) out.push(`denyWrite does not cover ${folder}`);
+  }
+  return out;
+}
+
+/** The sandbox facts of a checkout: { platform, folders, merged, problems, configDir, top }. options: { env, repo, personal, platform }. */
+function state(options) {
+  const opts = options || {};
+  const env = opts.env || process.env;
+  const configDir = configDirOf(env);
+  const top = opts.repo ? opts.repo.top : null;
+  const folders = protectedFolders(opts.repo || null, opts.personal || paths.personalRoot(env));
+  const merged = merge(sources(configDir, top));
+  return { platform: opts.platform || process.platform, folders, merged, problems: problems(merged, folders), configDir, top };
+}
+
+/** True when Bash cannot write the protected folders: the sandbox block is in place and not on Windows. */
+function isProtected(facts) {
+  return facts.platform !== 'win32' && facts.problems.length === 0;
+}
+
+/**
+ * The one line "Weakened: sandbox off, ..." for status, gate proposals and the final report, or null when the sandbox protects the approvals.
+ * <remarks>Never throws: a failure to read counts as "off".</remarks>
+ */
+function weakenedLine(ctx) {
+  try {
+    return isProtected(state({ env: ctx.env, repo: ctx.repo, personal: ctx.personal })) ? null : WEAKENED;
+  } catch (err) {
+    return WEAKENED;
+  }
+}
+
+module.exports = { configDirOf, sources, merge, protectedFolders, block, problems, state, isProtected, weakenedLine, WEAKENED };

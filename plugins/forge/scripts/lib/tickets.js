@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const gitdir = require('./gitdir');
+const protectedStore = require('./protected');
 
 const LIFE_MS = 30000;
 const SKEW_MS = 2000;
@@ -12,6 +13,7 @@ const SESSION = /^[A-Za-z0-9._-]{1,128}$/;
 const COMMANDS = ['approve', 'pause', 'lessons'];
 const SUFFIX = '.json';
 const USED = '.used';
+const RESULTS = 'results';
 
 function fail(code, message) {
   return Object.assign(new Error(message), { code });
@@ -29,11 +31,22 @@ function hasRegistry(repo) {
   }
 }
 
-/** Folder of the tickets: the control folder of a repo that forge already uses, else the personal cache. */
+/**
+ * Folder of the result tickets: <control>/approvals/results of a repo that forge already uses, else <personal>/approved/results.
+ * <remarks>Both are protected folders: only hook code writes them. A ticket is the result of a typed action, not a right to act.</remarks>
+ */
 function dir(repo, personalDir) {
-  if (repo && hasRegistry(repo)) return path.join(gitdir.controlRoot(repo), 'tickets');
+  if (repo && hasRegistry(repo)) return path.join(protectedStore.repoDir(gitdir.controlRoot(repo)), RESULTS);
   if (typeof personalDir !== 'string' || personalDir === '') throw fail('ETICKET', 'no folder for the ticket');
-  return path.join(personalDir, 'cache', 'tickets');
+  return path.join(protectedStore.personalDir(personalDir), RESULTS);
+}
+
+/** Every folder a ticket can be in, repo first: an adopt makes the registry during the action. */
+function dirs(repo, personalDir) {
+  const out = [];
+  if (repo && hasRegistry(repo)) out.push(dir(repo, null));
+  if (typeof personalDir === 'string' && personalDir !== '') out.push(dir(null, personalDir));
+  return out;
 }
 
 function fileName(promptId) {
@@ -141,26 +154,47 @@ function matches(ticket, want, now) {
     && typeof ticket.cwd === 'string' && realForm(ticket.cwd) === realForm(want.cwd);
 }
 
-/** Take the one fresh ticket that fits { sessionId, argv, cwd, now } and delete it: the ticket, or null. A ticket file that is not private (0600) does not count. */
-function consume(ticketDir, want) {
-  const now = want && typeof want.now === 'number' ? want.now : Date.now();
-  if (!want || typeof want.sessionId !== 'string' || want.sessionId === '' || typeof want.cwd !== 'string') return null;
+function matching(ticketDirs, want, now) {
   const found = [];
-  for (const name of namesIn(ticketDir)) {
-    if (!name.endsWith(SUFFIX)) continue;
-    const file = path.join(ticketDir, name);
-    const ticket = isPrivate(file) ? readTicket(file) : null;
-    if (matches(ticket, want, now)) found.push({ file, ticket });
+  for (const ticketDir of [].concat(ticketDirs)) {
+    for (const name of namesIn(ticketDir)) {
+      if (!name.endsWith(SUFFIX)) continue;
+      const file = path.join(ticketDir, name);
+      const ticket = isPrivate(file) ? readTicket(file) : null;
+      if (matches(ticket, want, now)) found.push({ file, ticket });
+    }
   }
-  if (found.length !== 1) return null;
-  const used = found[0].file + USED;
+  return found.sort((a, b) => a.ticket.time - b.ticket.time);
+}
+
+function validWant(want) {
+  return Boolean(want) && typeof want.sessionId === 'string' && want.sessionId !== '' && typeof want.cwd === 'string';
+}
+
+/**
+ * Take the newest fresh ticket that fits { sessionId, argv, cwd, now }: the ticket, or null. ticketDirs: one folder or a list.
+ * <remarks>It deletes the ticket when it can. Under the sandbox it cannot; the ticket then dies after 30 seconds. A file that is not private (0600) does not count.</remarks>
+ */
+function consume(ticketDirs, want) {
+  if (!validWant(want)) return null;
+  const found = matching(ticketDirs, want, typeof want.now === 'number' ? want.now : Date.now());
+  if (found.length === 0) return null;
+  const newest = found[found.length - 1];
   try {
-    fs.renameSync(found[0].file, used);
+    fs.renameSync(newest.file, newest.file + USED);
+    fs.rmSync(newest.file + USED, { force: true });
   } catch (err) {
-    return null;
+    void err;
   }
-  fs.rmSync(used, { force: true });
-  return found[0].ticket;
+  return newest.ticket;
+}
+
+/** Delete the fresh tickets that fit { sessionId, argv, cwd, now }: a new result replaces them. The number deleted. */
+function drop(ticketDir, want) {
+  if (!validWant(want)) return 0;
+  const found = matching(ticketDir, want, typeof want.now === 'number' ? want.now : Date.now());
+  for (const item of found) fs.rmSync(item.file, { force: true });
+  return found.length;
 }
 
 function unquote(word) {
@@ -185,4 +219,4 @@ function parseInjection(commandString, pluginRoot) {
   return { isTyped: true, argv, bad };
 }
 
-module.exports = { dir, write, sweep, consume, parseInjection, LIFE_MS, MAX_WORDS, WORD, SESSION, COMMANDS };
+module.exports = { dir, dirs, write, sweep, consume, drop, parseInjection, LIFE_MS, MAX_WORDS, WORD, SESSION, COMMANDS };

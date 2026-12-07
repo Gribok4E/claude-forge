@@ -77,25 +77,29 @@ test('consume: the folder is compared by its real path', (t) => {
   return undefined;
 });
 
-test('consume: two fitting tickets are not a proof; a broken file and a missing folder are no ticket', () => {
+test('consume: of two fitting tickets the newest wins; a broken file and a missing folder are no ticket', () => {
   assert.strictEqual(tickets.consume(dir, want()), null);
-  tickets.write(dir, ticket({ prompt_id: 'a' }));
-  tickets.write(dir, ticket({ prompt_id: 'b' }));
+  tickets.write(dir, ticket({ prompt_id: 'a', time: NOW + 500 }));
+  tickets.write(dir, ticket({ prompt_id: 'b', time: NOW }));
   fs.writeFileSync(path.join(dir, 'broken.json'), '{ "v": 1, ');
-  assert.strictEqual(tickets.consume(dir, want()), null);
-  assert.strictEqual(fs.readdirSync(dir).length, 3);
+  assert.strictEqual(tickets.consume(dir, want()).prompt_id, 'a');
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['b.json', 'broken.json']);
+  assert.strictEqual(tickets.consume([path.join(box, 'nowhere'), dir], want()).prompt_id, 'b', 'a list of folders');
 });
 
-test('consume: a ticket that cannot be claimed by a rename is no ticket', () => {
+test('consume: a ticket that cannot be deleted (the sandbox) is still read; drop deletes the fitting ones', () => {
   const file = tickets.write(dir, ticket());
   const real = fs.renameSync;
-  fs.renameSync = () => { throw Object.assign(new Error('gone'), { code: 'ENOENT' }); };
+  fs.renameSync = () => { throw Object.assign(new Error('not permitted'), { code: 'EPERM' }); };
   try {
-    assert.strictEqual(tickets.consume(dir, want()), null);
+    assert.strictEqual(tickets.consume(dir, want()).prompt_id, 'p-' + n);
   } finally {
     fs.renameSync = real;
   }
   assert.ok(fs.existsSync(file));
+  tickets.write(dir, ticket({ prompt_id: 'other', argv: ['pause', '--session', SESSION] }));
+  assert.strictEqual(tickets.drop(dir, want()), 1);
+  assert.deepStrictEqual(fs.readdirSync(dir), ['other.json']);
 });
 
 test('sweep: removes tickets older than 30 s, also used and broken ones, keeps fresh ones', () => {
@@ -117,18 +121,22 @@ test('write: a prompt id that is no file name is hashed; a missing one gets a ra
   assert.match(path.basename(none), /^[0-9a-f]{24}\.json$/);
 });
 
-test('dir: the control folder of a repo that has a registry, else the personal cache', () => {
+test('dir: the protected folder of the control folder of a repo that has a registry, else the protected personal folder', () => {
   const repo = makeRepo({ files: { 'a.txt': 'a\n' } });
   try {
     const found = require('../scripts/lib/gitdir').findRepo(repo.top);
     const personal = path.join(repo.root, 'forge-home');
-    assert.strictEqual(tickets.dir(null, personal), path.join(personal, 'cache', 'tickets'));
-    assert.strictEqual(tickets.dir(found, personal), path.join(personal, 'cache', 'tickets'));
+    const own = path.join(personal, 'approved', 'results');
+    assert.strictEqual(tickets.dir(null, personal), own);
+    assert.strictEqual(tickets.dir(found, personal), own);
     fs.mkdirSync(path.join(found.commonDir, 'forge'));
     fs.writeFileSync(path.join(found.commonDir, 'forge', 'alive'), '{}\n');
-    assert.strictEqual(tickets.dir(found, personal), path.join(personal, 'cache', 'tickets'), 'a liveness file alone does not move the tickets');
+    assert.strictEqual(tickets.dir(found, personal), own, 'a liveness file alone does not move the tickets');
     fs.writeFileSync(path.join(found.commonDir, 'forge', 'registry.json'), '{"v":1,"branches":{}}\n');
-    assert.strictEqual(tickets.dir(found, personal), path.join(found.commonDir, 'forge', 'tickets'));
+    const inRepo = path.join(found.commonDir, 'forge', 'approvals', 'results');
+    assert.strictEqual(tickets.dir(found, personal), inRepo);
+    assert.deepStrictEqual(tickets.dirs(found, personal), [inRepo, own]);
+    assert.deepStrictEqual(tickets.dirs(null, personal), [own]);
     assert.throws(() => tickets.dir(null, ''), { code: 'ETICKET' });
   } finally {
     repo.cleanup();

@@ -62,7 +62,7 @@
       "re": "\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?\\s+(?:(?:subtree|lfs)\\s+(?:\\S+\\s+)*?)?push(?:\\s|$)",
       "text": "forge never deploys, publishes or pushes. The user does that" },
     { "id": "git-push-inline", "class": "publish", "where": "anywhere", "decision": "deny",
-      "re": "(?:[\"']git[\"']\\s*,\\s*[\"']push[\"']|(?:python\\d*(?:\\.\\d+)?|node|perl|ruby|php|deno|bun|os\\.system|os\\.popen|subprocess|execSync|spawnSync|exec|system)\\b[\\s\\S]*\\bgit\\s+push\\b)",
+      "re": "(?:[\"']git[\"']\\s*,\\s*[\"']push[\"']|(?:python\\d*(?:\\.\\d+)?|\\b(?:ba|z|da|k)?sh|node|perl|ruby|php|deno|bun|os\\.system|os\\.popen|subprocess|execSync|spawnSync|exec|system)\\b[\\s\\S]*\\bgit\\s+push\\b)",
       "text": "forge never deploys, publishes or pushes. The user does that" },
     { "id": "git-push-xargs", "class": "publish", "where": "anywhere", "decision": "deny",
       "re": "^(?=[\\s\\S]*\\bxargs\\b[^;&|\\n]*\\bgit\\b)(?=[\\s\\S]*\\bpush\\b)",

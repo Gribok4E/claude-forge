@@ -7,6 +7,7 @@ const MAX_LINES = 12;
 const USAGE = 'usage: /forge:approve <gate>, /forge:pause or /forge:lessons [list | accept <ids> | retire <ids>]';
 const NO_TICKET = 'this command counts only when the user types it alone on one line. Nothing changed.';
 const BUSY = 'forge is busy (a lock is held). Nothing changed. Type the command again.';
+const LESSON_WRITES = new Set(['accept', 'drop', 'retire', 'level', 'promote']);
 
 function refusal(code, text, extra) {
   return Object.assign({ ok: false, code, text }, extra);
@@ -34,13 +35,6 @@ function parse(argv) {
   return { command, session: list[2], args, argv: list, mod, refusal: mod.precheck(args) };
 }
 
-function takeTicket(parsed, env, cwd, now) {
-  if (env.CLAUDE_CODE_SESSION_ID !== parsed.session) return null;
-  const repo = require('./lib/gitdir').findRepo(cwd);
-  const personal = require('./lib/paths').personalRoot(env);
-  return tickets.consume(tickets.dir(repo, personal), { sessionId: parsed.session, argv: parsed.argv, cwd, now: now.getTime() });
-}
-
 function linesOf(command, result) {
   const more = Array.isArray(result.lines) ? result.lines.map(String) : [];
   const first = result.ok
@@ -60,8 +54,14 @@ function record(ctx, command, result) {
   }
 }
 
+function recordLesson(ctx, parsed, result, ticket) {
+  if (!result.ok || parsed.command !== 'lessons' || !LESSON_WRITES.has(parsed.args[0])) return;
+  require('./lib/protected').recordLesson(ctx.personal, {
+    sub: parsed.args[0], ids: parsed.args.slice(1), session: parsed.session, prompt: ticket.prompt_id || null, t: ctx.now().toISOString(),
+  });
+}
+
 async function dispatch(parsed, ctx, ticket, opts) {
-  if (!ticket) return refusal('T01', NO_TICKET);
   try {
     return await parsed.mod.run(ctx, parsed.args, { ticket, load: opts.load, loadLib: opts.loadLib });
   } catch (err) {
@@ -70,31 +70,102 @@ async function dispatch(parsed, ctx, ticket, opts) {
   }
 }
 
-/** Run one typed command: prints at most 12 lines and returns 0 for OK and for a refusal. A throw is a crash. */
+function freshFeature(ctx) {
+  if (!ctx.feature) return;
+  ctx.feature.control = require('./lib/control').load(ctx.feature.dir, { fresh: true });
+  ctx.forget();
+}
+
+function collector() {
+  let text = '';
+  return { stream: { write(chunk) { text += String(chunk); return true; } }, text: () => text };
+}
+
+/**
+ * Run the action of a typed command. Only the PreSkillShellCommand hook calls it, outside the sandbox, after it checked that the user typed it.
+ * options: { env, cwd, now, pluginRoot, ticket: { prompt_id, session_id }, load, loadLib }. Returns { text } or { crash }.
+ */
+async function perform(argv, options) {
+  const opts = options || {};
+  const parsed = parse(argv);
+  if (parsed.refusal) return { text: linesOf(parsed.command || 'typed', parsed.refusal).join('\n') + '\n' };
+  const box = collector();
+  const nowFn = typeof opts.now === 'function' ? opts.now : () => new Date();
+  const ticket = opts.ticket || {};
+  try {
+    const ctx = require('./lib/ctx').createCtx({
+      cwd: opts.cwd || process.cwd(), env: opts.env || process.env, stream: box.stream, origin: 'typed', command: parsed.command,
+      maxLines: MAX_LINES, now: nowFn, pluginRoot: opts.pluginRoot, sessionId: parsed.session,
+    });
+    freshFeature(ctx);
+    const result = await dispatch(parsed, ctx, ticket, opts);
+    record(ctx, parsed.command, result);
+    recordLesson(ctx, parsed, result, ticket);
+    ctx.out.lines(linesOf(parsed.command, result));
+    ctx.out.finish();
+    return { text: box.text() };
+  } catch (err) {
+    return { crash: oneLine((err && err.message) || err) };
+  }
+}
+
+/**
+ * perform, then write its result ticket into the protected folder, as the PreSkillShellCommand hook does.
+ * options: the options of perform plus { personal, command }. Returns the ticket file.
+ */
+async function act(argv, options) {
+  const opts = options || {};
+  const cwd = opts.cwd || process.cwd();
+  const personal = opts.personal || require('./lib/paths').personalRoot(opts.env || process.env);
+  const ticket = opts.ticket || {};
+  const done = await perform(argv, Object.assign({}, opts, { cwd }));
+  const dir = tickets.dir(require('./lib/gitdir').findRepo(cwd), personal);
+  const now = Date.now();
+  tickets.sweep(dir, now);
+  tickets.drop(dir, { sessionId: ticket.session_id, argv, cwd, now });
+  return tickets.write(dir, Object.assign({ v: 1, argv, command: opts.command || '', cwd, time: now }, ticket, done));
+}
+
+function crashText(message) {
+  return `forge typed command: internal error: ${oneLine(message)}. Run /forge:doctor\n`;
+}
+
+/**
+ * The injection of a typed command (sandboxed): prints the result that the hook wrote, at most 12 lines. It writes nothing.
+ * Returns 0 for OK and for a refusal, 1 when the action crashed.
+ */
 async function main(argv, options) {
   const opts = options || {};
   const env = opts.env || process.env;
   const cwd = opts.cwd || process.cwd();
   const stream = opts.stream || process.stdout;
+  const errors = opts.errors || process.stderr;
   const nowFn = typeof opts.now === 'function' ? opts.now : () => new Date();
   const parsed = parse(argv);
   if (parsed.refusal) {
     stream.write(linesOf(parsed.command || 'typed', parsed.refusal).join('\n') + '\n');
     return 0;
   }
-  const ticket = takeTicket(parsed, env, cwd, nowFn());
-  const ctx = require('./lib/ctx').createCtx({
-    cwd, env, stream, origin: ticket ? 'typed' : 'cli', command: parsed.command, maxLines: MAX_LINES, now: nowFn, pluginRoot: opts.pluginRoot,
-  });
-  const result = await dispatch(parsed, ctx, ticket, opts);
-  record(ctx, parsed.command, result);
-  ctx.out.lines(linesOf(parsed.command, result));
-  ctx.out.finish();
+  let found = null;
+  if (env.CLAUDE_CODE_SESSION_ID === parsed.session) {
+    const repo = require('./lib/gitdir').findRepo(cwd);
+    const personal = require('./lib/paths').personalRoot(env);
+    found = tickets.consume(tickets.dirs(repo, personal), { sessionId: parsed.session, argv: parsed.argv, cwd, now: nowFn().getTime() });
+  }
+  if (!found || (typeof found.text !== 'string' && typeof found.crash !== 'string')) {
+    stream.write(linesOf(parsed.command, refusal('T01', NO_TICKET)).join('\n') + '\n');
+    return 0;
+  }
+  if (typeof found.crash === 'string') {
+    errors.write(crashText(found.crash));
+    return 1;
+  }
+  stream.write(found.text);
   return 0;
 }
 
 function crashed(err) {
-  process.stderr.write(`forge typed command: internal error: ${oneLine((err && err.message) || err)}. Run /forge:doctor\n`);
+  process.stderr.write(crashText((err && err.message) || err));
   process.exitCode = 1;
 }
 
@@ -104,4 +175,4 @@ if (require.main === module) {
   }, crashed);
 }
 
-module.exports = { main, parse, MAX_LINES };
+module.exports = { main, perform, act, parse, MAX_LINES };

@@ -21,6 +21,8 @@
     { "command": "bash -c \"git stash && git clean -fd\"", "segments": ["bash -c \"git stash", "git clean -fd\"", "git stash", "git clean -fd"] },
     { "command": "sh -c 'git stash'", "segments": ["sh -c 'git stash'", "git stash"] },
     { "command": "eval \"git stash\"", "segments": ["git stash"] },
+    { "command": "bash -lc \"git st\"\"ash\" && ls", "segments": ["bash -lc \"git st\"\"ash\"", "ls", "git stash"] },
+    { "command": "eval 'git' st\"ash\" -u", "segments": ["git stash -u"] },
     { "command": "git -c alias.s=stash s -u", "segments": ["git -c alias.s=stash s -u", "git stash -u"] },
     { "command": "sudo forgectl status", "segments": ["sudo forgectl status", "forgectl status"] },
     { "command": "", "segments": [] }
@@ -147,12 +149,13 @@
         "git --git-dir .git push", "git --namespace x push", "GIT.EXE PUSH", "\"git\" push", "git 'push'", "git \"push\" origin",
         "git pu\"\"sh", "g\\it push", "g\"\"it push", "\\git push", "git -c alias.p=push p", "git -c \"alias.p=push --force\" p origin", "git -c alias.p='!git push' p",
         "stdbuf -o0 git push", "caffeinate git push", "watch git push", "watch -n 5 git push", "arch -arm64 git push", "unbuffer git push",
-        "chronic git push", "script -q /dev/null git push", "find . -maxdepth 0 -exec git push \\;", "find . -execdir git push origin x +"
+        "chronic git push", "script -q /dev/null git push", "find . -maxdepth 0 -exec git push \\;", "find . -execdir git push origin x +",
+        "bash -lc \"git pu\"\"sh\"", "sh -c git' 'push", "sh -c 'git '\"push\" origin", "eval \"git\" push", "eval 'git' ' 'pu\"sh\""
       ],
       "miss": [
         "git pushd", "git status", "echo git push", "git log --pushed", "git commit -m \"git push comes later\"", "git log --grep push",
         "git -c alias.p=status p", "env git status", "sudo ls", "bash -c \"git status\"", "grep -r \"git push\" docs",
-        "arch", "watch git status", "find . -exec git status \\;"
+        "arch", "watch git status", "find . -exec git status \\;", "bash -lc \"git pu\"\"ll\"", "eval \"git\" status"
       ]
     },
     "git-push-other": {
@@ -164,8 +167,8 @@
       "miss": ["$g status", "echo push", "$EDITOR a.cs"]
     },
     "git-push-inline": {
-      "hit": ["python3 -c \"import subprocess;subprocess.run(['git','push'])\"", "node -e \"require('child_process').execSync('git push')\"", "perl -e 'system(\"git push\")'", "python3 -c \"import os;os.system('git push')\"", "python3 -c \"import subprocess; subprocess.run('git push', shell=True)\""],
-      "miss": ["node -e \"a.push(1)\"", "python3 -c \"print('git')\"", "node scripts/push.js"]
+      "hit": ["python3 -c \"import subprocess;subprocess.run(['git','push'])\"", "node -e \"require('child_process').execSync('git push')\"", "perl -e 'system(\"git push\")'", "python3 -c \"import os;os.system('git push')\"", "python3 -c \"import subprocess; subprocess.run('git push', shell=True)\"", "bash -c \"echo hi && git push\"", "zsh -c 'cd web; git push origin main'"],
+      "miss": ["node -e \"a.push(1)\"", "python3 -c \"print('git')\"", "node scripts/push.js", "bash -c \"git status\"", "ssh host ls"]
     },
     "git-push-xargs": {
       "hit": ["echo push | xargs git", "printf push | xargs -n1 git"],

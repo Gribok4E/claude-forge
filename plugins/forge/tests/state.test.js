@@ -15,7 +15,8 @@ const armed = (data) => ev('feature.armed', Object.assign({ feature: 'f', branch
 const prop = (gate, hashes, extra) => ev('gate.proposed', Object.assign({ gate, hashes, tree: null }, extra));
 const appr = (gate, hashes, extra) => ev('gate.approved', Object.assign({ gate, hashes, tree: null, lintSet: '1' }, extra), 'typed');
 const verify = (scope, verdict, tree, extra) => ev('verify.recorded', Object.assign({ scope, verdict, tree }, extra));
-const fold = (events, damage) => control.fold(number(events), 0, damage || null);
+const TRUST = (event) => (event.by === 'typed' ? event : null);
+const fold = (events, damage) => control.fold(number(events), 0, damage || null, TRUST);
 const run = (events, live) => state.compute(fold(events), live || {});
 
 const docsM = () => [
@@ -115,7 +116,7 @@ for (const [n, name, events, live, want] of rows) {
 }
 
 test('row 29: a damaged ledger keeps the code locked, with any live facts', () => {
-  const record = control.fold(number(docsM()), 0, { line: 3, why: 'line 3 cannot be read' });
+  const record = control.fold(number(docsM()), 0, { line: 3, why: 'line 3 cannot be read' }, TRUST);
   for (const live of [liveM(), {}, liveM({ tree: 't9' })]) {
     const got = state.compute(record, live);
     assertRow(got, { phase: 'damaged', lock: 'locked', why: 'damaged', awaited: null, next: { who: 'claude', cmd: `forgectl propose adopt ${record.feature || '<feature>'}, then the user types /forge:approve adopt` } });
@@ -128,7 +129,7 @@ test('a record of a newer schema is locked with why "newer"', () => {
   const record = fold(docsM());
   record.v = 2;
   assert.deepStrictEqual(state.lock(record, liveM().hashes), { code: 'locked', why: 'newer', gate: null, doc: null });
-  const byLine = control.fold(number(docsM()), 0, { line: 9, why: 'newer', code: 'newer', forge: '2.0.0' });
+  const byLine = control.fold(number(docsM()), 0, { line: 9, why: 'newer', code: 'newer', forge: '2.0.0' }, TRUST);
   assert.strictEqual(state.lock(byLine, liveM().hashes).why, 'newer');
   assert.strictEqual(state.compute(byLine, liveM()).phase, 'damaged');
 });

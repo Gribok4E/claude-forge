@@ -9,7 +9,7 @@ Do the steps in order. Nothing touches code after the last final verify.
 2. Gaps. Run `forgectl trace`. For each ID without code or without a test: add a task card with milestone `finish`, then build it with `forgectl task start`, `forgectl task red`, `forgectl task green`. At most 3 rounds, then ask the user.
 <!-- forge:end -->
 <!-- forge:if tier=S -->
-2. Gaps. Run `forgectl trace` once. An ID without a test: write the test first (`forgectl task red`), then the code.
+2. Gaps. Run `forgectl trace` once. An ID without a test is a `major` finding of the review in step 5. Fix it there with a card in `fixes.md` (`forgectl guide review`, step 6). Never add a card to `spec.md`: that locks code.
 <!-- forge:end -->
 <!-- forge:if tier=M,L -->
 3. README.md and CLAUDE.md, now and not later: a change outside the docs folder makes the final evidence stale.

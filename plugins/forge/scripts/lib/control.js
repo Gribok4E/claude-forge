@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { readJson } = require('./jsonfile');
 const ledger = require('./ledger');
+const protectedStore = require('./protected');
 const { isTypedOnly } = require('./events');
 
 const TIERS = ['S', 'M', 'L'];
@@ -183,22 +184,27 @@ const FOLD = {
   'agent.started'(c) { c.counters.agents += 1; },
 };
 
-/** Apply one event to a control record (changes and returns it). A typed-only event counts only with by: 'typed'. */
-function apply(control, event) {
-  const fn = FOLD[event.type];
-  const allowed = !isTypedOnly(event.type) || event.by === 'typed';
-  const data = event.data !== null && typeof event.data === 'object' ? event.data : {};
-  if (fn && allowed) fn(control, event, data);
-  if (event.head) control.head = event.head;
-  if (event.forge) control.forge = event.forge;
+/**
+ * Apply one event to a control record (changes and returns it).
+ * <remarks>A typed-only event counts only through verify (event -> the sealed copy of the protected store, or null). Without verify it never counts.</remarks>
+ */
+function apply(control, event, verify) {
+  const real = isTypedOnly(event.type) ? (typeof verify === 'function' ? verify(event) : null) : event;
+  if (real) {
+    const fn = FOLD[real.type];
+    const data = real.data !== null && typeof real.data === 'object' ? real.data : {};
+    if (fn) fn(control, real, data);
+    if (real.head) control.head = real.head;
+    if (real.forge) control.forge = real.forge;
+  }
   control.ledger.seq = event.seq;
   return control;
 }
 
-/** The fold: events -> control record. */
-function fold(events, size, damage) {
+/** The fold: events -> control record. verify: see apply. */
+function fold(events, size, damage, verify) {
   const control = empty();
-  for (const event of events) apply(control, event);
+  for (const event of events) apply(control, event, verify);
   control.ledger.size = size || 0;
   control.damaged = damage || null;
   return control;
@@ -221,28 +227,44 @@ function readCache(featureDir) {
   }
 }
 
-function isCurrent(cache, size) {
-  return Boolean(cache) && cache.v === 1 && Boolean(cache.ledger) && cache.ledger.size === size && typeof cache.state === 'string';
+function sealSize(featureDir) {
+  return protectedStore.size(path.dirname(featureDir), path.basename(featureDir));
 }
 
-/** Control record plus how it was made: { control, refolded }. Reads control.json when it fits the ledger size. */
-function loadInfo(featureDir) {
+/** True when a cached record fits the ledger size and, when featureDir is given, the size of the seal file. */
+function isCurrent(cache, size, featureDir) {
+  const fits = Boolean(cache) && cache.v === 1 && Boolean(cache.ledger) && cache.ledger.size === size && typeof cache.state === 'string';
+  return fits && (featureDir === undefined || cache.sealed === sealSize(featureDir));
+}
+
+/** Fold the ledger of a feature folder with the seals of the protected store. */
+function refold(featureDir) {
+  const sealed = sealSize(featureDir);
+  const result = ledger.read(path.join(featureDir, ledger.FILE));
+  const control = fold(result.events, result.size, result.damage, protectedStore.verifier(featureDir, result.marks));
+  if (control.state === null && !control.damaged) control.damaged = { line: 0, why: 'the ledger has no feature.armed event' };
+  control.sealed = sealed;
+  return control;
+}
+
+/**
+ * Control record plus how it was made: { control, refolded }. Reads control.json when it fits the ledger and the seals.
+ * <remarks>options.fresh ignores control.json. A gate decision uses it: control.json is not protected, a model can write it.</remarks>
+ */
+function loadInfo(featureDir, options) {
   const file = path.join(featureDir, ledger.FILE);
   const size = fileSize(file);
   if (size === null) {
     return { control: fold([], 0, { line: 0, why: 'the ledger is missing' }), refolded: false };
   }
-  const cache = readCache(featureDir);
-  if (isCurrent(cache, size)) return { control: cache, refolded: false };
-  const result = ledger.read(file);
-  const control = fold(result.events, result.size, result.damage);
-  if (control.state === null && !control.damaged) control.damaged = { line: 0, why: 'the ledger has no feature.armed event' };
-  return { control, refolded: cache !== null };
+  const cache = options && options.fresh ? null : readCache(featureDir);
+  if (isCurrent(cache, size, featureDir)) return { control: cache, refolded: false };
+  return { control: refold(featureDir), refolded: cache !== null };
 }
 
-/** The control record of a feature folder. */
-function load(featureDir) {
-  return loadInfo(featureDir).control;
+/** The control record of a feature folder. options: see loadInfo. */
+function load(featureDir, options) {
+  return loadInfo(featureDir, options).control;
 }
 
 module.exports = { empty, apply, fold, load, loadInfo, isCurrent, FOLDED: Object.keys(FOLD) };
