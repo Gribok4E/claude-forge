@@ -30,7 +30,7 @@ Steps of a test pass (milestone, finish):
 `/forge:attack [scope]` typed by the user:
 
 - On a branch with an active feature: run the pass of the current phase now.
-- On a branch without a feature: a paper attack. Run nothing; give the attacker the mode `paper`. It reads the code and the domain file and returns rows with `path:line`. It writes nothing. Offer `/forge:start` to turn findings into tests.
+- On a branch without a feature: a paper attack. Run `forgectl brief attacker` and start `forge:attacker` with the printed text (mode `paper`; no file and no event is stored). Run nothing else. The attacker reads the code and the domain file and returns rows with `path:line`. It writes nothing. Offer `/forge:start` to turn findings into tests.
 
 Plan phase:
 

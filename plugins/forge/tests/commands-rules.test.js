@@ -159,8 +159,8 @@ test('gate lint: rules.lint(ctx, gate) gives the gate modules { ok, problems } a
   const gateparts = require('../scripts/lib/gateparts');
   const { ctx } = armed(t);
   const before = store.events(ctx, {}).length;
-  assert.deepStrictEqual(rules.lint(ctx, 'design'), { ok: true, problems: [], errors: [] });
-  assert.deepStrictEqual(rules.gateLint(ctx, 'spec'), { ok: true, problems: [], errors: [] });
+  assert.deepStrictEqual(rules.lint(ctx, 'design'), { ok: true, problems: [], errors: [], warnings: [] });
+  assert.deepStrictEqual(rules.gateLint(ctx, 'spec'), { ok: true, problems: [], errors: [], warnings: [] });
   put(ctx.feature.docsAbs, 'design.md', DESIGN.replace('| POST /orders | deny | allow | allow |', '| POST /orders | deny | yes | allow |'));
   const red = rules.lint(ctx, 'design');
   assert.strictEqual(red.ok, false);
@@ -176,7 +176,7 @@ test('gate lint: rules.lint(ctx, gate) gives the gate modules { ok, problems } a
   fs.rmSync(path.join(ctx.feature.docsAbs, 'design.md'));
   assert.deepStrictEqual(rules.lint(ctx, 'design').problems, ['docs/feat/design.md does not exist']);
   fs.rmSync(path.join(ctx.feature.docsAbs, 'spec.md'));
-  assert.deepStrictEqual(rules.lint(ctx, 'design'), { ok: false, problems: ['docs/feat/spec.md does not exist'], errors: [] });
+  assert.deepStrictEqual(rules.lint(ctx, 'design'), { ok: false, problems: ['docs/feat/spec.md does not exist'], errors: [], warnings: [] });
   assert.strictEqual(store.events(ctx, {}).length, before, 'no event');
   const small = armed(t, { tier: 'S' });
   assert.strictEqual(rules.lint(small.ctx, 'design').ok, true, 'tier S has no design');
@@ -428,7 +428,7 @@ test('gate lint: a feature of a program may inherit the security tables of archi
   const { ctx } = armed(t);
   const head = DESIGN.slice(0, DESIGN.indexOf('## DS-07 Security'));
   put(ctx.feature.docsAbs, 'design.md', head + '## DS-07 Security\n\ninherits: architecture\n');
-  assert.deepStrictEqual(rules.lint(ctx, 'design'), { ok: true, problems: [], errors: [] }, 'no program record: the tables cannot be read');
+  assert.deepStrictEqual(rules.lint(ctx, 'design'), { ok: true, problems: [], errors: [], warnings: [] }, 'no program record: the tables cannot be read');
   assert.strictEqual(rules.architectureText(ctx), null);
   put(ctx.feature.docsAbs, 'design.md', head + '## DS-07 Security\n\nSome text.\n');
   assert.strictEqual(rules.lint(ctx, 'design').problems.length, 7);
@@ -440,4 +440,27 @@ test('gate lint: a feature of a program may inherit the security tables of archi
   put(own.ctx.feature.docsAbs, 'architecture.md', DESIGN.replace('| POST /orders | deny | allow | allow |', '| POST /orders | deny | yes | allow |'));
   assert.deepStrictEqual(rules.lint(own.ctx, 'design').problems, ['Authorization matrix: architecture.md: POST /orders x user: the cell must be allow, deny, own or tenant']);
   assert.strictEqual(own.run(['lint', '--gate', 'design']).code, 1);
+});
+
+test('doneFacts: sensitive and has-matrix for the done list; the gate lint gives warnings that are not red', (t) => {
+  const { ctx } = armed(t);
+  assert.deepStrictEqual(rules.doneFacts(ctx), { sensitive: true, 'has-matrix': true });
+  put(ctx.feature.docsAbs, 'design.md', '# Design\n\n## Security\n\nn/a: no route and no data\n');
+  assert.strictEqual(rules.doneFacts(ctx)['has-matrix'], false);
+  fs.rmSync(path.join(ctx.feature.docsAbs, 'design.md'));
+  assert.ok(!('has-matrix' in rules.doneFacts(ctx)), 'no design text: the fact is left out and the item stays');
+  put(ctx.feature.docsAbs, 'spec.md', SPEC.replace('property BR-001.90:', 'note:'));
+  const gate = rules.lint(ctx, 'spec');
+  assert.deepStrictEqual([gate.ok, gate.problems], [true, []]);
+  assert.deepStrictEqual(gate.warnings.map((line) => line.replace(/ line \d+/, '')), ['BR-001: money rule needs a line "property BR-001.90: <invariant>"']);
+  const done = require('../scripts/lib/done');
+  const donelist = require('../scripts/lib/donelist');
+  const facts = Object.assign(done.facts(ctx), rules.doneFacts(ctx));
+  const keys = donelist.itemsFor(donelist.load(ctx.pluginRoot), { tier: 'M', facts, gate: 'milestone' }).map((row) => row.item.key);
+  assert.ok(keys.length > 0 && keys.every((key) => typeof key === 'string'), 'the real done module of area 05 and the facts of this area build a list');
+});
+
+test('doneFacts: tier S has no matrix', (t) => {
+  const { ctx } = armed(t, { tier: 'S' });
+  assert.strictEqual(rules.doneFacts(ctx)['has-matrix'], false);
 });

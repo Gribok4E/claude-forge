@@ -281,3 +281,31 @@ test('fixture: the good documents are green in the document lints of the real ga
     assert.deepStrictEqual(red, [], `tier ${tier}`);
   }
 });
+
+test('rules by example: a spec that is green in the rules lint of gate spec is green in gate design; a bad abuse row is red in both', async (t) => {
+  let spec = null;
+  try {
+    spec = require('../scripts/gates/spec');
+  } catch (err) {
+    if (err.code !== 'MODULE_NOT_FOUND') throw err;
+  }
+  if (!spec) return t.skip('scripts/gates/spec.js is not in this copy');
+  const rulesOf = async (lints) => {
+    const lint = lints.find((item) => item.name === 'rules');
+    assert.ok(lint, 'the gate has no lint "rules"');
+    return lint.run();
+  };
+  const w = world();
+  assert.deepStrictEqual(await rulesOf(spec.lints(w.ctx)), { ok: true, lines: [] });
+  assert.deepStrictEqual(await rulesOf(gate.lints(w.ctx, asWritten)), { ok: true, lines: [] });
+  w.edit('spec', '| AB-001 | value-tamper |', '| AB-001 | nonsense |');
+  const inSpec = [];
+  for (const lint of spec.lints(w.ctx)) {
+    const result = await lint.run();
+    if (!result.ok) inSpec.push(...result.lines);
+  }
+  const inDesign = await rulesOf(gate.lints(w.ctx, asWritten));
+  assert.strictEqual(inDesign.ok, false);
+  assert.match(inDesign.lines.join('\n'), /AB-001.*unknown category "nonsense"/);
+  assert.strictEqual(inSpec.filter((line) => /AB-001.*unknown category "nonsense"/.test(line)).length, 1, inSpec.join('\n'));
+});

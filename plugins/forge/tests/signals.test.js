@@ -739,12 +739,12 @@ test('signals events: the done list of rules/done.json reads signals.linted and 
   assert.strictEqual(donelist.proofState(item('trace-id'), events, { tree: 'f'.repeat(40) }), 'stale');
 });
 
-test('signals: the verify steps of area 05 run the real observe and drill and read their results', async () => {
+test('signals: observe and drill with the arguments of the verify steps of area 05 give results that steps.mapResult reads', async () => {
   const steps = require('../scripts/lib/steps');
   const w = setup();
   const startedAt = stack(w);
   w.ctx.env = Object.assign({}, w.ctx.env, noDocker.env);
-  const seen = steps.mapResult('observe', await steps.ADAPTERS.observe.call(signals, w.ctx, { milestone: 1, startedMs: startedAt }));
+  const seen = steps.mapResult('observe', await signals.observe(w.ctx, { milestone: 1, since: startedAt }));
   assert.strictEqual(seen.status, 'green', JSON.stringify(seen));
   assert.strictEqual(store.lastEvent(w.ctx, 'signals.observed').data.milestone, 1);
   const late = steps.mapResult('observe', await signals.observe(w.ctx, { milestone: null, since: startedAt + 60000, waitMs: 0 }));
@@ -753,14 +753,14 @@ test('signals: the verify steps of area 05 run the real observe and drill and re
   assert.strictEqual(store.lastEvent(w.ctx, 'signals.observed').data.milestone, null);
 
   const small = setup({ tier: 'S', design: null, plan: null });
-  const none = steps.mapResult('observe', await steps.ADAPTERS.observe.call(signals, small.ctx, { milestone: null, startedMs: Date.now() }));
+  const none = steps.mapResult('observe', await signals.observe(small.ctx, { milestone: null, since: Date.now() }));
   assert.strictEqual(none.status, 'skipped');
   assert.ok(none.notVerified.some((text) => text.includes('the stack is not up')), none.notVerified.join(' | '));
   assert.deepStrictEqual(store.lastEvent(small.ctx, 'signals.observed').data.result, 'skipped');
 
   const d = await drillWorld('real');
   d.w.ctx.env = Object.assign({}, d.w.ctx.env, d.fake.env);
-  const drilled = steps.mapResult('drill', await steps.ADAPTERS.drill.call(signals, d.w.ctx, {}));
+  const drilled = steps.mapResult('drill', await signals.drill(d.w.ctx));
   d.server.close();
   assert.strictEqual(drilled.status, 'green', JSON.stringify(drilled));
   assert.strictEqual(store.lastEvent(d.w.ctx, 'signals.drilled').data.ok, true);

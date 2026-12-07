@@ -149,8 +149,8 @@ test('briefs: test-author gets the criteria of the milestone, the rule rows, the
 
 test('briefs: test-author refuses no milestone, tier S, a milestone without rows and a plan that is not approved', () => {
   const toy = make();
-  assert.deepStrictEqual(exitOf(() => author.build(toy.ctx, {})), [2, 'forgectl brief: test-author needs --part M<n> (the milestone)']);
-  assert.deepStrictEqual(exitOf(() => author.build(toy.ctx, { part: 'the first' })), [2, 'forgectl brief: test-author needs --part M<n> (the milestone)']);
+  assert.deepStrictEqual(exitOf(() => author.build(toy.ctx, {})), [2, 'forgectl brief: test-author needs --part M<n> (the milestone), "M<n> R-nnn ..." or "M<n> level:<level>"']);
+  assert.deepStrictEqual(exitOf(() => author.build(toy.ctx, { part: 'the first' })), [2, 'forgectl brief: test-author needs --part M<n> (the milestone), "M<n> R-nnn ..." or "M<n> level:<level>"']);
   assert.deepStrictEqual(exitOf(() => author.build(toy.ctx, { part: 'M7' })), [1, 'M7 has no coverage rows in the approved plan.']);
   const small = make({ tier: 'S' });
   assert.deepStrictEqual(exitOf(() => author.build(small.ctx, { part: 'M1' })), [1, 'Tier S has no test author: the tests are written inside each task.']);
@@ -194,4 +194,45 @@ test('guides: build and debug keep the header lines, the tier blocks and the com
   assert.ok(debug.some((line) => line.includes('Do not change the test.')));
   assert.ok(debug.some((line) => line.includes('`forgectl task retry <T> --decision D-nnn`')));
   assert.ok(debug.length <= 30);
+});
+
+test('briefs: test-author takes the parts of "forgectl wave authors": requirements or one test level', () => {
+  const toy = make();
+  assert.deepStrictEqual(author.partOf('M2'), { name: 'M2', requirements: [], level: null });
+  assert.deepStrictEqual(author.partOf(' m1 R-001 r-002 '), { name: 'M1', requirements: ['001', '002'], level: null });
+  assert.deepStrictEqual(author.partOf('M1 level:E2E'), { name: 'M1', requirements: [], level: 'e2e' });
+  for (const bad of ['', 'R-001', 'M1 extra', 'M1 level:unit R-001', 'M1 level:unit level:e2e', 'M1 AC-001.1']) assert.strictEqual(author.partOf(bad), null, bad);
+  assert.strictEqual(author.milestoneOf('M1 level:unit'), 'M1');
+
+  const one = author.build(toy.ctx, { part: 'M1 R-001' }).sections.task;
+  assert.strictEqual(one[1], 'Your part: only R-001. Another author writes the other tests of M1. Write no test for another criterion.');
+  assert.strictEqual(one[2], 'Criteria of M1 (R-001):');
+  assert.deepStrictEqual(one.slice(3, 6).map((line) => line.slice(2, 10)), ['AC-001.1', 'AC-001.2', 'AC-001.3']);
+  assert.ok(!one.join('\n').includes('AC-002.1'));
+  const manual = author.build(toy.ctx, { part: 'M1 R-002' }).sections.task;
+  assert.deepStrictEqual(manual.slice(2, 4), ['Criteria of M1 (R-002):', '- AC-002.1: no test (manual)']);
+  const level = author.build(toy.ctx, { part: 'M1 level:unit' }).sections.task;
+  assert.strictEqual(level[2], 'Criteria of M1 (level unit):');
+  assert.ok(level.join('\n').includes('AC-001.3') && !level.join('\n').includes('AC-002.1'));
+  assert.throws(() => author.build(toy.ctx, { part: 'M1 level:e2e' }), (err) => err.exit === 1 && err.message === 'M1 has no coverage row for level e2e in the approved plan.');
+  assert.throws(() => author.build(toy.ctx, { part: 'M1 R-009' }), (err) => err.exit === 1 && /no coverage row for R-009/.test(err.message));
+  assert.throws(() => author.build(toy.ctx, { part: 'M1 what' }), (err) => err.exit === 2);
+});
+
+test('briefs: the builder card of a task in an open wave ends its limits with the wave lines of area 06', () => {
+  const toy = make();
+  const wavestore = require('../scripts/lib/wavestore');
+  const before = builder.build(toy.ctx, { task: 'T-002' }).sections.limits;
+  assert.ok(!before.some((line) => line.startsWith('Wave ')));
+  wavestore.saveWave(toy.ctx, {
+    id: 'w1', state: 'open', milestone: 1, base: 'abc1234def', hot: ['dev'],
+    tasks: [{ task: 'T-002', files: ['src/value.txt'] }, { task: 'T-003', files: ['src/other.txt'] }],
+  });
+  const limits = builder.build(toy.ctx, { task: 'T-002' }).sections.limits;
+  assert.deepStrictEqual(limits.slice(before.length), wavestore.cardLines(toy.ctx, 'T-002'));
+  assert.strictEqual(limits.length, before.length + 4);
+  assert.match(limits[before.length], /^Wave w1, base abc1234\. Never change: any docs file; dev \(hot\); files of other tasks: src\/other\.txt$/);
+  assert.strictEqual(limits[limits.length - 1], 'Last command: forgectl wt check --final');
+  assert.deepStrictEqual(builder.build(toy.ctx, { task: 'T-001' }).sections.limits.filter((line) => line.startsWith('Wave ')), [], 'a task outside the wave gets no wave line');
+  assert.ok(ownLines(builder.build(toy.ctx, { task: 'T-002' })).length <= builder.MAX_LINES);
 });

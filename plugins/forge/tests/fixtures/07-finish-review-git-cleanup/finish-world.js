@@ -1,4 +1,6 @@
 'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
 const { makeRepo } = require('../../helpers/repo');
 const { armFixture, approveFixture, ctxFor } = require('../../helpers/store');
 const findings = require('../../../scripts/lib/findings');
@@ -86,4 +88,25 @@ function makeFinishWorld(options) {
   return { repo, ctx, tree, state, fresh: (extra) => ctxFor(repo, extra) };
 }
 
-module.exports = { makeFinishWorld, clearFakes, finding, guideText, DOCS };
+/**
+ * Appends the events that the real done list of area 05 and 09b reads as proof at the gate finish, for the given code tree.
+ * options: { coldRecord } writes the cold start record file too (default true).
+ */
+function proveDone(ctx, tree, options) {
+  const o = Object.assign({ coldRecord: true }, options);
+  findings.recordRound(ctx, findings.roundState(ctx, { scope: 'branch' }));
+  const events = [
+    ['trace.run', { upTo: 'all' }], ['task.green', { task: 'T-001', verdict: 'pass' }], ['diffcheck.run', { scope: 'final', weakenedKeys: [] }],
+    ['attack.passed', {}], ['rules.routes-checked', {}], ['targets.scanned', {}], ['sabotage.run', {}], ['coverage.run', {}],
+    ['coldstart.run', { mode: 'full', result: 'green' }], ['signals.traced', {}], ['signals.observed', { leaks: 0 }],
+  ];
+  for (const [type, data] of events) ctx.append(type, Object.assign({ ok: true, tree }, data));
+  if (o.coldRecord) {
+    const dir = path.join(ctx.feature.dir, 'evidence');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'coldstart-fixture.json'), JSON.stringify({ kind: 'coldstart', tree, mode: 'full', result: 'green', time: '2026-12-07T10:00:00Z', steps: [], level: 2 }));
+  }
+  ctx.reload();
+}
+
+module.exports = { makeFinishWorld, clearFakes, finding, guideText, proveDone, DOCS };

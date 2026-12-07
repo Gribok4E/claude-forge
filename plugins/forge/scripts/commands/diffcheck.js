@@ -45,11 +45,7 @@ function parse(argv) {
 
 // #region Print
 
-function detail(item) {
-  const name = item.rule || item.name || item.host || '';
-  const extra = item.note || (item.other ? `clashes with ${item.other}` : '') || (item.commit ? `commit ${item.commit}` : '') || (item.count && item.kind === 'test-removed' ? `${item.count} removed` : '');
-  return `${item.kind}${name ? ' ' + name : ''}  ${diffcheck.where(item)}${extra ? '  ' + extra : ''}`;
-}
+const detail = diffcheck.itemLine;
 
 function block(ctx, title, items, max, render) {
   ctx.out.line(title);

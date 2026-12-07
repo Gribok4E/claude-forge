@@ -16,7 +16,7 @@ test.after(() => {
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 });
 
-const HEADINGS = ['Approvals', 'Evidence', 'Coverage', 'Signals', 'Cold start', 'Planted faults', 'Weakened', 'Findings', 'Not verified', 'Final report'];
+const HEADINGS = ['Run facts', 'Approvals', 'Evidence', 'Coverage', 'Signals', 'Cold start', 'Planted faults', 'Weakened', 'Findings', 'Not verified', 'Final report'];
 
 function make() {
   const toy = walk.makeWalk();
@@ -32,9 +32,12 @@ test('verifymd: fixed headings, and "not run" before any verify run', () => {
   assert.match(text, /## Evidence\n\nnot run\n/);
   assert.match(text, /## Signals\n\nnot run\n/);
   assert.match(text, /## Cold start\n\nnot run\n/);
-  assert.match(text, /- plan: approved by the user \(ledger \d+, \d{4}-\d\d-\d\d \d\d:\d\d UTC\)/);
-  assert.match(text, /- m1: not approved/);
-  assert.match(text, /- final verify: not run/);
+  assert.match(text, /- plan: approved by the user \(ledger \d+, \d{4}-\d\d-\d\d \d\d:\d\d UTC\); docs\/toy\/plan\.md=sha256:[0-9a-f]{64}\n/);
+  assert.match(text, /- m1: not approved\n/);
+  assert.match(text, /## Run facts\n\n- tier: M\n- depth: standard\n- base: [0-9a-f]{40}\n- forge: \d+\.\d+\.\d+\n- ui: no\n- milestones: 2\n/);
+  assert.match(text, /## Findings\n\nNo findings were recorded\.\n/);
+  assert.match(text, /## Final report\n\n- Ready for a pull request: no\n- Requirements: /);
+  assert.match(text, /- Final verify: missing\n/);
   assert.match(text, /- The CI run: forge does not push\./);
   assert.ok(text.endsWith('\n'));
   assert.ok(!text.includes('\r'));
@@ -58,7 +61,7 @@ test('verifymd: same input, same bytes; every result comes from the records', as
   assert.match(first, /\| AC-002\.1 \| M1 \| manual \| manual \|  \|/);
   assert.match(first, /\| AC-003\.1 \| M2 \| e2e \| green \| toy :: AC-003\.1 exports the value \(r-0001\) \|/);
   assert.match(first, /- M1 observe: skipped \(r-0001\)/);
-  assert.match(first, /- verdict: NOT DONE: \d+ of \d+ items open, \d+ not verified/);
+  assert.match(first, /- Ready for a pull request: no\n/);
 
   assert.deepStrictEqual(verifymd.write(ctxFor(toy.repo)), { path: file, changed: false });
   fs.writeFileSync(file, written + 'typed by hand\n');
@@ -66,4 +69,31 @@ test('verifymd: same input, same bytes; every result comes from the records', as
   assert.strictEqual(fs.readFileSync(file, 'utf8'), written);
   assert.deepStrictEqual(fs.readdirSync(path.dirname(file)).filter((name) => name.endsWith('.tmp')), []);
   assert.throws(() => verifymd.render({}), (err) => err.code === 'ENOFEATURE');
+});
+
+test('verifymd: the adoption of another clone reads the run facts and the full hashes back', () => {
+  const toy = make();
+  const ctx = ctxFor(toy.repo);
+  const read = require('../scripts/lib/adopt').readVerify(verifymd.render(ctx));
+  const control = ctx.feature.control;
+  assert.deepStrictEqual(read.facts, { tier: 'M', depth: 'standard', base: control.base.sha, forgeVersion: ctx.version, ui: false, milestones: 2 });
+  assert.deepStrictEqual(read.approvals.map((row) => row.gate), ['spec', 'design', 'plan']);
+  for (const row of read.approvals) {
+    assert.deepStrictEqual(row.hashes, control.gates[row.gate].approved.hashes, row.gate);
+    assert.match(row.date, /^\d{4}-\d\d-\d\d$/);
+  }
+});
+
+test('verifymd: without the report module of area 07 it writes its own short sections', () => {
+  const toy = make();
+  const finalreport = require('../scripts/lib/finalreport');
+  const sections = finalreport.sections;
+  finalreport.sections = () => { throw new Error('boom'); };
+  try {
+    const text = verifymd.render(ctxFor(toy.repo));
+    assert.match(text, /## Findings\n\nNo finding is recorded\.\n/);
+    assert.match(text, /## Final report\n\n- final verify: not run\n- verdict: NOT DONE: \d+ of \d+ items open, \d+ not verified\n/);
+  } finally {
+    finalreport.sections = sections;
+  }
 });

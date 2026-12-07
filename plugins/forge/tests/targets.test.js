@@ -418,7 +418,7 @@ test('command: plain targets prints the map, exits 1 and appends targets.scanned
   const events = store.events(ctx, { type: 'targets.scanned' });
   assert.equal(events.length, 1);
   assert.deepEqual(events[0].data, {
-    mapHash: T.scan(repo.top, {}).mapHash, files: 4, local: 1, notLocal: 2, unknown: 1, notCounted: 1, pins: 0, notRead: 0, verdict: 'refused',
+    ok: false, tree: ctx.live.tree(), mapHash: T.scan(repo.top, {}).mapHash, files: 4, local: 1, notLocal: 2, unknown: 1, notCounted: 1, pins: 0, notRead: 0, verdict: 'refused',
   });
 });
 
@@ -523,12 +523,14 @@ test('confirm, check and guard: unit only, then one accepted, then all accepted'
   });
   const last = store.events(ctx, { type: 'targets.scanned' }).pop();
   assert.equal(last.data.verdict, 'pass');
+  assert.equal(last.data.ok, true, 'the done list reads ok');
+  assert.match(last.data.tree, /^[0-9a-f]{40}$/);
 
   repo.write('.env.local', 'KAFKA_HOST=broker9.corp.example\n');
   g = T.guard(ctx, 'e2e');
   assert.deepEqual([g.ok, g.reason], [false, 'targets: not accepted: broker9.corp.example. Only unit tests may run.']);
   assert.equal(T.guard(ctx, 'unit').ok, true);
-  assert.ok(store.events(ctx, { type: 'targets.scanned' }).some((e) => e.data.kind === 'attack' && e.data.verdict === 'refused'));
+  assert.ok(store.events(ctx, { type: 'targets.scanned' }).some((e) => e.data.kind === 'attack' && e.data.verdict === 'refused' && e.data.ok === false));
 });
 
 test('confirm with only local targets prints "all local"', () => {

@@ -574,11 +574,19 @@ function check(w, out) {
   ciLine(w, out);
 }
 
+/** One item of red, weakened or warn as a line: "<kind> <rule or name>  <file>:<line>  <note>". */
+function itemLine(item) {
+  const name = item.rule || item.name || item.host || '';
+  const extra = item.note || (item.other ? `clashes with ${item.other}` : '') || (item.commit ? `commit ${item.commit}` : '') || (item.count && item.kind === 'test-removed' ? `${item.count} removed` : '');
+  return `${item.kind}${name ? ' ' + name : ''}  ${where(item)}${extra ? '  ' + extra : ''}`;
+}
+
 /**
  * Check the diff of a scope: run(ctx, { scope, task, record, warningLog, warningBaseline })
  * -> { scope, task, milestone, from, to, tree, files, ok, red, weakened, warn }.
  * With a feature it writes evidence/diffcheck-<scope>.json and the event diffcheck.run (record: false skips both).
  * Throws EDIRTY, ENOMILESTONE, ENOTASK, ETOOLARGE, ESCOPE.
+ * @remarks For the scope milestone, `task` may be "M<n>": the range of that milestone.
  */
 function run(ctx, options) {
   const opts = options || {};
@@ -694,6 +702,6 @@ function protectedHash(ctx) {
 // #endregion
 
 module.exports = {
-  SCOPES, FAST_KINDS, MAX_DIFF_BYTES, run, rangeOf, weakenedOpen, explain, mdSection, protectedHash, newWarnings, localHost, keyOf, where,
+  SCOPES, FAST_KINDS, MAX_DIFF_BYTES, run, rangeOf, weakenedOpen, explain, mdSection, protectedHash, newWarnings, localHost, keyOf, where, itemLine,
   messageFormat: conventions.messageFormat,
 };

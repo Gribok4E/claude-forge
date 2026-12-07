@@ -30,6 +30,7 @@ function gateCtx(toy, n) {
   return ctx;
 }
 
+gate.deps.stage = 1;
 const runVerify = (toy) => walk.runCommand(toy, 'verify', (ctx) => verify.runWith(ctx, ['--milestone', 'M1'], { modules: walk.NO_MODULES, stage: 1 }));
 
 async function lintResults(ctx) {
@@ -132,4 +133,58 @@ test('gate-milestone: the summary and a real proposal', async () => {
   toy.commit('a change after the proposal');
   const refused = await walk.runCommand(toy, 'propose', (ctx) => propose.run(ctx, ['m1']));
   assert.ok(refused.lines.concat(refused.error || '').join('\n').includes('no green verify for the current code'), refused.lines.join('\n'));
+});
+
+test('gate-milestone: the built plugin asks for the proofs of every stage, with the real done list', async () => {
+  const toy = make();
+  loop.heldFixture(ctxFor(toy.repo), 1);
+  walk.writeGuide(toy);
+  assert.strictEqual((await runVerify(toy)).code, 0);
+  assert.strictEqual(gate.canApprove(gateCtx(toy)).ok, true);
+  delete gate.deps.stage;
+  try {
+    const real = gate.standardsCheck(gateCtx(toy), 1);
+    assert.strictEqual(real.ok, false);
+    assert.ok(real.lines.includes('red-before-green: open (no diffcheck.run). Run: forgectl verify --milestone M1'), real.lines.join('\n'));
+    assert.ok(real.lines.includes('coverage-and-faults: open (no sabotage.run). Run: forgectl guide sabotage'));
+    assert.ok(real.lines.includes('cold-start: open (no coldstart.run with mode full). Run: forgectl coldstart'));
+    assert.ok(real.lines.every((line) => !/forge stage/.test(line)));
+    assert.strictEqual(gate.canApprove(gateCtx(toy)).ok, false);
+  } finally {
+    gate.deps.stage = 1;
+  }
+});
+
+test('gate-milestone: the summary lists the lesson check hits of the verify run', async () => {
+  const toy = make();
+  loop.heldFixture(ctxFor(toy.repo), 1);
+  const hits = [1, 2, 3, 4, 5, 6].map((n) => ({ id: `L-00${n}`, level: 'warn', file: 'src/value.txt', line: n, text: `hit ${n}` }));
+  let noted = 0;
+  const modules = Object.assign({}, walk.NO_MODULES, { 'lesson-checks': { run: () => ({ ran: 6, blocked: false, broken: [], hits }) }, launcher: { noteDevFolder: () => { noted += 1; } } });
+  const run = await walk.runCommand(toy, 'verify', (ctx) => verify.runWith(ctx, ['--milestone', 'M1'], { modules, stage: 2 }));
+  assert.strictEqual(run.code, 0, run.lines.join('\n') + (run.error || ''));
+  assert.strictEqual(noted, 1, 'the .dev folder is noted once, after the first launcher line');
+  const lines = gate.summary(gateCtx(toy)).extra.filter((line) => line.startsWith('lesson check: '));
+  assert.deepStrictEqual(lines, [
+    'lesson check: warn L-001 src/value.txt:1 hit 1', 'lesson check: warn L-002 src/value.txt:2 hit 2', 'lesson check: warn L-003 src/value.txt:3 hit 3',
+    'lesson check: warn L-004 src/value.txt:4 hit 4', 'lesson check: ... and 2 more hits (forgectl lessons check)',
+  ]);
+});
+
+test('gate-milestone: a cold start event is no proof when the record of the code is red, dirty or below the stored level', () => {
+  const toy = make();
+  const donelist = {
+    load: () => ({}),
+    itemsFor: () => [{ item: { id: 6, key: 'cold-start', title: 'Cold start' }, mode: 'yes' }],
+    proofDetail: () => ({ state: 'proven', parts: [] }),
+  };
+  const seen = [];
+  const withVerdict = (verdict) => ({ stage: 2, modules: { donelist, canary: null, coldstart: { coldstartVerdict: (ctx, tree) => { seen.push(tree); return verdict; } } } });
+  const ctx = gateCtx(toy);
+  assert.deepStrictEqual(gate.standardsCheck(ctx, 1, withVerdict({ ok: true, reason: 'cold start is green' })), { ok: true, lines: [] });
+  assert.deepStrictEqual(seen, [ctx.live.tree()]);
+  assert.deepStrictEqual(gate.standardsCheck(ctx, 1, withVerdict({ ok: false, reason: 'level dropped from 3 to 2' })), { ok: false, lines: ['cold-start: level dropped from 3 to 2. Run: forgectl coldstart'] });
+  assert.deepStrictEqual(gate.standardsCheck(ctx, 1, { stage: 2, modules: { donelist, canary: null, coldstart: null } }), { ok: true, lines: [] });
+  const real = require('../scripts/lib/coldstart').coldstartVerdict(ctx, ctx.live.tree());
+  assert.deepStrictEqual(real, { ok: false, reason: 'no cold start record for this code' }, 'the shape of the real module');
 });

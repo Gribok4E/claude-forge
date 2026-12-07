@@ -27,11 +27,19 @@ function scanOrRefuse(ctx, kind) {
   }
 }
 
+function treeOf(ctx) {
+  try {
+    return ctx.live.tree();
+  } catch (err) {
+    return null;
+  }
+}
+
 function record(ctx, map, verdictText, kind) {
   if (!ctx.feature) return;
   const c = targets.counts(map);
   const data = {
-    mapHash: map.mapHash, files: map.files, local: c.local, notLocal: c.notLocal, unknown: c.unknown, notCounted: c.notCounted,
+    ok: verdictText === 'pass', tree: treeOf(ctx), mapHash: map.mapHash, files: map.files, local: c.local, notLocal: c.notLocal, unknown: c.unknown, notCounted: c.notCounted,
     pins: map.pins.length, notRead: map.notRead.length, verdict: verdictText,
   };
   if (kind) data.kind = kind;

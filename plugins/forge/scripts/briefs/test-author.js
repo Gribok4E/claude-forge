@@ -13,9 +13,38 @@ function refusal(exit, text) {
   return Object.assign(new Error(text), { exit });
 }
 
+const LEVEL = /^level:([a-z][a-z0-9-]*)$/i;
+const REQUIREMENT = /^R-(\d{3})$/i;
+
+/**
+ * The part of a test author: "<M>", "<M> R-001 R-002" (only the criteria of these requirements) or "<M> level:<level>" (only this test level).
+ * -> { name, requirements, level } or null. The split comes from `forgectl wave authors`.
+ */
+function partOf(part) {
+  const words = String(part || '').trim().split(/[\s,]+/).filter(Boolean);
+  const m = /^[Mm]?(\d{1,2})$/.exec(words[0] || '');
+  if (!m) return null;
+  const out = { name: `M${Number(m[1])}`, requirements: [], level: null };
+  for (const word of words.slice(1)) {
+    const level = LEVEL.exec(word);
+    const requirement = REQUIREMENT.exec(word);
+    if (level && out.level === null) out.level = level[1].toLowerCase();
+    else if (requirement) out.requirements.push(requirement[1]);
+    else return null;
+  }
+  return out.level !== null && out.requirements.length > 0 ? null : out;
+}
+
 function milestoneOf(part) {
-  const m = /^\s*[Mm]?(\d{1,2})\s*$/.exec(String(part || ''));
-  return m ? `M${Number(m[1])}` : null;
+  const found = partOf(part);
+  return found ? found.name : null;
+}
+
+function inPart(part, id, row) {
+  if (part.level !== null) return row.level === part.level;
+  if (part.requirements.length === 0) return true;
+  const m = /^[A-Z]+-(\d{3})/.exec(id);
+  return Boolean(m) && part.requirements.includes(m[1]);
 }
 
 function contractOf(ctx) {
@@ -46,13 +75,17 @@ function testGlobs(cards) {
 
 /** The brief of forge:test-author: the criteria of the milestone args.part, the rule rows, the contracts. At most 120 lines. */
 function build(ctx, args) {
-  const name = milestoneOf(args && args.part);
-  if (!name) throw refusal(2, 'forgectl brief: test-author needs --part M<n> (the milestone)');
+  const part = partOf(args && args.part);
+  if (!part) throw refusal(2, 'forgectl brief: test-author needs --part M<n> (the milestone), "M<n> R-nnn ..." or "M<n> level:<level>"');
+  const name = part.name;
   if (ctx.feature.control.tier === 'S') throw refusal(1, 'Tier S has no test author: the tests are written inside each task.');
   const contract = contractOf(ctx);
   const cards = taskloop.cards(ctx).filter((card) => card.milestone === name);
-  const ids = Object.keys(contract.coverage).filter((id) => contract.coverage[id].milestone === name).sort();
-  if (ids.length === 0) throw refusal(1, `${name} has no coverage rows in the approved plan.`);
+  const all = Object.keys(contract.coverage).filter((id) => contract.coverage[id].milestone === name).sort();
+  if (all.length === 0) throw refusal(1, `${name} has no coverage rows in the approved plan.`);
+  const ids = all.filter((id) => inPart(part, id, contract.coverage[id]));
+  const scope = part.level !== null ? `level ${part.level}` : part.requirements.map((n) => `R-${n}`).join(', ');
+  if (ids.length === 0) throw refusal(1, `${name} has no coverage row for ${scope} in the approved plan.`);
   const texts = shared.idTexts(ctx, ids);
   const auto = ids.filter((id) => !MANUAL.includes(contract.coverage[id].level));
   const idLines = auto.map((id) => `- ${id} (${contract.coverage[id].level}): ${texts[id] || 'no text found in spec.md. List it under NOT COVERED.'}`)
@@ -67,7 +100,8 @@ function build(ctx, args) {
     sections: {
       task: [
         `Write the acceptance tests of ${name} before the code exists. One test per criterion and per rule row. Each test name starts with its ID.`,
-        `Criteria of ${name}:`,
+        ...(scope ? [`Your part: only ${scope}. Another author writes the other tests of ${name}. Write no test for another criterion.`] : []),
+        `Criteria of ${name}${scope ? ` (${scope})` : ''}:`,
         ...shared.plainLines(idLines, CAPS.ids),
         ...(rules.length > 0 ? ['Rules by example (one test per row):', ...shared.plainLines(rules, CAPS.rules)] : []),
       ],
@@ -87,4 +121,4 @@ function build(ctx, args) {
   };
 }
 
-module.exports = { role: 'test-author', build, MAX_LINES };
+module.exports = { role: 'test-author', build, partOf, milestoneOf, MAX_LINES };

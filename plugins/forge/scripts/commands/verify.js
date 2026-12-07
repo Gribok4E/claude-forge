@@ -314,7 +314,8 @@ function recorded(ctx, record, extra) {
   if (record.scope === 'milestone') data.milestone = record.milestone;
   if (record.status !== 'green') {
     data.step = bad ? bad.id : null;
-    data.text = cut(`${record.status === 'red' ? '' : record.status + ': '}${(bad && bad.reasons[0]) || record.reason || ''}`, 200);
+    const why = record.status === 'mixed' ? `${(record.wasFailed || []).length} tests failed in ${record.mixedFrom} and pass now with no code change` : (bad && bad.reasons[0]) || record.reason || '';
+    data.text = cut(`${record.status === 'red' ? '' : record.status + ': '}${why}`, 200);
     data.reason = reasonCode(record, bad) || data.text;
   }
   ctx.append('verify.recorded', Object.assign(data, extra));

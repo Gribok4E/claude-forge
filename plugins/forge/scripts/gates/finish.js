@@ -82,12 +82,26 @@ function reviewLint(ctx) {
   });
 }
 
+/** The practice IDs that need a row: the ones the diff of the feature touches. Every practice when that cannot be told. */
+function practicesToShow(ctx) {
+  const quality = report.lib(ctx, 'quality');
+  if (quality && typeof quality.touchedPractices === 'function') {
+    try {
+      const ids = quality.touchedPractices(ctx, { scope: 'final' });
+      if (Array.isArray(ids)) return ids;
+    } catch (err) {
+      return findings.practiceIds(ctx);
+    }
+  }
+  return findings.practiceIds(ctx);
+}
+
 function findingsLint(ctx) {
   return lint('findings', () => {
     const lines = findings.list(ctx).filter((f) => !f.end).map((f) => `${f.id} (${f.severity}) has no end. Close it: forgectl review-check close ${f.id} ...`);
     if (!isSmall(ctx)) {
       const given = new Set(findings.practices(ctx).map((row) => row.id));
-      for (const id of findings.practiceIds(ctx)) if (!given.has(id)) lines.push(`practice ${id} is missing.`);
+      for (const id of practicesToShow(ctx)) if (!given.has(id)) lines.push(`practice ${id} is missing.`);
     }
     return lines.length === 0 ? green() : red(lines);
   });

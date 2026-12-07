@@ -332,6 +332,8 @@ test('taskloop: second failure prints the debug hint, third stops, retry needs a
   assert.deepStrictEqual(store.events(later, { type: 'task.green', where: (event) => event.data.task === 'T-002' }).map((event) => [event.data.verdict, event.data.attempt, event.data.ok]), [
     ['fail', 1, false], ['fail', 2, false], ['fail', 3, false],
   ]);
+  const failed = store.lastEvent(later, 'task.green', (event) => event.data.task === 'T-002').data;
+  assert.deepStrictEqual([failed.reason, failed.text], ['1 failed', '1 failed']);
   toy.write('src/refuse.txt', 'yes\n');
   const stop = 'STOP: three failed runs on T-002. Ask the user. After the answer: forgectl task retry T-002 --decision D-nnn';
   assert.strictEqual(await message(() => taskloop.green(later, 'T-002')), stop, 'right code does not get past the stop');

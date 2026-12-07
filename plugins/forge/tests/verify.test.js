@@ -108,12 +108,18 @@ test('verify --milestone: stops at the first red, still runs down; then mixed, t
   assert.strictEqual(first.status, 'red');
   const [event] = events(toy, 'verify.recorded');
   assert.deepStrictEqual({ ok: event.data.ok, verdict: event.data.verdict, step: event.data.step }, { ok: false, verdict: 'red', step: 'check' });
+  assert.deepStrictEqual([event.data.reason, event.data.text], ['1 failed', '1 failed'], 'free text when no code fits');
   assert.strictEqual(store.evidenceState(ctxFor(toy.repo), { milestone: 1 }), 'red');
 
   const mixed = await verify(toy, ['--milestone', 'M1']);
   assert.strictEqual(mixed.code, 1);
   assert.ok(mixed.lines.some((line) => /^RESULT: mixed\. 1 tests failed in r-0001 and pass now with no code change/.test(line)), mixed.lines.join('\n'));
   assert.strictEqual(events(toy, 'verify.recorded')[1].data.ok, false);
+  const mixedEvent = events(toy, 'verify.recorded')[1].data;
+  assert.strictEqual(mixedEvent.reason, 'mixed-rerun');
+  assert.strictEqual(mixedEvent.text, 'mixed: 1 tests failed in r-0001 and pass now with no code change');
+  const causes = require('../scripts/lib/causes');
+  assert.strictEqual(causes.findRule({ type: 'verify.recorded', data: mixedEvent }, causes.load(path.join(__dirname, '..'))).rule, 'verify-mixed');
 
   const flaky = await verify(toy, ['--milestone', 'M1']);
   assert.strictEqual(flaky.code, 0, flaky.lines.join('\n'));
@@ -355,6 +361,7 @@ function forgectl(toy, args) {
 test('verify, rework and done through the real CLI, with the modules of this plugin copy', () => {
   const toy = ready();
   require('./helpers/store').touchAlive(toy.repo);
+  ctxFor(toy.repo).append('feature.updated', { extra: { productKind: 'cli' } });
   const usage = forgectl(toy, ['verify']);
   assert.strictEqual(usage.code, 2, usage.out + usage.err);
   const run = forgectl(toy, ['verify', '--milestone', 'M1']);
@@ -363,6 +370,12 @@ test('verify, rework and done through the real CLI, with the modules of this plu
   assert.ok(run.lines.includes('RESULT: green.'), run.out);
   assert.match(run.lines[run.lines.length - 1], /^log: /);
   assert.strictEqual(events(toy, 'verify.recorded').length, 1);
+  assert.ok(!/forge stage|is not installed/.test(run.out), run.out);
+  for (const id of ['lessons', 'diffcheck', 'stacklint', 'observe', 'rules-export', 'canary', 'trace']) {
+    assert.ok(run.lines.some((line) => new RegExp(`^ *\\d+ ${id} +ok`).test(line)), `${id} ran with the real module\n${run.out}`);
+  }
+  assert.ok(run.lines.includes('not verified (step skipped): rules-routes, guide, drill, coverage'), run.out);
+  for (const type of ['diffcheck.run', 'stacklint.run', 'signals.observed', 'canary.run', 'trace.run']) assert.strictEqual(events(toy, type).length, 1, type);
   assert.match(forgectl(toy, ['verify', '--milestone']).lines[0], /^M1 verify: reused r-0001 /);
   const status = forgectl(toy, ['verify', '--status']);
   assert.strictEqual(status.code, 0, status.out + status.err);

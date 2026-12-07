@@ -17,6 +17,8 @@ const toy = require('./fixtures/05b-task-loop/loop');
 const { makeProgram } = require('./fixtures/04-program/world');
 const { makeWaveWorld } = require('./fixtures/06-parallel/wave-world');
 const flowWorld = require('./fixtures/10-frontend-track/flow-world');
+const walk05 = require('./fixtures/05c-verify-gate-done/walk');
+const { makeFinishWorld } = require('./fixtures/07-finish-review-git-cleanup/finish-world');
 const findings = require('../scripts/lib/findings');
 
 const PLUGIN = path.resolve(__dirname, '..');
@@ -51,9 +53,10 @@ const LATER = [
   ['design and plan gates of tier M', 'scripts/gates/plan.js', 'stage 1, wave D'],
   ['task loop: red, code, green', 'scripts/commands/task.js', 'stage 1, wave E'],
   ['verify and the done verdict', 'scripts/commands/verify.js', 'stage 1, wave F'],
-  ['rework after a failed verify', 'scripts/commands/done.js', 'stage 1, wave F'],
+  ['rework after a failed verify', 'scripts/commands/rework.js', 'stage 1, wave F'],
   ['change of an approved document', 'scripts/commands/change.js', 'stage 1, wave D'],
   ['finish gate and the report', 'scripts/gates/finish.js', 'stage 1, wave G'],
+  ['a green final verify, the finish approval and the pull request text', 'scripts/commands/pr.js', 'stage 1, wave G'],
   ['quick change with no gate', 'scripts/commands/quick.js', 'stage 2'],
   ['review, fix and attack rounds', 'scripts/commands/review-check.js', 'stage 2'],
   ['UI gates of a feature with screens', 'scripts/gates/ui-kit.js', 'stage 3'],
@@ -436,7 +439,7 @@ test('walk 12: a change of the approved spec locks code again until the user app
   return undefined;
 });
 
-test('walk 13: tier M: the design and plan gates through the real CLI; code opens only after the plan approval', () => {
+test('walk 13: tier M: the spec, design and plan gates through the real CLI; code opens only after the plan approval', () => {
   const good = docsM.good();
   const dir = `docs/${docsM.FEATURE}/`;
   medium = makeRepo({ files: {
@@ -457,11 +460,15 @@ test('walk 13: tier M: the design and plan gates through the real CLI; code open
   assert.strictEqual(first.status, 1, first.stdout);
   assert.match(first.stdout, /^REFUSED P03: gate spec is not approved yet/m);
 
-  const specFile = dir + 'spec.md';
-  const copy = path.join(ctx.feature.paths.approved, 'spec', ...specFile.split('/'));
-  fs.mkdirSync(path.dirname(copy), { recursive: true });
-  fs.copyFileSync(path.join(top, ...specFile.split('/')), copy);
-  helper.approveFixture(ctx, 'spec', [specFile]);
+  checkerRuns(medium);
+  const noPlayback = forgectl(['propose', 'spec'], top);
+  assert.strictEqual(noPlayback.status, 1, noPlayback.stdout);
+  assert.match(noPlayback.stdout, /^REFUSED P06: lint failed: [A-Za-z0-9, -]*\bL03\b/m, 'tier M: no proposal before the user confirmed the playback');
+  assert.match(ok(forgectl(['intake', 'confirm'], top), 'intake confirm').stdout, /^playback\s+confirmed, tier M$/m);
+  const spec = ok(forgectl(['propose', 'spec'], top), 'propose spec');
+  assert.match(spec.stdout, /^PROPOSAL spec {2}feature inv-export {2}tier M /m);
+  assert.match(spec.stdout, /^Checked by: spec-checker \(1 run\), attacker \(1 run\)$/m);
+  assert.match(userApproves(top, 'spec', 'p-user-spec-m').stdout, /Still locked: design, plan/);
   denied(hook('pre-write', writeInput(top, CODE_M)), 'code after the spec approval of tier M');
 
   const design = ok(forgectl(['propose', 'design'], top), 'propose design');
@@ -711,7 +718,141 @@ test('walk 18: a program of tier L: the gate product through the real CLI, then 
   WALKED.add('program record of tier L and its items');
 });
 
-test('walk 19: steps of the full walk that wait for a later build wave', (t) => {
+test('walk 19: the final verify of tier S: no run without a baseline, the done verdict names what is open, the finish gate does not propose', (t) => {
+  if (!slugS || !types(small).includes('task.green')) return t.skip('walk 11 did not finish the task');
+  env = childEnv(small);
+  const top = small.top;
+  const finals = () => store.events(helper.ctxFor(small, { env })).filter((event) => event.type === 'verify.recorded' && event.data.scope === 'final');
+
+  const early = forgectl(['verify', '--final'], top);
+  assert.strictEqual(early.status, 1, early.stdout + early.stderr);
+  assert.match(early.stdout + early.stderr, /the baseline is not fresh: no baseline is recorded\. Run: forgectl baseline run/);
+  assert.strictEqual(finals().length, 0, 'a refused start is not a verify run');
+
+  small.git(['add', 'docs']);
+  small.git(['commit', '-q', '-m', 'docs: spec']);
+  assert.match(ok(forgectl(['baseline', 'run'], top), 'baseline run').stdout, /^baseline at [0-9a-f]{7,} /);
+
+  const run = forgectl(['verify', '--final'], top);
+  assert.ok([0, 1].includes(run.status), run.stdout + run.stderr);
+  assert.doesNotMatch(run.stdout + run.stderr, /internal error/);
+  const lines = run.stdout.split(/\r?\n/).filter(Boolean);
+  const id = /^final verify \(run (r-\d+)\)/.exec(lines[0]);
+  assert.ok(id, run.stdout);
+  assert.match(lines[lines.length - 1], /^log: /);
+  assert.ok(lines.length <= 40, 'a verify prints at most 40 lines');
+  const recorded = finals();
+  assert.strictEqual(recorded.length, 1, 'one verify.recorded for the run');
+  assert.strictEqual(recorded[0].data.run, id[1]);
+  assert.strictEqual(recorded[0].data.ok, run.status === 0, 'the exit code and the stored verdict agree');
+  assert.strictEqual(/^RESULT: green\.$/m.test(run.stdout), run.status === 0, run.stdout);
+  if (run.status !== 0) assert.match(run.stdout, /^RESULT: (red|error) at step [a-z-]+\./m);
+  assert.doesNotMatch(run.stdout, /not verified \(forge stage \d\)/, 'no check is skipped by a build stage');
+
+  const state = ok(forgectl(['verify', '--status'], top), 'verify --status');
+  assert.match(state.stdout, new RegExp(`^final\\s+(green|red|error)\\s+${id[1]}\\s+current code$`, 'm'));
+  assert.match(state.stdout, /^not verified: \d+$/m);
+
+  assert.match(ok(forgectl(['targets'], top), 'targets').stdout, /All targets are local/);
+  const done = forgectl(['done'], top);
+  assert.strictEqual(done.status, 1, done.stdout + done.stderr);
+  assert.match(done.stdout, /^NOT DONE: \d+ of \d+ items open, \d+ not verified$/m);
+  assert.doesNotMatch(done.stdout, /targets\.scanned/, 'a green target scan is a proof for the done list');
+  assert.match(done.stdout, /^\s+\d+ review\s/m, 'the open review is named');
+  assert.doesNotMatch(done.stdout, /forge stage \d/);
+  assert.ok(types(small).includes('done.checked'));
+
+  const finish = forgectl(['propose', 'finish'], top);
+  assert.strictEqual(finish.status, 1, finish.stdout);
+  assert.match(finish.stdout, /^REFUSED P0\d: /m);
+  silent(hook('pre-skill-shell', skillInput(top, 'user', 'p-user-finish-s', 'finish')), 'the approve skill typed by the user');
+  assert.match(typedApprove(top, 'finish').stdout, /^FORGE REFUSED /, 'a typed approval without a proposal');
+  assert.match(ok(forgectl(['status'], top), 'status').stdout, /^gates: spec ok \| finish -$/m);
+  const pr = forgectl(['pr'], top);
+  assert.strictEqual(pr.status, 1, pr.stdout);
+  assert.match(pr.stdout + pr.stderr, /^pr: the gate finish is not approved\./m);
+  WALKED.add('verify and the done verdict');
+  return undefined;
+});
+
+test('walk 20: tier M: a milestone verify, and a rework makes its evidence stale and withdraws nothing that was approved', (t) => {
+  const toy = walk05.makeWalk({ files: { '.gitignore': '.dev/\nout/\n' } });
+  t.after(() => toy.cleanup());
+  walk05.tasksDone(toy, ['T-001', 'T-002', 'T-003'], 1);
+  helper.touchAlive(toy.repo);
+  env = Object.assign(childEnv(toy.repo), { CLAUDE_CODE_SESSION_ID: helper.SESSION });
+  const top = toy.top;
+  const events = (type) => store.events(helper.ctxFor(toy.repo, { env })).filter((event) => event.type === type);
+
+  assert.strictEqual(forgectl(['verify'], top).status, 2, 'verify needs a scope');
+  const first = forgectl(['verify', '--milestone', 'M1'], top);
+  assert.ok([0, 1].includes(first.status), first.stdout + first.stderr);
+  assert.match(first.stdout, /^M1 verify \(run r-0001\)/);
+  assert.match(first.stdout, /^ *\d+ check +ok +5 tests, 0 failed/m, 'the check line of the plan ran');
+  assert.doesNotMatch(first.stdout, /not verified \(forge stage \d\)/, 'no check is skipped by a build stage');
+  assert.strictEqual(events('verify.recorded').length, 1);
+  assert.strictEqual(events('verify.recorded')[0].data.ok, first.status === 0);
+  if (first.status === 0) assert.match(forgectl(['verify', '--milestone'], top).stdout, /^M1 verify: reused r-0001 /);
+
+  const done = forgectl(['done'], top);
+  assert.strictEqual(done.status, 1, done.stdout + done.stderr);
+  assert.match(done.stdout, /^\s+\d+ gates-approved\s+gate m1 is not approved/m);
+  const gate = forgectl(['propose', 'm1'], top);
+  assert.strictEqual(gate.status, 1, gate.stdout);
+  assert.match(gate.stdout, /^REFUSED P0\d: /m, 'no milestone proposal without the test guide');
+
+  const noReason = forgectl(['rework'], top);
+  assert.strictEqual(noReason.status, 1, noReason.stdout + noReason.stderr);
+  assert.match(noReason.stdout + noReason.stderr, /--reason is required/);
+  assert.strictEqual(events('rework.started').length, 0);
+  const runs = events('verify.recorded').length;
+  const rework = ok(forgectl(['rework', '--reason', 'the value is wrong'], top), 'rework');
+  assert.match(rework.stdout, /^M1 rework 1 recorded\. Evidence of M1 is stale\./);
+  assert.deepStrictEqual(events('rework.started').map((event) => [event.data.milestone, event.data.reason, event.data.count]), [[1, 'the value is wrong', 1]]);
+  assert.match(ok(forgectl(['verify', '--status'], top), 'verify --status').stdout, /^M1\s+(green|red|error)\s+r-\d+\s+stale$/m);
+  const status = ok(forgectl(['status'], top), 'status');
+  assert.match(status.stdout, /^evidence m1: none$/m);
+  assert.match(status.stdout, /^gates: spec ok \| design ok \| plan ok \| m1 - \| m2 - \| finish -$/m, 'the approved gates stay approved');
+  silent(hook('pre-write', writeInput(top, 'src/value.txt')), 'code stays open for the fix');
+
+  const again = forgectl(['verify', '--milestone', 'M1'], top);
+  assert.match(again.stdout, /^M1 verify \(run r-\d+\)/, 'a new run after the rework, never a reused one');
+  assert.strictEqual(events('verify.recorded').length, runs + 1);
+  assert.strictEqual(events('gate.approved').filter((event) => event.data.gate === 'm1').length, 0);
+  WALKED.add('rework after a failed verify');
+});
+
+test('walk 21: the finish gate with the real done list: open items stop the proposal, and nothing is approved or printed for a pull request', (t) => {
+  const w = makeFinishWorld({ tier: 'S', real: true });
+  t.after(() => w.repo.cleanup());
+  env = Object.assign(childEnv(w.repo), { CLAUDE_CODE_SESSION_ID: helper.SESSION });
+  const top = w.repo.top;
+  assert.match(ok(forgectl(['status'], top), 'status').stdout, /^phase: finish \| code: open \| hooks: alive$/m);
+  assert.match(ok(forgectl(['review-check', 'round'], top), 'review round').stdout, /^decision: READY$/m);
+  assert.match(ok(forgectl(['clean', '--check'], top), 'clean --check').stdout, /^check: clean /m);
+
+  const proposed = forgectl(['propose', 'finish'], top);
+  assert.strictEqual(proposed.status, 1, proposed.stdout);
+  assert.match(proposed.stdout, /^REFUSED P06: lint failed: [a-z, -]*\bdone\b/m);
+  const log = fs.readFileSync(/ Log: (.+)$/m.exec(proposed.stdout)[1].trim(), 'utf8');
+  assert.match(log, /^done: FAILED$/m);
+  assert.match(log, /^ {2}done: open: [a-z-]+ /m, 'the log names the open items');
+  for (const lint of ['review', 'findings', 'clean', 'committed', 'test-guide']) assert.match(log, new RegExp(`^${lint}: ok$`, 'm'), lint);
+  assert.doesNotMatch(log, /forge stage \d/);
+
+  silent(hook('pre-skill-shell', skillInput(top, 'user', 'p-user-finish', 'finish')), 'the approve skill typed by the user');
+  assert.match(typedApprove(top, 'finish').stdout, /^FORGE REFUSED /, 'a typed approval without a proposal');
+  const pr = forgectl(['pr'], top);
+  assert.strictEqual(pr.status, 1, pr.stdout);
+  assert.match(pr.stdout + pr.stderr, /^pr: the gate finish is not approved\./m);
+  const seen = types(w.repo);
+  assert.strictEqual(seen.filter((type) => type === 'gate.approved').length, 1, 'only the fixture approval of the spec: ' + seen.join(','));
+  assert.match(ok(forgectl(['status'], top), 'status').stdout, /^gates: spec ok \| finish -$/m);
+  assert.strictEqual(w.repo.git(['status', '--porcelain']), '', 'the gate wrote no file into the repository');
+  WALKED.add('finish gate and the report');
+});
+
+test('walk 22: steps of the full walk that wait for a later build wave', (t) => {
   const waiting = LATER.filter((item) => !has(item[1]));
   const open = LATER.filter((item) => has(item[1]) && !WALKED.has(item[0]));
   for (const item of waiting) t.diagnostic(`not built yet (${item[2]}): ${item[0]}`);

@@ -261,13 +261,13 @@ test('stacklint: readExceptions and readTools', () => {
   assert.equal(stacklint.RULES.length, 14);
 });
 
-test('stacklint: the verify step of area 05 runs the real module; tier S checks only files changed since the base', (t) => {
+test('stacklint: run(ctx, { scope, changed }) as the verify step of area 05 calls it; a base limits the check to changed files', (t) => {
   const steps = require('../scripts/lib/steps');
-  const call = (ctx, tier) => steps.mapResult('stacklint', steps.ADAPTERS.stacklint.call(stacklint, ctx, { scope: 'milestone', tier }));
+  const call = (ctx, changed) => steps.mapResult('stacklint', stacklint.run(ctx, { scope: 'milestone', changed }));
   const repo = repoWith('bad');
   t.after(() => repo.cleanup());
   const small = armFixture(repo, { tier: 'S' });
-  const first = call(small, 'S');
+  const first = call(small, true);
   assert.equal(first.status, 'green', JSON.stringify(first));
   const event = store.lastEvent(small, 'stacklint.run').data;
   assert.deepEqual([event.ok, event.result, event.scope, event.fail], [true, 'green', 'milestone', 0]);
@@ -276,7 +276,7 @@ test('stacklint: the verify step of area 05 runs the real module; tier S checks 
   assert.equal(record.since, small.feature.control.base.sha);
 
   repo.write('compose.yaml', repo.read('compose.yaml') + '\n');
-  const second = call(small, 'S');
+  const second = call(small, small.feature.control.base.sha);
   assert.equal(second.status, 'red');
   assert.ok(second.reasons.includes('SL02 compose.yaml:8 port published on 0.0.0.0 (no host IP) (db)'), second.reasons.join(' | '));
   assert.equal(JSON.parse(fs.readFileSync(path.join(small.feature.dir, ...store.lastEvent(small, 'stacklint.run').data.record.split('/')), 'utf8')).files, 1);
@@ -284,12 +284,12 @@ test('stacklint: the verify step of area 05 runs the real module; tier S checks 
   const other = repoWith('bad');
   t.after(() => other.cleanup());
   const medium = armFixture(other);
-  const all = call(medium, 'M');
+  const all = call(medium, null);
   assert.equal(all.status, 'red');
   assert.equal(store.lastEvent(medium, 'stacklint.run').data.scope, 'milestone');
   assert.ok(all.reasons.length > 1);
 
   const good = repoWith('good');
   t.after(() => good.cleanup());
-  assert.equal(call(armFixture(good), 'M').status, 'green');
+  assert.equal(call(armFixture(good), false).status, 'green');
 });

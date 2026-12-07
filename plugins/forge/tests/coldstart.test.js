@@ -400,7 +400,7 @@ test('coldstart: the stack of the working checkout stays intact', async (t) => {
   assert.equal((await launcher.runVerb(repo.top, 'down', { env: opts.env, timeoutMs: 30000 })).code, 0);
 });
 
-test('coldstart: the verify step of area 05 runs the real module and reads green, red and skipped', async (t) => {
+test('coldstart: steps.mapResult of area 05 reads a green, a red and a skipped record', async (t) => {
   const steps = require('../scripts/lib/steps');
   const { repo, ctx } = makeToy();
   t.after(() => repo.cleanup());
@@ -418,6 +418,9 @@ test('coldstart: the verify step of area 05 runs the real module and reads green
 
   const none = makeRepo({ files: { 'readme.txt': 'x\n' } });
   t.after(() => none.cleanup());
-  const skipped = steps.mapResult('coldstart', await steps.ADAPTERS.coldstart.call(coldstart, armFixture(none, { tier: 'S' }), {}));
+  const noneCtx = armFixture(none, { tier: 'S' });
+  await assert.rejects(coldstart.runColdstart(noneCtx, { mode: 'full' }), { code: 'ECOLDREFUSED', message: coldstart.MESSAGES.noLauncher });
+  const skipped = steps.mapResult('coldstart', await coldstart.runColdstart(noneCtx, { mode: 'full', ifNeeded: true }));
   assert.equal(skipped.status, 'skipped');
+  assert.ok(skipped.notVerified.some((text) => text.includes('no launcher')), skipped.notVerified.join(' | '));
 });

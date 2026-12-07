@@ -162,6 +162,21 @@ test('finalreport: doneOpen is null without the module and drops the approval of
   assert.strictEqual(report.doneOpen(w.ctx), null);
 });
 
+test('finalreport: doneOpen adds the cold start when the done list calls it proven and the record is not good', () => {
+  const w = world();
+  const row = { id: 6, key: 'cold-start', mode: 'yes', state: 'proven' };
+  report.deps.done = { verdict: () => ({ open: [] }), items: () => [row] };
+  report.deps.coldstart = { coldstartVerdict: (ctx, tree) => (tree === w.tree ? { ok: false, reason: 'level dropped from 2 to 1' } : { ok: true }) };
+  assert.deepStrictEqual(report.doneOpen(w.ctx), [{ id: 'cold-start', text: 'level dropped from 2 to 1' }]);
+  report.deps.coldstart = { coldstartVerdict: () => ({ ok: true, reason: 'cold start is green' }) };
+  assert.deepStrictEqual(report.doneOpen(w.ctx), []);
+  report.deps.coldstart = { coldstartVerdict: () => ({ ok: false, reason: 'cold start is red: up' }) };
+  row.state = 'not-verified';
+  assert.deepStrictEqual(report.doneOpen(w.ctx), [], 'an item that is not asked for here is not checked');
+  report.deps.done = { verdict: () => ({ open: [] }), items: () => [] };
+  assert.deepStrictEqual(report.doneOpen(w.ctx), [], 'tier S without the item');
+});
+
 test('finalreport: no feature throws ENOFEATURE', () => {
   assert.throws(() => report.summary({ feature: null }), { code: 'ENOFEATURE' });
 });

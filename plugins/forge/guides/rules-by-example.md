@@ -15,14 +15,14 @@ A business rule is proven by rows, not by prose. Each row becomes one test with 
    - Every combination of partitions has exactly one result. `*` means any partition.
    - Every finite bound of a range has a row with that exact value.
    - Kinds: `normal`, `edge`, `abuse`. Row ids `BR-nnn.1` to `BR-nnn.89`. At most 16 rows: split the rule if it needs more.
-   - A rule tagged `money` needs one line `property BR-nnn.90: <what must always hold>` (ids .90 to .99).
+   - A rule tagged `money` should have one line `property BR-nnn.90: <what must always hold>` (ids .90 to .99). Without it the lint prints a warning, not an error.
 5. State table rules:
    - `field:`, `states:` with exactly one `(initial)`, final states marked `(final)`, `events:`, one table.
    - Every state can be reached. A state without an exit is `(final)`.
    - A pair of state and event is listed once, or twice when both rows have a guard.
    - Do not list every rejected pair. The export adds each missing pair as a `REJECT` row with an id from `BR-nnn.101`.
 6. Run `forgectl rules lint`. Fix until the first line ends with `GREEN`. A value you do not know is a question for the user, never a guess.
-7. Abuse cases. The last line of the lint output names the categories that the tags select. Each needs an `AB-nnn` row or a line `n/a: <category> (reason of 3 words or more)`.
+7. Abuse cases. The last line of the lint output names the categories that the tags select. Each tag of a new or changed rule needs one `AB-nnn` row of a category of that tag, or a line `n/a: <category> (reason of 3 words or more)`. A rule that is only `relied on` in "Rule changes" needs no row and no table.
    - Run `forgectl brief attacker --gate spec` and start `forge:attacker` with the printed prompt, in the same message as `forge:spec-checker`. They do not see each other.
    - Merge its rows as `AB-nnn`. The actor is `user`, `careless-user`, `insider` or `competitor`.
    - Each row ends as an `R-` or `AC-` of this spec, a rule row id, or `risk D-nnn` with a decision that the user answered.

@@ -8,6 +8,7 @@ const taskloop = require('../lib/taskloop');
 
 const MAX_LINES = 120;
 const LINE_CHARS = 240;
+const MAX_WAVE_LINES = 8;
 const CAPS = { covers: 30, design: 30, rules: 25 };
 const HEADINGS = ['Covers', 'Design', 'Rules', 'Files', 'Tests first', 'Commands'];
 
@@ -117,6 +118,19 @@ function outputBlock(ctx, role) {
 
 // #endregion
 
+/** The lines of an open wave for this task, from area 06. No wave, or the module is not installed: no line. */
+function waveLines(ctx, id) {
+  let wavestore;
+  try {
+    wavestore = require('../lib/wavestore');
+  } catch (err) {
+    if (err.code !== 'MODULE_NOT_FOUND') throw err;
+    return [];
+  }
+  const lines = typeof wavestore.cardLines === 'function' ? wavestore.cardLines(ctx, id) : [];
+  return (Array.isArray(lines) ? lines : []).slice(0, MAX_WAVE_LINES).map(String);
+}
+
 function heldTests(ctx, id) {
   const held = taskloop.state(ctx).held;
   return Object.keys(held).flatMap((key) => held[key]).filter((item) => item && item.task === id).map((item) => item.path);
@@ -171,6 +185,7 @@ function build(ctx, args) {
         ...(card.files.length > 0 ? card.files.slice(0, 20).map((glob) => `- ${glob}`) : ['- (the card names no files)']),
         'Edit only these files, and the test files of this task. A needed file that is not listed: stop and return NEEDS_CONTEXT.',
         'Never edit a frozen test. A wrong test: report it, do not change it.',
+        ...waveLines(ctx, id),
       ],
       output: [
         `### ${commands}`,

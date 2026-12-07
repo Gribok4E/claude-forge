@@ -134,6 +134,12 @@ function makeWalk(options) {
   fs.writeFileSync(spec, opts.spec || loop.SPEC.split('## Rules by example')[0]);
   approveFixture(ctx, 'spec', [docRel(ctx, 'spec.md')]);
   approveFixture(ctx, 'design', [docRel(ctx, 'design.md')]);
+  for (const gate of ['spec', 'design']) {
+    const rel = docRel(ctx, gate + '.md');
+    const copy = path.join(ctx.feature.paths.approved, gate, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.copyFileSync(path.join(toy.top, ...rel.split('/')), copy);
+  }
   approveFixture(ctx, 'plan', [docRel(ctx, 'plan.md')], { milestones: 2 });
   ctx.reload();
   baselineLib.write(ctx, baselineLib.emptyRecord(ctx.feature.control.base.sha));

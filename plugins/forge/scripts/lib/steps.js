@@ -106,9 +106,10 @@ const ADAPTERS = {
     owner: '08', lib: 'lesson-checks', stage: 2, repoCode: false,
     call: (mod, ctx) => {
       const r = mod.run(ctx, {});
-      const line = (hit) => `${hit.id} ${hit.level} ${hit.file}:${hit.line} ${hit.text}`;
+      const line = (hit) => `${hit.id} ${hit.file}:${hit.line} ${hit.text}`;
       const hits = r.hits || [];
-      return { ok: !r.blocked, problems: hits.filter((hit) => hit.level === 'block').map(line), hitLines: texts(hits.map(line)).slice(0, MAX_HIT_LINES), hits: hits.length, ran: r.ran };
+      const hitLines = texts(hits.map((hit) => `${hit.level} ${line(hit)}`)).slice(0, MAX_HIT_LINES);
+      return { ok: !r.blocked, problems: hits.filter((hit) => hit.level === 'block').map(line), hitLines, hits: hits.length, ran: r.ran };
     },
   },
   diffcheck: {
@@ -259,6 +260,19 @@ function attackEnv(ctx, env) {
   return { ok: found.ok === true, env: found.env || {}, problems: texts(found.problems) };
 }
 
+/** After the first line that ran: the launcher of area 09a lists the .dev folder for the cleanup. Once per run; never fails the line. */
+function noteDevFolder(ctx, env) {
+  if (!env.lineState || env.lineState.devNoted) return;
+  env.lineState.devNoted = true;
+  const launcher = load(env.modules, 'launcher');
+  if (!launcher || typeof launcher.noteDevFolder !== 'function') return;
+  try {
+    launcher.noteDevFolder(ctx);
+  } catch (err) {
+    env.lineState.devNoted = false;
+  }
+}
+
 async function runLine(ctx, step, env) {
   let runEnv = env.runEnv;
   if (step.attack) {
@@ -275,6 +289,7 @@ async function runLine(ctx, step, env) {
   });
   const out = { exit: r.exit, seconds: r.seconds, reasons: [], failed: [] };
   if (r.exit === 124 || r.exit === 127) return Object.assign(out, { status: 'error', reasons: [cut(r.error || `exit ${r.exit}`, TEXT_CHARS)] });
+  noteDevFolder(ctx, env);
   const files = env.run.keep(step.id, runner.collectResults(env.contract, { cwd: env.cwd, resultsDir, sinceMs: r.startedMs }));
   if (env.lineState) env.lineState.files += files.length;
   if (files.length === 0) {

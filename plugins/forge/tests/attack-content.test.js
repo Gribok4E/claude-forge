@@ -128,4 +128,17 @@ test('guides: the two guides of this group name their commands, files and limits
     assert.ok(guide.includes(part), part);
   }
   for (const mode of ['paper']) assert.ok(brief.MODES.includes(mode) && guide.includes('`' + mode + '`'));
+  assert.ok(guide.includes('Run `forgectl brief attacker` and start `forge:attacker` with the printed text'));
+});
+
+test('guide attack: the paper attack command of the guide works on a branch with no feature (real CLI)', (t) => {
+  const { spawnSync } = require('node:child_process');
+  const { makeRepo } = require('./helpers/repo');
+  require('./helpers/store').isolateGit();
+  const repo = makeRepo({ files: { 'README.md': 'x\n' } });
+  t.after(() => repo.cleanup());
+  const run = spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'cli.js'), 'brief', 'attacker'], { cwd: repo.top, encoding: 'utf8' });
+  assert.strictEqual(run.status, 0, run.stderr);
+  assert.match(run.stdout, /^brief attacker-paper \| \d+ lines \| not stored \(no feature\)\n/);
+  assert.match(run.stdout, /Role: attacker\. Mode: paper\./);
 });

@@ -47,7 +47,7 @@ test('done: not-done, ready, done on the walk fixture; a code change makes it no
   const quiet = await runDone(toy, ['--quiet']);
   assert.deepStrictEqual([quiet.code, quiet.lines.length], [1, 1]);
   assert.strictEqual(checked(toy).length, 1);
-  assert.match(done.stopLine(ctxFor(toy.repo)), /^forge: NOT DONE: [a-z-]+: .+; \d+ more\. forgectl done$/);
+  assert.match(done.stopLine(ctxFor(toy.repo), { stage: 1 }), /^forge: NOT DONE: [a-z-]+: .+; \d+ more\. forgectl done$/);
 
   walk.tasksDone(toy, ['T-004'], 2);
   walk.approveGate(toy, 'm1');
@@ -58,7 +58,12 @@ test('done: not-done, ready, done on the walk fixture; a code change makes it no
   assert.strictEqual(ready.code, 0, ready.lines.join('\n'));
   assert.match(ready.lines[0], /^READY: (\d+) of \1 items proven for the current code, \d+ not verified\. The user decides: \/forge:approve finish$/);
   assert.deepStrictEqual(checked(toy).map((event) => event.data.state), ['not-done', 'ready']);
-  assert.match(done.stopLine(ctxFor(toy.repo)), /^forge: READY: 0 open, \d+ not verified\. forgectl done$/);
+  assert.match(done.stopLine(ctxFor(toy.repo), { stage: 1 }), /^forge: READY: 0 open, \d+ not verified\. forgectl done$/);
+  assert.match(done.stopLine(ctxFor(toy.repo)), /^forge: NOT DONE: red-before-green: no diffcheck\.run; \d+ more\. forgectl done$/, 'the built plugin asks for the proofs of every stage');
+  const real = done.verdict(ctxFor(toy.repo));
+  assert.strictEqual(real.state, 'not-done');
+  assert.ok(real.open.every((row) => !/forge stage/.test(row.text)), 'no item is skipped by a stage');
+  for (const key of ['coverage-and-faults', 'cold-start', 'review']) assert.ok(real.open.some((row) => row.key === key), key);
   assert.ok(done.verdict(ctxFor(toy.repo), { stage: 1 }).notVerified >= 3);
 
   walk.approveGate(toy, 'finish');
@@ -90,4 +95,20 @@ test('done: the stop line is null before the plan approval; usage; a later stage
   assert.strictEqual(done.verdict(ctxFor(toy.repo), { stage: 1 }).open.some((item) => item.key === 'cold-start'), false);
   assert.strictEqual(typeof command.verdict, 'function');
   assert.strictEqual(typeof command.stopLine, 'function');
+});
+
+test('done: the options of the done list carry the UI fact and the built stage', () => {
+  const toy = make();
+  const ctx = ctxFor(toy.repo);
+  assert.strictEqual(done.facts(ctx)['has-ui'], false);
+  const opts = done.options(ctx, 'm1');
+  assert.strictEqual(opts.stage, require('../scripts/lib/catalogue').pluginStage(ctx.pluginRoot));
+  assert.strictEqual(opts.stage, 4, 'the built plugin has every stage');
+  assert.strictEqual(opts.facts['has-ui'], false);
+  const keys = (stage) => done.items(ctx, 'm1', { stage }).map((row) => [row.key, row.state]);
+  assert.ok(!keys(4).some(([key]) => key === 'ui-parity'), 'no UI item without a UI');
+  ctx.feature.control.ui = true;
+  assert.strictEqual(done.facts(ctx)['has-ui'], true);
+  assert.deepStrictEqual(keys(4).filter(([key]) => key.startsWith('ui-')), [['ui-parity', 'open'], ['ui-sabotage', 'open']]);
+  assert.deepStrictEqual(keys(2).filter(([key]) => key.startsWith('ui-')), [['ui-parity', 'not-verified'], ['ui-sabotage', 'not-verified']]);
 });

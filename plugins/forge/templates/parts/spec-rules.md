@@ -2,7 +2,7 @@
 
 <!-- One block per BR- that the feature touches. The ids below are examples: replace them. Run "forgectl rules lint" after each change. -->
 <!-- Types: enum, bool, range(step). "*" means any partition. Kinds: normal, edge, abuse. Row ids .1 to .89, at most 16 rows. -->
-<!-- Every combination has one result. Every range bound has a row. A rule tagged money needs a property line (ids .90 to .99). -->
+<!-- Every combination has one result. Every range bound has a row. A rule tagged money should have a property line (ids .90 to .99). -->
 
 no table: BR-003 (a fact without conditions)
 
@@ -41,7 +41,7 @@ events: send, close
 
 ## Abuse cases
 
-<!-- "forgectl rules lint" prints the categories that need a row. Actors: user, careless-user, insider, competitor. -->
+<!-- "forgectl rules lint" prints the categories of the tags. Each tag needs one row or one n/a line. Actors: user, careless-user, insider, competitor. -->
 <!-- "ends as" is an R- or AC- of this spec, a rule row id, or "risk D-nnn" with an answered decision. -->
 
 | id | category | actor | case | touches | ends as |

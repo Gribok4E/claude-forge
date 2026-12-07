@@ -112,7 +112,7 @@ const FILES = {
   dev: DEV,
   'dev.cmd': DEV_CMD,
   'src/value.txt': 'ok\n',
-  '.gitignore': 'out/\n',
+  '.gitignore': 'out/\n.dev/\n',
 };
 
 /** Result files of one fixture folder: [{ path, format }]. */

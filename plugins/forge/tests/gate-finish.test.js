@@ -8,7 +8,7 @@ const report = require('../scripts/lib/finalreport');
 const propose = require('../scripts/commands/propose');
 const approve = require('../scripts/typed/approve');
 const gate = require('../scripts/gates/finish');
-const { makeFinishWorld, clearFakes, finding, guideText } = require('./fixtures/07-finish-review-git-cleanup/finish-world');
+const { makeFinishWorld, clearFakes, finding, guideText, proveDone } = require('./fixtures/07-finish-review-git-cleanup/finish-world');
 
 isolateGit();
 
@@ -103,6 +103,15 @@ test('gate finish: lint findings is red for a finding without an end and for a m
   const missing = (await runLints(bare.ctx)).findings;
   assert.strictEqual(missing.ok, false);
   assert.match(missing.lines[0], /^practice P-[a-z-]+ is missing\.$/);
+  assert.strictEqual(missing.lines.length, 9, 'the real quality module: the diff holds code, so every practice needs a row');
+
+  report.deps.quality = { touchedPractices: (ctx, options) => (options.scope === 'final' ? ['P-input'] : null) };
+  assert.deepStrictEqual((await runLints(bare.ctx)).findings, { ok: false, lines: ['practice P-input is missing.'] });
+  report.deps.quality = { touchedPractices: () => [] };
+  assert.deepStrictEqual((await runLints(bare.ctx)).findings, OK);
+  report.deps.quality = { touchedPractices: () => { throw new Error('no range'); } };
+  assert.strictEqual((await runLints(bare.ctx)).findings.ok, false);
+  delete report.deps.quality;
 });
 
 test('gate finish: lint fix is red when a fixed finding of the open fix names no missed check', async () => {
@@ -235,7 +244,13 @@ test('gate finish: an open fix asks for a review round and a retro of the fix', 
 test('gate finish: tier S with the real modules: propose, typed approval, the control folder is shrunk', async () => {
   clearFakes();
   const w = world({ tier: 'S', real: true });
-  report.deps.done = null;
+  const open = (await runLints(w.fresh())).done;
+  assert.strictEqual(open.ok, false);
+  assert.strictEqual(open.warn, undefined);
+  assert.strictEqual(open.lines[0], 'done: open: ac-tests no trace.run');
+  assert.ok(open.lines.every((line) => !/gates-approved|workspace-clean|forge stage/.test(line)), open.lines.join('\n'));
+  proveDone(w.ctx, w.tree);
+  assert.deepStrictEqual((await runLints(w.fresh())).done, OK);
   const lines = [];
   const cli = w.fresh({ origin: 'cli', command: 'propose', stream: { write(text) { lines.push(String(text)); return true; } } });
   const code = await propose.runWith(cli, ['finish'], null);
@@ -254,4 +269,22 @@ test('gate finish: tier S with the real modules: propose, typed approval, the co
   const left = fs.readdirSync(after.feature.dir).sort();
   assert.ok(left.includes('control.json') && left.includes('ledger.jsonl'), left.join(','));
   assert.ok(left.every((name) => ['control.json', 'ledger.jsonl', 'lock', 'pr.md'].includes(name)), left.join(','));
+});
+
+test('gate finish: tier M with the real modules: every lint is green; the cold start needs its record, not only the event', async () => {
+  clearFakes();
+  const w = world({ real: true });
+  proveDone(w.ctx, w.tree, { coldRecord: false });
+  const first = (await runLints(w.fresh())).done;
+  assert.deepStrictEqual(first, { ok: false, lines: ['done: open: cold-start no cold start record for this code', 'Run forgectl done for the list.'] });
+  assert.match(report.summary(w.fresh()).what[0], /: no$/);
+
+  proveDone(w.ctx, w.tree);
+  const ctx = w.fresh();
+  const result = await runLints(ctx);
+  for (const name of Object.keys(result)) assert.deepStrictEqual(result[name], OK, `${name}: ${JSON.stringify(result[name])}`);
+  assert.deepStrictEqual(gate.canApprove(ctx), { ok: true, reason: '' });
+  const summary = report.summary(ctx);
+  assert.strictEqual(summary.what[0], 'Ready for a pull request: yes');
+  assert.ok(summary.notVerified.every((line) => !/forge stage \d/.test(line)), summary.notVerified.join('\n'));
 });

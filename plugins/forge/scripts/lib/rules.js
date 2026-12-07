@@ -720,24 +720,24 @@ function problemText(error) {
 }
 
 /**
- * The lint of a gate module: gateLint(ctx, 'spec' | 'design') -> { ok, problems: [string], errors }.
+ * The lint of a gate module: gateLint(ctx, 'spec' | 'design') -> { ok, problems: [string], errors, warnings: [string] }. A warning is not red.
  * Gate design adds the "Security" tables of design.md. It reads the working documents and appends no event.
  */
 function gateLint(ctx, gate) {
   const name = gate === 'design' ? 'design' : 'spec';
   const docs = ctx.feature.docsRel;
-  if (name === 'design' && ctx.feature.control.tier === 'S') return { ok: true, problems: [], errors: [] };
+  if (name === 'design' && ctx.feature.control.tier === 'S') return { ok: true, problems: [], errors: [], warnings: [] };
   const result = lintFeature(ctx, {});
-  if (result === null) return { ok: false, problems: [`${docs}/spec.md does not exist`], errors: [] };
+  if (result === null) return { ok: false, problems: [`${docs}/spec.md does not exist`], errors: [], warnings: [] };
   const errors = result.errors.slice();
   if (result.domainMissing && result.touched.length > 0) errors.push({ id: result.domainRel, line: 0, msg: 'is missing. Every BR- needs a line there with its tags' });
   if (name === 'design') {
     const text = readOrNull(path.join(ctx.feature.docsAbs, 'design.md'));
-    if (text === null) return { ok: false, problems: [`${docs}/design.md does not exist`], errors };
+    if (text === null) return { ok: false, problems: [`${docs}/design.md does not exist`], errors, warnings: result.warnings.map(problemText) };
     const options = { specLint: result, tier: ctx.feature.control.tier, architectureText: architectureText(ctx) };
     for (const item of require('./threat').lintSecurity(text, options)) errors.push({ id: item.table, line: item.line, msg: item.msg });
   }
-  return { ok: errors.length === 0, problems: errors.map(problemText), errors };
+  return { ok: errors.length === 0, problems: errors.map(problemText), errors, warnings: result.warnings.map(problemText) };
 }
 
 /** The working architecture.md of the program of the feature, or null (no program, no file). */
@@ -822,6 +822,30 @@ function sensitive(ctx) {
   const newRoutes = event && event.data && Array.isArray(event.data.newSince) ? event.data.newSince.length : 0;
   const wanted = sensitiveTags(ctx);
   return { sensitive: tags.some((tag) => wanted.includes(tag)) || newRoutes > 0, tags, newRoutes };
+}
+
+/**
+ * The done list facts that this area knows: doneFacts(ctx) -> { sensitive?, 'has-matrix'? } (booleans).
+ * @remarks A fact that cannot be read is left out, so its item stays in the list. The matrix is read from the approved design, else from the working design.
+ */
+function doneFacts(ctx) {
+  const out = {};
+  try {
+    out.sensitive = sensitive(ctx).sensitive;
+  } catch (err) {
+    delete out.sensitive;
+  }
+  if (ctx.feature.control.tier === 'S') {
+    out['has-matrix'] = false;
+    return out;
+  }
+  try {
+    const text = approvedText(ctx, 'design', designRel(ctx)) || readOrNull(path.join(ctx.feature.docsAbs, 'design.md'));
+    if (text !== null) out['has-matrix'] = require('./threat').matrix(text).operations.length > 0;
+  } catch (err) {
+    delete out['has-matrix'];
+  }
+  return out;
 }
 
 // #endregion
@@ -1017,11 +1041,13 @@ function routesRun(ctx, options) {
     if (dumpText === null) return refused([`rules routes: ${dump.rel} not found. Start the product and let its route dump test write the file.`]);
     return routesBaseline(ctx, threat, dump, dumpText);
   }
-  if (ctx.feature.control.tier === 'S') return { ok: true, skipped: true, lines: ['rules routes: no design.md in tier S. Nothing to compare.'], problems: [] };
+  if (ctx.feature.control.tier === 'S') return { ok: true, skipped: true, reason: 'no design.md in tier S', lines: ['rules routes: no design.md in tier S. Nothing to compare.'], problems: [] };
   const designText = approvedText(ctx, 'design', designRel(ctx));
   if (designText === null) return refused(['rules routes: the design gate is not approved. The matrix comes from the approved design.']);
   const matrix = threat.matrix(designText);
-  if (matrix.operations.length === 0) return { ok: true, skipped: true, lines: ['rules routes: the approved design has no authorization matrix. Nothing to compare.'], problems: [] };
+  if (matrix.operations.length === 0) {
+    return { ok: true, skipped: true, reason: 'the approved design has no authorization matrix', lines: ['rules routes: the approved design has no authorization matrix. Nothing to compare.'], problems: [] };
+  }
   if (dumpText === null) return refused([`rules routes: ${dump.rel} not found. The attack suite writes it; run the milestone verify first.`]);
   const milestone = milestoneOf(ctx);
   const seen = readSeen(ctx);
@@ -1046,6 +1072,6 @@ function routesCheck(ctx) {
 // #endregion
 
 module.exports = {
-  lint, gateLint, exportRules, requiredIds, requiredRows, gateSummary, sensitive, lintFeature, architectureText, exportRun, exportCheck, routesRun, routesCheck,
+  lint, gateLint, exportRules, requiredIds, requiredRows, gateSummary, sensitive, doneFacts, lintFeature, architectureText, exportRun, exportCheck, routesRun, routesCheck,
   section, tables, linesOf, CATEGORIES, ACTORS, MAX_ROWS, MAX_CASES,
 };

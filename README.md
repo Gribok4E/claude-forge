@@ -30,7 +30,7 @@ HTTPS needs a stored credential. SSH needs a key in the agent.
 Install a tag, with the full URL (not `owner/repo`):
 
 ```
-claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v0.1.0
+claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.0.0
 claude plugin install forge@forge
 ```
 
@@ -72,10 +72,10 @@ You type every command. Claude cannot start one.
 | `/forge:status` | Prints the phase, the open gate and the next step. |
 | `/forge:doctor` | Checks this machine and the install. |
 | `/forge:lessons` | Lists your lessons. You accept or retire each one. |
-| `/forge:quick <text>` | A small change with no documents and no gate. From 0.2.0. |
-| `/forge:review` | Reviews the whole branch. From 0.2.0. |
-| `/forge:attack` | Runs the attacker against the business rules. From 0.2.0. |
-| `/forge:fix <text>` | Handles a bug that escaped, a review comment or a CI failure. From 0.2.0. |
+| `/forge:quick <text>` | A small change with no documents and no gate. |
+| `/forge:review` | Reviews the whole branch. |
+| `/forge:attack` | Runs the attacker against the business rules. |
+| `/forge:fix <text>` | Handles a bug that escaped, a review comment or a CI failure. |
 
 ## What runs in every project
 
@@ -177,12 +177,15 @@ Run `forgectl doctor --report` and paste the output. Home paths, names, e-mail a
 
 ## Changes
 
-### 0.1.0
+### 1.0.0
 
-First release: the core loop.
+First release.
 
 - `hooks/`: the gate for edits, the shell guard, the proof of a typed command, the resume card, the role rules for subagents.
-- `scripts/`: the `forgectl` CLI, the control folder with the ledger, typed approval, proposals, status and next, doctor, the data-target check.
+- `scripts/`, core loop: the `forgectl` CLI, the control folder with the ledger, typed approval, proposals, status and next, doctor, the data-target check, the task loop, verify, the done list, the finish gate with the report and the pull request text.
+- `scripts/`, hardening: quick changes, review rounds, the attacker, fixes, lessons, the quality and start-up checks.
+- `scripts/`, screens: the gates `ui-kit` and `ui-flows` with the browser checks.
+- `scripts/`, scale: waves of parallel builders, deep mode, programs of tier L.
 
 ## Licence
 

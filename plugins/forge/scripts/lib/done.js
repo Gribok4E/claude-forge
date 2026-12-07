@@ -128,13 +128,13 @@ function headLine(result) {
 }
 
 /**
- * One line for the Stop hook, or null before the plan approval and on any error: stopLine(ctx) -> string | null.
+ * One line for the Stop hook, or null before the plan approval and on any error: stopLine(ctx, { stage, modules }) -> string | null.
  * @remarks It never blocks and never throws.
  */
-function stopLine(ctx) {
+function stopLine(ctx, given) {
   try {
     if (!ctx || !ctx.feature || !AFTER_PLAN.has(ctx.state().phase)) return null;
-    const result = verdict(ctx);
+    const result = verdict(ctx, given);
     const name = STATES[result.state];
     if (result.open.length === 0) return `forge: ${name}: 0 open, ${result.notVerified} not verified. forgectl done`;
     const first = result.open[0];

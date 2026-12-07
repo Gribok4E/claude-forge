@@ -24,6 +24,9 @@ const COMMANDS = {
   'nothing-weakened': 'forgectl diffcheck --milestone',
 };
 
+/** Test seam: { stage, modules } replace the built stage and the libraries of other areas in the done-list check. */
+const deps = {};
+
 function cut(text, max) {
   const one = String(text === undefined || text === null ? '' : text).replace(/\s+/g, ' ').trim();
   return one.length > max ? one.slice(0, max - 3) + '...' : one;
@@ -78,14 +81,27 @@ function evidenceCheck(ctx, n) {
 function standardsCheck(ctx, n, options) {
   let rows;
   try {
-    rows = done.items(ctx, 'm' + n, options);
+    rows = done.items(ctx, 'm' + n, options || deps);
   } catch (err) {
     if (err.code !== 'EDONELIST') throw err;
     return { ok: false, lines: [`standards: ${err.message}`] };
   }
   const bad = rows.filter((row) => row.mode !== 'report' && (row.state === 'open' || row.state === 'stale'));
   const lines = bad.map((row) => `${row.key}: ${row.state}${row.reason ? ` (${cut(row.reason, 80)})` : ''}. Run: ${COMMANDS[row.key] || `forgectl verify --milestone M${n}`}`);
-  return { ok: bad.length === 0, lines };
+  const cold = coldStartLine(ctx, rows, options || deps);
+  if (cold) lines.push(cold);
+  return { ok: lines.length === 0, lines };
+}
+
+/** A cold start event alone is no proof: the record of area 09a must be green, not dirty and not below the stored level. The line, or null. */
+function coldStartLine(ctx, rows, options) {
+  const row = rows.find((item) => item.key === 'cold-start');
+  if (!row || row.mode === 'report' || row.state !== 'proven') return null;
+  const modules = options && options.modules;
+  const coldstart = modules && Object.prototype.hasOwnProperty.call(modules, 'coldstart') ? modules.coldstart : parts.optionalLib(ctx, 'coldstart');
+  if (!coldstart || typeof coldstart.coldstartVerdict !== 'function') return null;
+  const verdict = coldstart.coldstartVerdict(ctx, ctx.live.tree()) || {};
+  return verdict.ok === true ? null : `cold-start: ${cut(verdict.reason || 'no green cold start record for this code', 80)}. Run: ${COMMANDS['cold-start']}`;
 }
 
 function guideCheck(ctx, n) {
@@ -271,6 +287,7 @@ module.exports = {
     return { ok: reasons.length === 0, reason: reasons.slice(0, 4).join('; ') };
   },
 
+  deps,
   evidenceCheck,
   standardsCheck,
   guideCheck,

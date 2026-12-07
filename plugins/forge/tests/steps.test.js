@@ -121,7 +121,7 @@ test('steps: the adapters give the argument shapes and read the result shapes of
 
   const lessons = await run('lessons', { 'lesson-checks': { run: (c, o) => { seen.lessons = o; return { ran: 2, blocked: true, broken: [], hits: [{ id: 'L-003', level: 'block', file: 'src/a.js', line: 7, text: 'no raw sql' }, { id: 'L-004', level: 'warn', file: 'src/b.js', line: 1, text: 'name it' }] }; } } });
   assert.deepStrictEqual(seen.lessons, {});
-  assert.deepStrictEqual([lessons.status, lessons.reasons, lessons.hitLines, lessons.data.hits], ['red', ['L-003 block src/a.js:7 no raw sql'], ['L-003 block src/a.js:7 no raw sql', 'L-004 warn src/b.js:1 name it'], 2]);
+  assert.deepStrictEqual([lessons.status, lessons.reasons, lessons.hitLines, lessons.data.hits], ['red', ['L-003 src/a.js:7 no raw sql'], ['block L-003 src/a.js:7 no raw sql', 'warn L-004 src/b.js:1 name it'], 2]);
   const range = await run('lessons', { 'lesson-checks': { run: () => { throw Object.assign(new Error('lessons check: git does not know the range'), { code: 'ECHECKRANGE', exit: 2 }); } } });
   assert.deepStrictEqual([range.status, range.reasons], ['error', ['lessons check: git does not know the range']]);
 
