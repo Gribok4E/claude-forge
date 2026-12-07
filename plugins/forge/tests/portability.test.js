@@ -34,6 +34,16 @@ const KNOWN_SAFE = {
   'scripts/lib/secretscan.js': { rule: 'split-newline', count: 1, why: 'git diff output; a CR at the line end is removed' },
 };
 
+/** Scripts beside proc.js that load child_process, with the reason that proc.js cannot do the job. */
+const CHILD_PROCESS_USERS = {
+  'scripts/lib/launcher.js': 'the launcher child gets a stripped environment; proc.js always adds the environment of this process',
+  'scripts/lib/proc.js': 'the one place that starts a child',
+  'scripts/lib/ui-cdp.js': 'the browser pipe transport needs two extra pipes (fd 3 and 4)',
+};
+
+/** Workflow tool scripts: ES module text that the Workflow tool reads. Node never loads them. */
+const WORKFLOW_FORBIDDEN = /\brequire\(|^\s*import\s|\bprocess\.|\bchild_process\b/m;
+
 const SAMPLES = {
   'shell-true': { bad: ["spawn(cmd, args, { shell: true });", "run('x', [], {shell:true})"], good: ["const shell = false;", "// the shell guard is true to its rules"] },
   'exec-sync': { bad: ["const out = execSync('git status');"], good: ["const found = pattern.exec(text);", "execFileSync('git', ['status']);"] },
@@ -213,7 +223,26 @@ test('withoutKnown: a listed hit passes, one more hit in the same file fails wit
 
 test('scripts: only proc.js loads child_process', () => {
   const users = scriptFiles.filter((rel) => rel.startsWith('scripts/') && /require\(\s*['"](?:node:)?child_process['"]\s*\)/.test(read(PLUGIN, rel)));
-  assert.deepStrictEqual(users, ['scripts/lib/proc.js'], 'children start through proc.run');
+  assert.deepStrictEqual(users.filter((rel) => !CHILD_PROCESS_USERS[rel]), [], 'children start through proc.run, proc.runAsync or proc.startDetached');
+  for (const rel of Object.keys(CHILD_PROCESS_USERS)) {
+    assert.ok(users.includes(rel), `${rel} is listed and does not load child_process: remove it from the list`);
+    assert.ok(CHILD_PROCESS_USERS[rel].length > 20, `${rel}: the reason is written`);
+  }
+});
+
+test('workflows: every file is a Workflow tool script, and no script or test loads one with require', () => {
+  const flows = pluginFiles.filter((rel) => rel.startsWith('workflows/'));
+  assert.ok(flows.length >= 5, 'the workflow scripts were found');
+  for (const rel of flows) {
+    assert.match(rel, /^workflows\/[a-z0-9-]+\.js$/, rel);
+    const text = read(PLUGIN, rel);
+    assert.match(text, /^export const meta = \{/m, `${rel}: starts with export const meta`);
+    assert.ok(!WORKFLOW_FORBIDDEN.test(text), `${rel}: a workflow script holds no require, import, process or child_process`);
+    assert.ok(!scriptFiles.includes(rel), `${rel}: not checked as a CommonJS script`);
+  }
+  const loaders = pluginFiles.filter((rel) => rel.endsWith('.js') && !rel.startsWith('workflows/'))
+    .filter((rel) => relativeRequires(read(PLUGIN, rel)).some((request) => /(?:^|\/)workflows\//.test(request)));
+  assert.deepStrictEqual(loaders, [], 'a workflow script is read as text, never loaded');
 });
 
 test('exactState: tells a wrong case from a missing file', () => {

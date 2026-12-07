@@ -210,3 +210,30 @@ test('wave: the CLI loads the command: forgectl wave plan and a refused forgectl
   assert.match(status.stdout + status.stderr, /refused: no open wave in this feature/);
   assert.strictEqual(call(['wave']).status, 2);
 });
+
+test('wave: the hot files of the stack recipe come from hotFiles of its quality.json; no recipe and no list give none', (t) => {
+  const os = require('node:os');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-wave-recipe-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const put = (name, data) => {
+    fs.mkdirSync(path.join(root, 'recipes', name), { recursive: true });
+    fs.writeFileSync(path.join(root, 'recipes', name, 'quality.json'), JSON.stringify(data));
+  };
+  put('generic', { v: 1, hotFiles: ['Makefile', '', 7, '**/schema.sql'] });
+  put('ts-node-react', { v: 1 });
+  const ctxOf = (stack) => ({ pluginRoot: root, feature: { control: { extra: stack === undefined ? {} : { stack } } } });
+  assert.deepStrictEqual(wave.recipeHot(ctxOf()), ['Makefile', '**/schema.sql']);
+  assert.deepStrictEqual(wave.recipeHot(ctxOf(['dotnet', 'docker'])), ['Makefile', '**/schema.sql']);
+  assert.deepStrictEqual(wave.recipeHot(ctxOf('ts-node-react')), []);
+  assert.deepStrictEqual(wave.recipeHot(ctxOf('no-such-recipe')), []);
+  assert.deepStrictEqual(wave.recipeHot({ pluginRoot: root, feature: { control: {} } }), ['Makefile', '**/schema.sql']);
+});
+
+test('wave: the guides of this area start with the three head lines and the Exit line names a forgectl command', () => {
+  for (const name of ['wave', 'deep', 'parallel', 'program-parallel']) {
+    const lines = fs.readFileSync(path.join(__dirname, '..', 'guides', name + '.md'), 'utf8').split(/\r?\n/);
+    assert.ok(lines[0].startsWith('Used by: ') && lines[1].startsWith('Reads: '), name);
+    assert.match(lines[2], /^Exit: (forgectl [a-z][a-z0-9-]*|none\b)/, name);
+    assert.ok(lines.length <= 150, name);
+  }
+});

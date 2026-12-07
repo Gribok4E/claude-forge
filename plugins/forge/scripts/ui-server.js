@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 'use strict';
-const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const proc = require('./lib/proc');
 
 const IDLE_MS = 12 * 60 * 60 * 1000;
 const BODY_MAX = 1024 * 1024;
@@ -304,8 +304,12 @@ async function start(options) {
   const args = [__filename, '--root', opts.root, '--state', opts.stateDir, '--round', String(opts.round)];
   if (opts.gate) args.push('--gate', String(opts.gate));
   if (opts.idleMs) args.push('--idle-ms', String(opts.idleMs));
-  const child = spawn(process.execPath, args, { detached: true, stdio: 'ignore', windowsHide: true });
-  child.unref();
+  let child;
+  try {
+    child = proc.startDetached(process.execPath, args);
+  } catch (err) {
+    throw fail('EUIPORT', 'the server did not start: ' + String(err.message).split('\n')[0]);
+  }
   const until = Date.now() + opts.waitMs;
   while (Date.now() < until) {
     const record = info(opts.stateDir);

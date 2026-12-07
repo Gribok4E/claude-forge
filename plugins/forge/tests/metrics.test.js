@@ -163,3 +163,20 @@ test('append-8-writers: 8 processes x 2,000 lines, every line parses', async () 
   const seen = new Set(data.slots.map((rec) => rec.writer + ':' + rec.i));
   assert.strictEqual(seen.size, 16000);
 });
+
+test('findings: a human or escaped finding that was closed with missedBy and no verdict counts once', () => {
+  let n = 0;
+  const ev = (type, data) => ({ v: 1, seq: n += 1, t: '2026-12-06T10:00:00.000Z', type, by: 'cli', data });
+  const events = [
+    ev('finding.added', { id: 'FD-1', source: 'human', severity: 'major' }),
+    ev('finding.closed', { id: 'FD-1', end: 'fixed', missedBy: 'review', cause: 'test.missing' }),
+    ev('finding.added', { id: 'FD-2', source: 'ci', severity: 'major' }),
+    ev('finding.judged', { id: 'FD-2', verdict: 'confirmed' }),
+    ev('finding.closed', { id: 'FD-2', end: 'fixed', missedBy: 'verify', cause: 'test.missing' }),
+    ev('finding.added', { id: 'FD-3', source: 'review', severity: 'major' }),
+    ev('finding.closed', { id: 'FD-3', end: 'fixed', missedBy: 'review', cause: 'test.missing' }),
+    ev('finding.added', { id: 'FD-4', source: 'bug', severity: 'major' }),
+    ev('finding.closed', { id: 'FD-4', end: 'refuted', reason: 'not a defect' }),
+  ];
+  assert.deepStrictEqual(M.recordOf(events, { tier: 'S', gates: ['spec'] }).findings, { review: 0, attack: 0, human: 1, escape: 1 });
+});

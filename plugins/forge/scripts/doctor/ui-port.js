@@ -1,6 +1,6 @@
 'use strict';
-const { execFile } = require('node:child_process');
 const http = require('node:http');
+const proc = require('../lib/proc');
 
 const FETCH_MS = 2500;
 const SETTINGS_LINE = '"sandbox": { "network": { "allowLocalBinding": true } }';
@@ -17,11 +17,9 @@ function bind() {
 
 /** Fetch the port from a second Node process: { ok, reason }. */
 function fetchFromChild(port) {
-  return new Promise((resolve) => {
-    execFile(process.execPath, ['-e', FETCH_SCRIPT, String(port)], { timeout: FETCH_MS, windowsHide: true }, (err, stdout, stderr) => {
-      if (!err) return resolve({ ok: true, reason: '' });
-      return resolve({ ok: false, reason: err.killed ? 'no answer in 2.5 seconds' : (String(stderr).trim() || 'exit ' + err.code) });
-    });
+  return proc.runAsync(process.execPath, ['-e', FETCH_SCRIPT, String(port)], { timeoutMs: FETCH_MS }).then((result) => {
+    if (result.code === 0 && !result.timedOut) return { ok: true, reason: '' };
+    return { ok: false, reason: result.timedOut ? 'no answer in 2.5 seconds' : (String(result.stderr).trim() || 'exit ' + result.code) };
   });
 }
 

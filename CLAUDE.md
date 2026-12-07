@@ -7,14 +7,17 @@ This file is for people, and for Claude, who change the plugin. Users of forge d
 - The repository is a marketplace with one plugin: `plugins/forge/`.
 - `scripts/commands/<command>.js`: one module per `forgectl` command. `scripts/lib/<name>.js`: shared code.
 - `scripts/hooks/<event>.js`: one handler per hook event. `scripts/doctor/<check>.js`: one file per doctor check.
-- `guides/`, `skills/`, `agents/`, `templates/`, `rules/`: text and data that the scripts read.
+- Programs that Node starts directly: `scripts/cli.js`, `scripts/typed.js`, `scripts/hook-entry.js`, `scripts/ui-server.js`, `scripts/wave-step.js`.
+- `guides/`, `skills/`, `agents/`, `templates/`, `rules/`, `recipes/`: text and data that the scripts read.
+- `workflows/<name>.js`: scripts for the Workflow tool. They are ES module text, not CommonJS. Never `require` one and never run `node --check` on one.
+- `vendor/`: files of other projects, with their source and licence. The name and line-end rules do not apply there.
 - `tests/<module>.test.js`: one test file per module. Fixtures: `tests/fixtures/<area>/`.
 - Skill and agent files are written from `rules/catalogue.json`. After a change run `catalogue.renderAll(cat)` and write the files. Never edit them by hand.
 - Every file has one owner area. Do not edit a file of another area in the same change.
 
 ## Code
 
-- Node 18 or newer, CommonJS, built-in modules only. No npm dependency.
+- Node 22 or newer, CommonJS, built-in modules only. No npm dependency.
 - Small plain functions. An error carries a `code`.
 - Very few comments. One short doc comment on an exported function is enough.
 - The model proposes, scripts decide. A gate is an exit code of `forgectl`, never a file that the model edits.
@@ -25,7 +28,7 @@ This file is for people, and for Claude, who change the plugin. Users of forge d
 
 `tests/portability.test.js` checks these rules.
 
-- Start a child with `proc.run(cmd, args)`. No shell, no `execSync`.
+- Start a child with `proc.run`, `proc.runAsync` or `proc.startDetached`. No shell, no `execSync`. Only the files listed in the test load `child_process`.
 - Build paths with `path.join`. Home is `os.homedir()`, temp is `os.tmpdir()`.
 - Compare paths with `paths.same` or `paths.isInside`, never as raw text.
 - Split file text with `/\r?\n/` and remove a BOM first. Write `\n` only.

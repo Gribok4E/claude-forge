@@ -126,6 +126,27 @@ test('fine limits of other areas narrow a role and never widen it', () => {
   assert.strictEqual(gate.decide(req(path.join(world.top, 'src', 'app.cs'), 'forge:designer'), deps).code, 'G-ROLE');
 });
 
+test('a write outside the folder of the attacker or the saboteur gets the text of attack.denyText; the real module is used', () => {
+  const real = require('../scripts/lib/attack');
+  const req = (target, agent) => ({ tool: 'Write', targets: [target], cwd: world.top, agentType: agent, isSubagent: true });
+  const fake = {
+    writeLimit: (agentType, ctx) => ({ allow: [path.join(ctx.repo.top, 'tests', 'attack')] }),
+    denyText: (agentType) => `forge: ${agentType} is held to its folder.`,
+  };
+  const deps = Object.assign(depsOf(), { load: (name) => (name === 'attack' ? fake : null) });
+  const out = gate.decide(req(path.join(world.top, 'src', 'app.cs'), 'forge:attacker'), deps);
+  assert.deepStrictEqual([out.decision, out.code, out.message], ['deny', 'G-ROLE', 'forge: forge:attacker is held to its folder.']);
+  assert.notStrictEqual(gate.decide(req(path.join(world.top, 'tests', 'attack', 'a.cs'), 'forge:attacker'), deps).code, 'G-ROLE');
+
+  const withReal = Object.assign(depsOf(), { load: (name) => (name === 'attack' ? real : null) });
+  const sab = gate.decide(req(path.join(world.top, 'src', 'app.cs'), 'forge:saboteur'), withReal);
+  assert.deepStrictEqual([sab.code, sab.message], ['G-ROLE', 'forge: the saboteur writes only docs/feat/.forge-in/faults.json. It never edits code.']);
+  assert.strictEqual(gate.decide(req(path.join(world.top, 'docs', 'feat', '.forge-in', 'faults.json'), 'forge:saboteur'), withReal).decision, 'pass');
+  const att = gate.decide(req(path.join(world.top, 'src', 'app.cs'), 'forge:attacker'), withReal);
+  assert.strictEqual(att.code, 'G-ROLE');
+  assert.match(att.message, /^forge: the attacker writes /);
+});
+
 test('a fine limit that throws is a deny, never a pass', () => {
   const deps = Object.assign(depsOf(), { load: (name) => (name === 'attack' ? { writeLimit() { throw new Error('attack broke'); } } : null) });
   const req = { tool: 'Write', targets: [path.join(world.top, 'tests', 'attack', 'a.cs')], cwd: world.top, agentType: 'forge:attacker', isSubagent: true };

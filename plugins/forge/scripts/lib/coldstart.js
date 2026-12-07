@@ -6,6 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const gitlib = require('./git');
 const launcher = require('./launcher');
+const markers = require('./markers');
+const stacklint = require('./stacklint');
 const lock = require('./lock');
 const jsonfile = require('./jsonfile');
 
@@ -332,18 +334,12 @@ async function leakCheck(state) {
 
 // #region Steps
 
-function maskText(text) {
-  const markers = optional('./markers');
-  if (markers && typeof markers.mask === 'function') return markers.mask(text);
-  return String(text).replace(/LOCALSECRET-[0-9a-f]{24}/g, '<LOCALSECRET>').replace(/PIICANARY-[A-Za-z0-9]+-\d+/g, '<PIICANARY>');
-}
-
 function writeFailureLog(ctx, id, step, output) {
   try {
     const dir = ctx.feature.paths.logs || path.join(ctx.feature.dir, 'logs');
     fs.mkdirSync(dir, { recursive: true });
     const name = `coldstart-${id}-${step}.log`;
-    const tail = maskText(output).split(/\r?\n/).slice(-LOG_LINES).join('\n');
+    const tail = markers.mask(output).split(/\r?\n/).slice(-LOG_LINES).join('\n');
     fs.writeFileSync(path.join(dir, name), tail + '\n', { mode: 0o600 });
     return `logs/${name}`;
   } catch (err) {
@@ -407,8 +403,6 @@ function withTests(verbName, state, strict) {
 }
 
 function stackRules(state, runner) {
-  const stacklint = optional('./stacklint');
-  if (!stacklint || typeof stacklint.lintStack !== 'function') return;
   const step = { name: 'stack-rules', ok: false, levelOnly: true };
   try {
     const found = stacklint.lintStack(state.clone, {}).findings.filter((f) => f.level === 'fail' && (f.rule === 'SL08' || f.rule === 'SL09'));

@@ -46,6 +46,14 @@ function slotOf(controlRoot, checkoutTop) {
   return row ? row.slot : 0;
 }
 
+/** The row of slots.json of a checkout folder: { slot, path, branch, item, program }, or null for the main checkout and an unknown folder. */
+function rowOf(controlRoot, checkoutTop) {
+  if (typeof controlRoot !== 'string' || typeof checkoutTop !== 'string') return null;
+  const row = read(controlRoot).find((item) => item.slot > 0 && samePath(item.path, checkoutTop));
+  if (!row) return null;
+  return { slot: row.slot, path: row.path, branch: row.branch || null, item: typeof row.item === 'string' ? row.item : null, program: typeof row.program === 'string' ? row.program : null };
+}
+
 function branchOf(top) {
   const repo = require('./gitdir').findRepo(top);
   return repo && repo.head ? repo.head.branch : null;
@@ -116,13 +124,22 @@ function mayRunTogether(sets, a, b) {
   return sets.some((set) => idsOf(set).includes(a.id) && idsOf(set).includes(b.id));
 }
 
-function branchFor(item) {
+/** The branch of a roadmap item, with the branch prefix that the intake of this repository proposes. */
+function branchFor(item, mainTop) {
+  const repocheck = optional('repocheck');
+  if (repocheck && typeof repocheck.proposeBranch === 'function' && typeof mainTop === 'string') {
+    try {
+      return repocheck.proposeBranch(mainTop, item.slug).name;
+    } catch (err) {
+      return `feature/${item.slug}`;
+    }
+  }
   return `feature/${item.slug}`;
 }
 
-function openItems(items, rows) {
-  const branches = rows.filter((row) => fs.existsSync(row.path)).map((row) => row.branch);
-  return items.filter((item) => branches.includes(branchFor(item)));
+function openItems(items, rows, mainTop) {
+  const open = rows.filter((row) => fs.existsSync(row.path));
+  return items.filter((item) => open.some((row) => (typeof row.item === 'string' ? row.item === item.id : row.branch === branchFor(item, mainTop))));
 }
 
 function refExists(top, branch) {
@@ -147,18 +164,25 @@ function plan(ctx, itemOrSlug, deps) {
   const rows = withMain(ctx, read(ctx.controlRoot)).filter((row) => row.slot === 0 || fs.existsSync(row.path));
   const slot = freeSlot(rows);
   if (slot === null) throw fail('ESLOT_FULL', `refused: ${MAX_SLOT} feature checkouts are open; finish one first`);
-  const branch = branchFor(item);
+  const branch = branchFor(item, mainTop);
   const target = path.join(path.dirname(mainTop), `${path.basename(mainTop)}-${item.slug}`);
   if (fs.existsSync(target)) throw fail('ESLOT_EXISTS', `refused: folder ${target} exists`);
   if (refExists(mainTop, branch)) throw fail('ESLOT_EXISTS', `refused: branch ${branch} exists`);
-  const blocker = openItems(roadmap.items, rows).find((open) => open.id !== item.id && !mayRunTogether(roadmap.sets, item, open));
+  const blocker = openItems(roadmap.items, rows, mainTop).find((open) => open.id !== item.id && !mayRunTogether(roadmap.sets, item, open));
   if (blocker) {
     throw fail('ESLOT_LINKED', `refused: ${item.id} cannot run next to ${blocker.id}: the roadmap links them (dependency or shared hot area)`);
   }
   const base = program.control.base || {};
   const start = base.ref || base.sha;
   if (typeof start !== 'string' || start === '') throw fail('ESLOT_NO_BASE', `refused: the program "${program.name}" has no base branch`);
-  return { item, mainTop, rows, slot, branch, target, start };
+  return { item, mainTop, rows, slot, branch, target, start, program: program.name };
+}
+
+function stored(row) {
+  const out = { slot: row.slot, path: row.path, branch: row.branch };
+  if (typeof row.item === 'string') out.item = row.item;
+  if (typeof row.program === 'string') out.program = row.program;
+  return out;
 }
 
 function save(ctx, rows) {
@@ -166,11 +190,14 @@ function save(ctx, rows) {
   const { writeJsonAtomic } = require('./jsonfile');
   fs.mkdirSync(ctx.controlRoot, { recursive: true, mode: 0o700 });
   withLockSync(path.join(ctx.controlRoot, 'slots.lock'), () => {
-    writeJsonAtomic(path.join(ctx.controlRoot, FILE), { v: 1, slots: rows.map((row) => ({ slot: row.slot, path: row.path, branch: row.branch })) });
+    writeJsonAtomic(path.join(ctx.controlRoot, FILE), { v: 1, slots: rows.map(stored) });
   }, { timeoutMs: 5000, staleMs: 30000 });
 }
 
-/** Create the checkout of a second feature of a program in the lowest free slot: { path, branch, slot, item, slug }. */
+/**
+ * Create the checkout of a second feature of a program in the lowest free slot: { path, branch, slot, item, slug }.
+ * @remarks The row of slots.json keeps the roadmap item and the program name, so the intake in that checkout can find both.
+ */
 function addCheckout(ctx, itemOrSlug, options) {
   const created = require('./created');
   const { gitOk } = require('./git');
@@ -179,7 +206,7 @@ function addCheckout(ctx, itemOrSlug, options) {
   created.add(ctx, { kind: 'worktree', path: p.target, scope: 'feature', meta: { purpose: 'feature-checkout', slot: p.slot } });
   created.add(ctx, { kind: 'branch', name: p.branch, scope: 'feature', meta: { purpose: 'feature-checkout' } });
   gitOk(p.mainTop, ['worktree', 'add', '--quiet', '-b', p.branch, p.target, p.start]);
-  save(ctx, p.rows.concat([{ slot: p.slot, path: p.target, branch: p.branch }]).sort((a, b) => a.slot - b.slot));
+  save(ctx, p.rows.concat([{ slot: p.slot, path: p.target, branch: p.branch, item: p.item.id, program: p.program }]).sort((a, b) => a.slot - b.slot));
   const pathRel = path.relative(p.mainTop, p.target).split(path.sep).join('/');
   ctx.append('wt.added', { item: p.item.id, slug: p.item.slug, branch: p.branch, pathRel, slot: p.slot });
   return { path: p.target, branch: p.branch, slot: p.slot, item: p.item.id, slug: p.item.slug };
@@ -187,4 +214,4 @@ function addCheckout(ctx, itemOrSlug, options) {
 
 // #endregion
 
-module.exports = { slotOf, listCheckouts, addCheckout, read, MAX_SLOT, FILE };
+module.exports = { slotOf, rowOf, listCheckouts, addCheckout, read, MAX_SLOT, FILE };

@@ -145,7 +145,8 @@ function create(ctx, type, data) {
     const taken = reg.branches[d.branch];
     const main = registry.mainBranchOf(reg, d.feature);
     const sameRecord = replace && taken && taken.feature === d.feature && main === d.branch;
-    if (taken && !sameRecord) throw fail('EEXISTS', `the branch "${d.branch}" already has the feature "${taken.feature}"`);
+    const overQuick = Boolean(taken) && taken.kind === 'quick' && d.kind !== 'quick' && taken.feature !== d.feature;
+    if (taken && !sameRecord && !overQuick) throw fail('EEXISTS', `the branch "${d.branch}" already has the feature "${taken.feature}"`);
     if (main && !sameRecord) throw fail('EEXISTS', `the feature "${d.feature}" already exists on branch "${main}"`);
     reg.branches[d.branch] = { feature: d.feature, kind: d.kind, state: d.kind === 'quick' ? 'quick' : 'armed', home: d.home, since: events[0].t };
   });
@@ -157,14 +158,18 @@ function create(ctx, type, data) {
   } catch (err) {
     if (!replace) {
       registry.write(ctx.controlRoot, (reg) => {
-        delete reg.branches[d.branch];
+        if (before && before.kind === 'quick') reg.branches[d.branch] = before;
+        else delete reg.branches[d.branch];
       });
     }
     throw err;
   }
 }
 
-/** Create the feature folder, append feature.armed and session.bound, write the registry record: { seq, feature }. */
+/**
+ * Create the feature folder, append feature.armed and session.bound, write the registry record: { seq, feature }.
+ * <remarks>A record of kind quick on the branch does not block a feature or a program: its registry row is replaced, its folder and ledger stay.</remarks>
+ */
 function arm(ctx, data) {
   return create(ctx, 'feature.armed', data);
 }

@@ -14,6 +14,7 @@ const GUIDE_OF_PHASE = {
   finish: 'finish', done: 'fix', program: 'program', product: 'program', quick: 'quick',
 };
 const SMALL_GUIDE = 'small';
+const PROGRAM_GUIDE_OF_PHASE = { discover: 'discover-product' };
 const GUIDE_OF_GATE = { spec: 'spec', 'ui-kit': 'ui', 'ui-flows': 'ui', design: 'design', plan: 'plan', finish: 'finish', product: 'program' };
 const LOCK_WHY = {
   none: 'not approved', proposed: 'waiting for approval', stale: 'changed after approval', redo: 'changed after it was presented',
@@ -302,8 +303,9 @@ function resumeLines(ctx, options) {
   return lines.concat(extraLines(ctx, 'resume').slice(0, Math.max(0, MAX_RESUME - lines.length)));
 }
 
-/** Guide name of a phase, or null when the phase has no guide. */
-function guideOfPhase(phase) {
+/** Guide name of a phase, or null when the phase has no guide. kind 'program' gets the guide "discover-product" in phase discover. */
+function guideOfPhase(phase, kind) {
+  if (kind === 'program' && PROGRAM_GUIDE_OF_PHASE[phase]) return PROGRAM_GUIDE_OF_PHASE[phase];
   return GUIDE_OF_PHASE[phase] || null;
 }
 
@@ -407,7 +409,7 @@ function nextLines(ctx, options) {
     if (change.length > 0) return lines.concat(change);
   }
   if (s.reopened || s.state === 'paused') return lines.concat('Stop here. Tell the user the lines above.');
-  const guide = guideOfPhase(s.phase);
+  const guide = guideOfPhase(s.phase, ctx.feature ? ctx.feature.control.kind : null);
   if (!guide) return lines;
   lines.push(...lessonLines(ctx, s.phase, options), ...extraLines(ctx, 'next'));
   if (isSmall(ctx, s)) lines.push(...smallLines(ctx, MAX_NEXT - lines.length));

@@ -98,6 +98,18 @@ function taskStates(ctx) {
   return states;
 }
 
+/** The hot files of the stack recipe of the feature (`hotFiles` of recipes/<stack>/quality.json); [] when the recipe names none. */
+function recipeHot(ctx) {
+  const extra = ctx.feature.control.extra || {};
+  const name = typeof extra.stack === 'string' && extra.stack !== '' ? extra.stack : 'generic';
+  try {
+    const recipe = require('../lib/quality').recipe(ctx.pluginRoot, name);
+    return Array.isArray(recipe.hotFiles) ? recipe.hotFiles.filter((glob) => typeof glob === 'string' && glob !== '') : [];
+  } catch (err) {
+    return [];
+  }
+}
+
 function gateOpen(ctx, state, milestone) {
   if (/^m\d+$/.test(String(state.awaited || ''))) return true;
   const gate = ctx.feature.control.gates ? ctx.feature.control.gates['m' + milestone] : null;
@@ -119,7 +131,7 @@ function compute(ctx, wanted) {
   const cpus = cpuCount();
   const plan = waveplan.planWave({
     tier: ctx.feature.control.tier, kind: ctx.feature.control.kind, milestone, current: state.milestone, tasks, states: taskStates(ctx),
-    coverage: contract.coverage, rules: wavestore.loadRules(ctx), recipeHot: [], contractProtected: contract.protected, cpus,
+    coverage: contract.coverage, rules: wavestore.loadRules(ctx), recipeHot: recipeHot(ctx), contractProtected: contract.protected, cpus,
     maxParallel: ctx.config ? ctx.config.maxParallel : null, history: wavestore.history(ctx, milestone), docsRel: ctx.feature.docsRel,
     gateOpen: gateOpen(ctx, state, milestone), openWave: wavestore.openWave(ctx),
   });
@@ -479,6 +491,7 @@ module.exports = {
   authorGroups,
   authorLines,
   taskStates,
+  recipeHot,
   ensureExclude,
   async run(ctx, argv) {
     const sub = argv[0];

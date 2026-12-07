@@ -27,6 +27,7 @@ function world(t) {
   w.ctx.uiDeps['ui-probe'] = null;
   w.ctx.uiDeps['ui-page'] = null;
   w.ctx.uiDeps['ui-compare'] = null;
+  w.ctx.uiDeps['ui-server'] = null;
   w.ctx.uiDeps.created = null;
   return w;
 }
@@ -123,8 +124,17 @@ test('ui-command: check --built with a compare module', async (t) => {
   w.ctx.uiDeps['ui-compare'] = { compareBuilt: async (ctx, options) => { asked = options; return record; } };
   const green = await run(w, ['check', '--built', '--all', '--base-url', 'http://127.0.0.1:5000']);
   assert.strictEqual(green.code, 0);
-  assert.deepStrictEqual(asked, { baseUrl: 'http://127.0.0.1:5000', all: true, sabotage: false });
+  assert.deepStrictEqual(asked, { baseUrl: 'http://127.0.0.1:5000', all: true, sabotage: false, milestone: null, shotsDir: path.join(w.ui, 'review', 'built') });
   assert.strictEqual(green.lines[0], 'ui check --built: GREEN  3 cells on Chrome 158');
+  assert.deepStrictEqual(store.lastEvent(w.ctx, 'ui.parity-recorded').data, { ok: true, tree: 'c10335', designHash: null, milestone: null, verdict: 'green', groups: 1, sabotage: '3/5' });
+  const before = store.events(w.ctx, { type: 'ui.parity-recorded' }).length;
+  w.ctx.uiDeps['ui-compare'] = { compareBuilt: async () => ({ verdict: 'not-run', notRun: ['built compare: no Chrome-family browser found'] }) };
+  assert.deepStrictEqual(await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000']), { code: 1, lines: ['ui check --built: not run: built compare: no Chrome-family browser found. No parity record was written.'] });
+  assert.strictEqual(store.events(w.ctx, { type: 'ui.parity-recorded' }).length, before, 'a run that did not happen records no parity');
+  assert.strictEqual(store.lastEvent(w.ctx, 'ui.checked').data.ok, false);
+  w.ctx.uiDeps['ui-compare'] = { compareBuilt: async () => { throw Object.assign(new Error('ui: only loopback addresses are allowed (127.0.0.1, localhost, [::1]). Got: example.com'), { code: 'EUILOOPBACK' }); } };
+  assert.deepStrictEqual(await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000']), { code: 1, lines: ['ui: only loopback addresses are allowed (127.0.0.1, localhost, [::1]). Got: example.com'], refused: true });
+  w.ctx.uiDeps['ui-compare'] = { compareBuilt: async (ctx, options) => { asked = options; return record; } };
   const sabotage = await run(w, ['check', '--built', '--sabotage', '--base-url', 'http://127.0.0.1:5000']);
   assert.strictEqual(sabotage.code, 1);
   assert.strictEqual(sabotage.lines[sabotage.lines.length - 1], 'ui check --built --sabotage: the compare missed 2 of 5 planted changes: swap two texts, add a button. The parity record is red.');
@@ -165,10 +175,10 @@ test('ui-command: gen', async (t) => {
   const w = world(t);
   const first = await run(w, ['gen']);
   assert.strictEqual(first.code, 0);
-  assert.strictEqual(first.lines[0], 'ui gen: 6 files written, 0 unchanged');
+  assert.strictEqual(first.lines[0], 'ui gen: 7 files written, 0 unchanged');
   assert.ok(first.lines.includes('cells: 3 (2 screens), kit gallery cells: 1'));
-  assert.deepStrictEqual(store.lastEvent(w.ctx, 'ui.generated').data, { form: 'base', files: 6, cells: 3, check: false, stale: 0 });
-  assert.deepStrictEqual((await run(w, ['gen', '--check'])).lines, ['ui gen --check: 6 files up to date']);
+  assert.deepStrictEqual(store.lastEvent(w.ctx, 'ui.generated').data, { form: 'base', files: 7, cells: 3, check: false, stale: 0 });
+  assert.deepStrictEqual((await run(w, ['gen', '--check'])).lines, ['ui gen --check: 7 files up to date']);
   fs.appendFileSync(path.join(w.ui, 'screens.md'), 'hand edit\n');
   fs.appendFileSync(path.join(w.ui, 'flows.md'), 'hand edit\n');
   assert.deepStrictEqual(await run(w, ['gen', '--check']), { code: 1, lines: ['ui gen --check: stale or hand-edited: flows.md (+1 more). Run: forgectl ui gen'] });
@@ -207,9 +217,17 @@ test('ui-command: check --kit green, red, output size, event', async (t) => {
   assert.strictEqual(browser.code, 1);
   assert.strictEqual(browser.lines[1], 'B03 SC-012?state=default&role=clerk @320 anchor "toolbar" overflow by 46 px');
   assert.strictEqual(browser.lines[2], 'browser: Chrome 158. not run: none');
-  assert.ok(fs.existsSync(path.join(w.control, 'measures.json')), 'the measured boxes are kept for the packets');
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(w.control, 'measures.json'), 'utf8')), { 'SC-012?state=default&role=clerk': { title: { 1280: { y: 12 } } } }, 'the measured boxes are kept for the packets');
   const json = await run(w, ['check', '--kit', '--json']);
   assert.strictEqual(JSON.parse(json.lines[0]).ok, false);
+  w.ctx.uiDeps['ui-probe'] = { probe: async () => ({ views: 2, problems: [], notRun: [], browser: 'Chrome 158', measures: {
+    'SC-014?state=default&role=clerk@375/light': { anchors: { total: { x: 16, y: 640, w: 343, h: 24 } }, tabOrder: [] },
+    'SC-014?state=default&role=clerk@375/dark': { anchors: { total: { x: 0, y: 0, w: 1, h: 1 } } },
+  } }) };
+  await run(w, ['check', '--kit']);
+  const kept = JSON.parse(fs.readFileSync(path.join(w.control, 'measures.json'), 'utf8'));
+  assert.deepStrictEqual(kept['SC-014?state=default&role=clerk'], { total: { 375: { width: 343, height: 24, x: 16, y: 640, w: 343, h: 24 } } }, 'probe views become cell > anchor > width boxes (light theme)');
+  assert.ok(kept['SC-012?state=default&role=clerk'], 'boxes of an earlier check stay');
   w.ctx.uiDeps['ui-lint'] = null;
   const none = await run(w, ['check', '--map']);
   assert.strictEqual(none.code, 1, 'no lint module: the check is red, not green');
@@ -265,10 +283,28 @@ test('ui-command: page', async (t) => {
   assert.strictEqual(text.lines[0], 'ui page --text: gate ui-kit, round 1, 3 cells, must look 2');
   assert.strictEqual(text.lines[1], 'must look: SC-012?state=default&role=clerk  docs/inv/ui/screens/SC-012-invoice-list.html');
   assert.deepStrictEqual((await run(w, ['page', '--stop'])).lines, ['ui page: no review server is recorded']);
-  w.ctx.uiDeps['ui-page'] = { build: async () => ({ file: path.join(w.ui, 'review', 'index.html'), cells: 3, mustLook: ['SC-012?state=default&role=clerk'], changed: 0 }), serve: async () => ({ url: 'http://127.0.0.1:47811/?t=0123' }) };
+  const cellIds = ['SC-012?state=default&role=clerk', 'SC-012?state=empty&role=clerk', 'SC-014?state=default&role=clerk'];
+  w.ctx.uiDeps['ui-page'] = { build: () => ({ file: path.join(w.ui, 'review', 'index.html'), fileUrl: require('node:url').pathToFileURL(path.join(w.ui, 'review', 'index.html')).href, cells: cellIds, mustLook: [cellIds[0]], changed: [] }) };
+  const none = await run(w, ['page']);
+  assert.strictEqual(none.lines[1], 'ui page: cannot bind a loopback port (the server module is not in this plugin copy). Use the file link below; doctor prints the sandbox lines.');
+  const started = [];
+  const record = { pid: 4711, port: 47811, token: '0123' };
+  w.ctx.uiDeps['ui-server'] = {
+    start: async (options) => { started.push(options); return Object.assign({ url: 'http://127.0.0.1:47811/review/index.html?t=0123', reused: started.length > 1 }, record); },
+    info: () => record,
+    stop: async () => ({ stopped: true }),
+  };
+  const added = [];
+  w.ctx.uiDeps.created = { add(ctx, entry) { added.push(entry); return { id: 'c1' }; }, startedAt: () => 'Mon Dec  7 10:00:00 2026' };
   const first = await run(w, ['page']);
+  assert.deepStrictEqual(started[0], { root: w.ui, stateDir: w.control, round: 1, gate: 'ui-kit' });
+  assert.deepStrictEqual(added, [{ scope: 'feature', kind: 'process', ref: '4711', pid: 4711, meta: { purpose: 'ui review server', stop: 'forgectl ui page --stop', startedAt: 'Mon Dec  7 10:00:00 2026' } }]);
+  assert.doesNotThrow(() => require('../scripts/lib/created').add(w.ctx, added[0]), 'the entry is valid for the real created.add');
+  assert.deepStrictEqual((await run(w, ['page', '--stop'])).lines, ['ui page: stop sent to the review server']);
+  w.ctx.uiDeps['ui-server'].stop = async () => ({ stopped: false });
+  assert.deepStrictEqual((await run(w, ['page', '--stop'])).lines, ['ui page: the review server does not answer. It is already stopped.']);
   assert.strictEqual(first.lines[0], 'ui page: round 1 of gate ui-kit, 3 cells, must look 1');
-  assert.match(first.lines[1], /^open: http:\/\/127\.0\.0\.1:47811\/\?t=0123 /);
+  assert.match(first.lines[1], /^open: http:\/\/127\.0\.0\.1:47811\/review\/index\.html\?t=0123 /);
   assert.match(first.lines[2], /^fallback: file:\/\/\/.+\/docs\/inv\/ui\/review\/index\.html {2}\(feedback by "Copy feedback"\)$/);
   assert.strictEqual(first.lines[3], 'The page waits for you. Send your comments on the page, then tell Claude "sent".');
   const manifest = JSON.parse(fs.readFileSync(path.join(w.control, 'rounds', '1', 'manifest.json'), 'utf8'));
@@ -278,12 +314,13 @@ test('ui-command: page', async (t) => {
   assert.strictEqual(store.events(w.ctx, { type: 'ui.round-opened' }).length, 1);
   await run(w, ['page']);
   assert.strictEqual(store.events(w.ctx, { type: 'ui.round-opened' }).length, 1, 'an unchanged set opens no new round');
+  assert.strictEqual(added.length, 1, 'a reused server is not recorded twice');
   w.repo.write(UI + 'kit/components/button.css', '.kit-button { color: var(--color-text); }\n');
   const second = await run(w, ['page']);
   assert.strictEqual(second.lines[0], 'ui page: round 2 of gate ui-kit, 3 cells, must look 1, changed since round 1: 3');
   assert.strictEqual(store.lastEvent(w.ctx, 'ui.round-opened').data.round, 2);
   assert.strictEqual(store.control(w.ctx).extra.ui.round, 2);
-  w.ctx.uiDeps['ui-page'].serve = async () => { throw new Error('EPERM: bind'); };
+  w.ctx.uiDeps['ui-server'].start = async () => { throw Object.assign(new Error('EPERM: bind'), { code: 'EUIPORT' }); };
   const blocked = await run(w, ['page']);
   assert.strictEqual(blocked.code, 0);
   assert.strictEqual(blocked.lines[1], 'ui page: cannot bind a loopback port (EPERM: bind). Use the file link below; doctor prints the sandbox lines.');
@@ -313,4 +350,29 @@ test('ui-command: feedback', async (t) => {
   assert.strictEqual(fixed.lines[1], 'fixed 1 (cell hash changed, 0 asserts pass)   open 0   question answered 0   withdrawn 0');
   assert.deepStrictEqual((await run(w, ['feedback', 'cards'])).lines, ['ui feedback cards: 1 card for the next round', 'comment FD-001 fixed: SC-014?state=default "Total must show the currency"']);
   assert.strictEqual(feedback.openMust(w.ctx), 0);
+});
+
+test('ui-command: page with the real page and server modules', async (t) => {
+  const w = world(t);
+  w.gen();
+  delete w.ctx.uiDeps['ui-page'];
+  delete w.ctx.uiDeps['ui-server'];
+  delete w.ctx.uiDeps.created;
+  t.after(() => require('../scripts/ui-server').stop(w.control));
+  const first = await run(w, ['page']);
+  assert.strictEqual(first.code, 0);
+  assert.match(first.lines[0], /^ui page: round 1 of gate ui-kit, \d+ cells, must look \d+$/);
+  assert.ok(fs.existsSync(path.join(w.ui, 'review', 'index.html')));
+  if (!first.lines[1].startsWith('open: ')) {
+    assert.match(first.lines[1], /^ui page: cannot bind a loopback port \(/);
+    return t.skip('no loopback port here: ' + first.lines[1]);
+  }
+  assert.match(first.lines[1], /^open: http:\/\/127\.0\.0\.1:\d+\/review\/index\.html\?t=[0-9a-f]{32} /);
+  const record = JSON.parse(fs.readFileSync(path.join(w.control, 'server.json'), 'utf8'));
+  const listed = require('../scripts/lib/created').list(w.ctx, { feature: 'inv' }).filter((item) => item.kind === 'process');
+  assert.deepStrictEqual(listed.map((item) => [item.ref, item.scope, item.meta.stop]), [[String(record.pid), 'feature', 'forgectl ui page --stop']]);
+  assert.deepStrictEqual((await run(w, ['page', '--stop'])).lines, ['ui page: stop sent to the review server']);
+  for (let i = 0; i < 100 && JSON.parse(fs.readFileSync(path.join(w.control, 'server.json'), 'utf8')).pid !== null; i += 1) await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.deepStrictEqual((await run(w, ['page', '--stop'])).lines, ['ui page: the review server is already stopped']);
+  return undefined;
 });

@@ -38,6 +38,11 @@ const CASES = [
   ['match-not-recorded', 'scripts/commands/lessons.js', 'learn-commands', 'lessons-list', 'if (isArmed(ctx) && found.ids.length > 0) lessons.match(ctx, q);', ''],
   ['lint-errors-pass', 'scripts/commands/lessons.js', 'learn-commands', 'lessons-queue', '    return 1;\n  }\n  ctx.out.line(`queued as', '    return 0;\n  }\n  ctx.out.line(`queued as'],
   ['hand-edit-unseen', 'scripts/doctor/lessons.js', 'doctor-lessons', 'edited by hand', 'const lost = all.unsealed + all.bad;', 'const lost = 0;'],
+  ['proof-off', 'scripts/lib/lesson-checks.js', 'lesson-checks', 'check-proof', 'result.ok = result.bad && result.good;', 'result.ok = true;'],
+  ['forbid-any-file', 'scripts/lib/lesson-checks.js', 'lesson-checks', 'check-engine', 'lessons.globMatch(check.b, row.file) && String(row.text).includes(check.a))', 'String(row.text).includes(check.a))'],
+  ['closed-finding-twice', 'scripts/lib/incidents.js', 'incidents', 'finding-closed', "? 'finding|' + String(dataOf(event).id)", "? rule.rule + '|' + String(dataOf(event).id)"],
+  ['level-coldstart-counts', 'rules/causes.json', 'causes', 'findRule', '"ok":false,"mode":"full"', '"ok":false'],
+  ['lacks-not-printed', 'scripts/commands/lessons.js', 'learn-commands', 'lessons-check', "hit.missing ? ` lacks \"${hit.missing}\"` : ''", "''"],
   ['inside-repo-unseen', 'scripts/doctor/lessons.js', 'doctor-lessons', 'git work tree', 'if (outer) return warn(', 'if (false) return warn('],
 ];
 

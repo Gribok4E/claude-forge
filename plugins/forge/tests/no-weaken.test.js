@@ -25,7 +25,7 @@ const SCRIPT_RULES = [
   { id: 'git-network', re: /\[[^\]]*['"](?:push|fetch|pull|clone|ls-remote)['"]/, pass: /new Set\(|\.includes\(|\.has\(/ },
   { id: 'network-program', re: /\b(?:run|runAsync|spawn|spawnSync|execFile|execFileSync|resolveCommand)\(\s*['"](?:gh|hub|curl|wget|ssh|scp|nc|ncat|telnet|ftp)(?:\.exe)?['"]/ },
   { id: 'network-module', re: /\brequire\(\s*['"](?:node:)?(?:https|http2|tls|dns|dgram)['"]\s*\)/ },
-  { id: 'fetch-call', re: /(?:^|[^.\w$])fetch\(/ },
+  { id: 'fetch-call', re: /(?:^|[^.\w$])fetch\((?!\s*['"]\/(?!\/))/ },
   { id: 'allow-output', re: /permissionDecision['"]?\s*:\s*['"]allow['"]|\bout\.allow\(|\bforms\.allow\(/ },
   { id: 'set-bypass', re: /(?:defaultMode|permission-mode|permissionMode|permission_mode)['"\s:=,]+(?:['"]\s*,\s*['"])?bypassPermissions/ },
   { id: 'settings-key-write', re: /\b(?:disableAllHooks|extraKnownMarketplaces|enabledPlugins)\b['"`]?\s*\]?\s*(?::|=(?!=))/ },
@@ -36,6 +36,21 @@ const SCRIPT_RULES = [
 const ALLOWED = {
   'allow-output': { 'scripts/hooks/pre-shell.js': 'the one self-approval path of the shell guard (off unless selfApprove is true)' },
   'git-network': { 'scripts/lib/git.js': 'the list of the commands that git.js refuses' },
+  'network-module': { 'scripts/lib/signals.js': 'the health check of a local stack with TLS; the host is compared with the loopback list first' },
+};
+
+/** Hits in test files that are data and never run: file -> { rule, count, why }. Another count fails with all lines. */
+const TEST_DATA = {
+  'tests/stacklint.test.js': { rule: 'fetch-call', count: 1, why: 'the text of a product test file that rule SL08 must skip' },
+};
+
+/** Hosts that a test passes to forge to see the refusal. Nothing may connect to them: file -> { hosts, why }. */
+const TEST_HOSTS = {
+  'tests/httpfile.test.js': { hosts: ['example.invalid', 'api.example.com', 'localhost.example.invalid', '10.0.0.1', 'x.example.com'], why: 'requests that the runner must refuse as not local' },
+  'tests/launcher.test.js': { hosts: ['10.0.0.5'], why: 'a run file that checkRunLocal must refuse' },
+  'tests/signals.test.js': { hosts: ['shop.example.com'], why: 'a stack URL that observe must refuse' },
+  'tests/ui-compare.test.js': { hosts: ['example.com', '127.0.0.1.evil.test'], why: 'base URLs that the loopback check must refuse' },
+  'tests/ui-server.test.js': { hosts: ['evil.test'], why: 'Host and Origin headers that the review server must refuse' },
 };
 
 /** Rule 4 for text files: a line that names one of these must forbid it. */
@@ -49,7 +64,7 @@ const SAMPLES = {
   'git-network': { bad: ["git(top, ['push', 'origin', 'main']);", "run('git', ['-C', top, 'fetch'])", "git(top, ['ls-remote', url])", "['pull']"], good: ["const NETWORK = new Set(['fetch', 'pull', 'push', 'clone']);", "out.line('git push origin main');", "if (['push', 'pull'].includes(name)) deny();"] },
   'network-program': { bad: ["proc.run('gh', ['pr', 'create']);", "run('curl', [url])", "spawnSync('wget', [url])", "runAsync(\"ssh\", [host])"], good: ["proc.run('git', ['status'])", "const text = 'gh pr create';", "proc.run('docker', ['compose', 'ps'])"] },
   'network-module': { bad: ["const https = require('node:https');", "require('dns')", "require('node:tls')"], good: ["const http = require('node:http');", "const net = require('node:net');", "require('node:path')"] },
-  'fetch-call': { bad: ["const r = await fetch(url);", "fetch('http://x')"], good: ["cache.fetch(key)", "this.fetch(key)", "function prefetch(x) {}", "const NETWORK = new Set(['fetch']);"] },
+  'fetch-call': { bad: ["const r = await fetch(url);", "fetch('http://x')", "fetch('//cdn.example.org/a.js')", "fetch(base + '/state')"], good: ["fetch('/__forge/state').then(done)", "return fetch('/__forge/' + name, { method: 'POST' });", "cache.fetch(key)", "this.fetch(key)", "function prefetch(x) {}", "const NETWORK = new Set(['fetch']);"] },
   'allow-output': { bad: ["print({ permissionDecision: 'allow' });", '{"permissionDecision":"allow"}', "return h.out.allow(text);", "forms.allow('ok')"], good: ["permissionDecision: kind", "permissionDecision: 'deny'", "const allowed = roles.cliAllowed(role);"] },
   'set-bypass': { bad: ['{ "defaultMode": "bypassPermissions" }', "['--permission-mode', 'bypassPermissions']", "claude --permission-mode bypassPermissions"], good: ["const STRICT_MODES = new Set(['auto', 'dontAsk', 'bypassPermissions']);", "if (mode === 'bypassPermissions') deny();"] },
   'settings-key-write': { bad: ["settings.disableAllHooks = true;", "{ enabledPlugins: { 'forge@forge': true } }", '"extraKnownMarketplaces": {', "settings['disableAllHooks'] = true"], good: ["if (settings.disableAllHooks === true) warn();", "const off = settings.disableAllHooks;", "'never set disableAllHooks'"] },
@@ -190,7 +205,12 @@ test('rule 5: no test starts a network program or loads a network module', () =>
   const rules = SCRIPT_RULES.filter((rule) => ['network-program', 'network-module', 'fetch-call'].includes(rule.id));
   const hits = [];
   for (const entry of testCode.filter((item) => item.rel !== 'tests/no-weaken.test.js')) {
-    for (const hit of lineHits(entry.text(), rules)) hits.push(`${entry.rel}:${hit.line} ${hit.rule}`);
+    const found = lineHits(entry.text(), rules);
+    const known = TEST_DATA[entry.rel];
+    const data = known ? found.filter((hit) => hit.rule === known.rule) : [];
+    for (const hit of found) {
+      if (!(data.includes(hit) && data.length === known.count)) hits.push(`${entry.rel}:${hit.line} ${hit.rule}`);
+    }
   }
   assert.deepStrictEqual(hits, []);
 });
@@ -198,9 +218,24 @@ test('rule 5: no test starts a network program or loads a network module', () =>
 test('rule 5: a script that loads http or net names loopback hosts only', () => {
   const hits = [];
   for (const entry of scripts.concat(testCode.filter((item) => item.rel !== 'tests/no-weaken.test.js'))) {
-    for (const host of foreignHosts(entry.text())) hits.push(`${entry.rel}: ${host}`);
+    const refused = (TEST_HOSTS[entry.rel] || { hosts: [] }).hosts;
+    for (const host of foreignHosts(entry.text())) {
+      if (!refused.includes(host)) hits.push(`${entry.rel}: ${host}`);
+    }
   }
   assert.deepStrictEqual(hits, []);
+});
+
+test('the lists of accepted test data name test files that exist, never a script', () => {
+  const names = new Set(testCode.map((entry) => entry.rel));
+  for (const [rel, entry] of Object.entries(TEST_DATA).concat(Object.entries(TEST_HOSTS))) {
+    assert.ok(names.has(rel), `${rel} is a test file on disk`);
+    assert.ok(typeof entry.why === 'string' && entry.why.length > 10, `${rel}: the reason is written`);
+  }
+  for (const [rel, entry] of Object.entries(TEST_HOSTS)) {
+    const seen = foreignHosts(fs.readFileSync(path.join(PLUGIN, ...rel.split('/')), 'utf8'));
+    for (const host of entry.hosts) assert.ok(seen.includes(host), `${rel}: ${host} is listed and not in the file`);
+  }
 });
 
 test('rule 5: git.js refuses push, fetch, pull and clone before git starts', () => {

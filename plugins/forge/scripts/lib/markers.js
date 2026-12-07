@@ -74,7 +74,7 @@ async function scanFile(file, options) {
 /** The text with each marker replaced by `<class>`. A line that still holds a secret shape becomes `<SECRET>`. */
 function mask(text) {
   const scanner = secretScanner();
-  return String(text === null || text === undefined ? '' : text).split('\n').map((line) => {
+  return String(text === null || text === undefined ? '' : text).split(/\r?\n/).map((line) => {
     const masked = maskMarkers(line);
     return hasSecret(scanner, masked) ? `<${SECRET_CLASS}>` : masked;
   }).join('\n');

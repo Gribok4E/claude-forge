@@ -13,6 +13,7 @@ Forge never pushes and installs nothing. Read [Limits](#limits) before you rely 
 - git.
 - Windows: Git for Windows.
 - Optional: Docker with Compose, for products that start with containers.
+- Optional: Chrome, Chromium or Edge, for the browser checks of a feature with screens. Forge finds the browser itself. To pick one, set the environment variable `FORGE_UI_BROWSER` to the browser file. The value `none` switches the browser checks off; they are then reported as "not run".
 
 ## Check your access
 
@@ -149,7 +150,7 @@ Nothing is sent anywhere.
 4. Where Node cannot start, every Edit, Write and shell call is blocked in every project until Node is fixed or forge is disabled.
 5. Forge installs nothing. A missing tool turns checks into "not verified".
 6. The data-target check reads config files and listed environment names. A host that code builds at run time is not seen.
-7. Windows and Linux: not tested until the script tests and the guide `machine-check` ran there.
+7. Windows and Linux: not tested until the script tests and the guide `machine-check` ran there. This includes the browser checks: forge talks to the browser through a pipe, and that was run on macOS only.
 8. Not supported: claude.ai, Cowork, cloud sessions, desktop SSH and WSL sessions, `claude -p --bare`.
 9. Headless runs: every question of the shell guard is a deny.
 10. Lessons are personal and stay on one machine. They are not synced.

@@ -205,7 +205,9 @@ function roleRows(ctx) {
     return deny('G-ROLE', 5, Object.assign({}, values, { list: role ? values.list : 'everything but task and tool settings' }));
   }
   if (limit.none) return deny('G-ROLE', 6, values);
-  if (limit.allow && !limit.allow.some((dir) => paths.isInside(abs, dir))) return deny('G-ROLE', 7, values);
+  if (limit.allow && !limit.allow.some((dir) => paths.isInside(abs, dir))) {
+    return typeof limit.outside === 'string' && limit.outside !== '' ? verdict('deny', 'G-ROLE', 7, limit.outside) : deny('G-ROLE', 7, values);
+  }
   if (typeof limit.deny === 'string' && limit.deny !== '') return verdict('deny', 'G-ROLE', 7, limit.deny);
   return null;
 }

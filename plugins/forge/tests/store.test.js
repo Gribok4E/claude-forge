@@ -113,6 +113,32 @@ test('a quick record is never armed; a program record never locks code', () => {
   assert.deepStrictEqual([program.lookup.armed, store.lockState(program)], [false, { code: 'free', why: 'program', gate: null, doc: null }]);
 });
 
+test('arm: a feature replaces the registry row of a quick record on the branch; the quick ledger stays', () => {
+  const repo = newRepo();
+  const quick = helper.armFixture(repo, { feature: 'q1', kind: 'quick', tier: 'S' });
+  const quickLedger = quick.feature.paths.ledger;
+  const ctx = helper.ctxFor(repo);
+  assert.throws(() => store.arm(ctx, armData({ feature: 'q2', kind: 'quick' })), { code: 'EEXISTS' });
+  assert.throws(() => store.arm(ctx, armData({ feature: 'q1' })), { code: 'EEXISTS' });
+  assert.strictEqual(registryOf(repo).branches['feature/inv-export'].feature, 'q1');
+  assert.strictEqual(store.arm(ctx, armData()).feature, 'inv-export');
+  const row = registryOf(repo).branches['feature/inv-export'];
+  assert.deepStrictEqual([row.feature, row.kind, row.state], ['inv-export', 'feature', 'armed']);
+  assert.deepStrictEqual([ctx.lookup.armed, ctx.feature.name, store.lockState(ctx).code], [true, 'inv-export', 'locked']);
+  assert.ok(ledger.read(quickLedger).events.length > 0);
+  assert.throws(() => store.arm(helper.ctxFor(repo), armData({ feature: 'other' })), { code: 'EEXISTS' });
+});
+
+test('arm: when the arm over a quick record fails, the quick row comes back', () => {
+  const repo = newRepo();
+  helper.armFixture(repo, { feature: 'q1', kind: 'quick', tier: 'S' });
+  const before = registryOf(repo).branches['feature/inv-export'];
+  const ctx = helper.ctxFor(repo);
+  fs.writeFileSync(path.join(ctx.controlRoot, 'inv-export'), 'a file where the feature folder must be\n');
+  assert.throws(() => store.arm(ctx, armData()));
+  assert.deepStrictEqual(registryOf(repo).branches['feature/inv-export'], before);
+});
+
 test('append: a typed-only type with origin cli or hook throws ETYPED; with a typed origin it works', () => {
   const repo = newRepo();
   const typed = armedSmall(repo);

@@ -96,7 +96,7 @@ function abs(env, rel) {
 
 /** Parse one mock file: line 1 is fixed, then one JSON set per line. Throws EUIMOCK. */
 function parseMock(text) {
-  const lines = String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n').filter((line) => line.trim() !== '');
+  const lines = String(text).replace(/^\uFEFF/, '').split(/\r\n?|\n/).filter((line) => line.trim() !== '');
   const head = MOCK_LINE.exec(lines[0] || '');
   const fault = (message) => Object.assign(new Error(message), { code: 'EUIMOCK' });
   if (!head) throw fault('line 1 must be: window.__forgeMock = window.__forgeMock || {}; window.__forgeMock.<object> = {');
@@ -233,7 +233,7 @@ CHECKS.L03 = (env, scope) => scope.screens.concat(scope.kitHtml).flatMap((rel) =
 
 CHECKS.L04 = (env, scope) => scope.kitCss.flatMap((rel) => {
   const out = [];
-  (readText(abs(env, rel)) || '').replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' ')).split('\n').forEach((line, at) => {
+  (readText(abs(env, rel)) || '').replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' ')).split(/\r?\n/).forEach((line, at) => {
     if (/^\s*@/.test(line) || !line.includes(':')) return;
     const value = line.slice(line.indexOf(':')).replace(/var\([^()]*\)/g, '');
     if (/#[0-9a-fA-F]{3,8}\b|\b(rgb|rgba|hsl|hsla|oklch|oklab)\(/.test(value)) out.push(hit(rel, at + 1, 'colour literal in the kit CSS (use a token)'));
@@ -678,7 +678,7 @@ CHECKS.L30 = (env, scope) => scope.kitCss.flatMap((rel) => {
   const css = (readText(abs(env, rel)) || '').replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
   const out = [];
   let moves = false;
-  css.split('\n').forEach((line, at) => {
+  css.split(/\r?\n/).forEach((line, at) => {
     const decl = /^\s*(transition|animation)(-[a-z-]+)?\s*:\s*([^;]+)/.exec(line);
     if (!decl || /^\s*none\s*$/.test(decl[3])) return;
     moves = true;
@@ -706,7 +706,7 @@ CHECKS.L33 = (env, scope) => {
   const files = scope.all ? env.all.filter((rel) => /\.(html|css|js|json|svg|txt|md)$/.test(rel) && !rel.startsWith('kit/runtime/')) : scope.screens.concat(scope.kitHtml, scope.kitCss);
   return files.flatMap((rel) => {
     const out = [];
-    (readText(abs(env, rel)) || '').split('\n').forEach((line, at) => {
+    (readText(abs(env, rel)) || '').split(/\r?\n/).forEach((line, at) => {
       for (const m of line.matchAll(/(https?:)?\/\/([a-z0-9][a-z0-9.-]*\.[a-z]{2,})/gi)) {
         const host = m[2].toLowerCase();
         if (rel.endsWith('.svg') && host === 'www.w3.org') continue;
@@ -736,7 +736,7 @@ CHECKS.L34 = (env) => {
 
 function specAcs(env) {
   const out = [];
-  for (const line of (readText(env.p.specFile) || '').split('\n')) {
+  for (const line of (readText(env.p.specFile) || '').split(/\r?\n/)) {
     const m = /^\s*-\s*(AC-\d{3}\.\d+)\b(.*)$/.exec(line);
     if (m && !/\(withdrawn\)/.test(line)) out.push({ id: m[1], text: m[2], surfaces: (/surface:\s*([a-z, ]+)/i.exec(m[2]) || ['', ''])[1].split(',').map((item) => item.trim().toLowerCase()).filter(Boolean) });
   }
@@ -777,7 +777,7 @@ CHECKS.M03 = (env) => {
     for (const attr of object.attributes) { known.add(norm(attr.id)); known.add(norm(object.id + '.' + attr.id)); }
   }
   const out = [];
-  for (const line of text.slice(at + 11).split(/\n## /)[0].split('\n')) {
+  for (const line of text.slice(at + 11).split(/\n## /)[0].split(/\r?\n/)) {
     const m = /^-\s+([^:<]+):/.exec(line);
     if (m && !known.has(norm(m[1]))) out.push(inMap('the domain term "' + m[1].trim() + '" is not an object or attribute of the map and not in noUi'));
   }

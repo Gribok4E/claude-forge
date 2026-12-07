@@ -2,6 +2,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const gateparts = require('../lib/gateparts');
 const packet = require('../lib/ui-packet');
 const feedback = require('../lib/ui-feedback');
@@ -122,7 +123,7 @@ function mapRefusal(ctx, sub, err) {
 /** The refusal for an error of a UI library, or the error itself when it is not one. */
 function translate(ctx, sub, err) {
   if (err.code === 'EUIMAP') return mapRefusal(ctx, sub, err);
-  if (err.code === 'EUIGEN' || err.code === 'EUIFEEDBACK' || err.code === 'EUIPACKET') return refusal(1, err.message);
+  if (['EUIGEN', 'EUIFEEDBACK', 'EUIPACKET', 'EUILOOPBACK', 'EUICELLS', 'EUIDEP'].includes(err.code)) return refusal(1, err.message);
   if (err.code === 'EUIUSAGE') return refusal(2, err.message);
   return err;
 }
@@ -132,6 +133,36 @@ function guardMap(ctx, sub, fn) {
     return fn();
   } catch (err) {
     throw translate(ctx, sub, err);
+  }
+}
+
+/** The review server module (`scripts/ui-server.js`), or null. `ctx.uiDeps['ui-server']` wins. */
+function serverModule(ctx) {
+  if (ctx.uiDeps && Object.prototype.hasOwnProperty.call(ctx.uiDeps, 'ui-server')) return ctx.uiDeps['ui-server'];
+  try {
+    return require('../ui-server');
+  } catch (err) {
+    return null;
+  }
+}
+
+/** The first milestone with no approval, or null when the plan has none or all are approved. */
+function milestoneNow(ctx) {
+  const control = ctx.feature.control;
+  const total = Number(control.milestones) || 0;
+  for (let n = 1; n <= total; n += 1) if (!(control.gates && control.gates['m' + n] && control.gates['m' + n].approved)) return n;
+  return null;
+}
+
+/** Record one thing for `forgectl clean`; false when it could not be recorded. */
+function remember(ctx, entry) {
+  const created = packet.dep(ctx, 'created');
+  if (!created || typeof created.add !== 'function') return false;
+  try {
+    created.add(ctx, Object.assign({ scope: 'feature' }, entry));
+    return true;
+  } catch (err) {
+    return false;
   }
 }
 
@@ -217,14 +248,8 @@ function runInit(ctx, argv) {
   }
   const looks = mode === 'M' || mode === 'L' ? writeAxes(ctx) : 0;
   packet.setUi(ctx, { mode, kitMode: 'own', kitOrigin, extends: base ? base.dir : null, step: 'U1', gate: 'ui-kit', round: 1, look: null, mapHash: null, browser, fallback: browser ? 0 : 1, docsUi: d.uiRel });
-  const created = packet.dep(ctx, 'created');
-  if (created && typeof created.add === 'function') {
-    try {
-      created.add(ctx, { kind: 'dir', path: d.uiRel + '/review' });
-    } catch (err) {
-      ctx.out.line('note: the review folder could not be recorded for cleanup; remove it by hand after finish');
-    }
-  }
+  const recorded = packet.dep(ctx, 'created') === null || remember(ctx, { kind: 'dir', ref: d.review });
+  if (!recorded) ctx.out.line('note: the review folder could not be recorded for cleanup; remove it by hand after finish');
   ctx.append('ui.inited', { mode, kitOrigin, surfaces, browser, fallback: browser ? 0 : 1 });
   const kitText = base ? `kit extends ${base.dir}` : `kit ${kitOrigin}${components ? ` ${count(components, 'component')}` : ''}`;
   ctx.out.line(`ui init: mode ${mode} (${ctx.feature.control.repoType === 'new' ? 'new product' : 'existing product'}), ${kitText}, looks ${looks}`);
@@ -298,13 +323,35 @@ function formatProblem(ctx, problem) {
   return `${problem.rule} ${problem.file || problem.cell || ''}${problem.line ? ':' + problem.line : ''} ${problem.msg || ''}`.trim();
 }
 
+/**
+ * The probe measures in the shape of a packet `measure.json`: { cell: { anchor: { width: { x, y, w, h, width, height } } } }.
+ * @remarks The probe keys a view as `<cell>@<width>/<theme>`; only the light theme is kept. A value that already has the packet shape passes unchanged.
+ */
+function anchorMeasures(measures) {
+  const out = {};
+  for (const [view, measure] of Object.entries(measures || {})) {
+    const m = /^(.*)@(\d+)\/([a-z0-9-]+)$/i.exec(view);
+    if (!m) {
+      out[view] = measure;
+      continue;
+    }
+    if (m[3] !== 'light' || !measure || typeof measure.anchors !== 'object' || measure.anchors === null) continue;
+    for (const [anchor, box] of Object.entries(measure.anchors)) {
+      out[m[1]] = out[m[1]] || {};
+      out[m[1]][anchor] = out[m[1]][anchor] || {};
+      out[m[1]][anchor][m[2]] = Object.assign({ width: box.w, height: box.h }, box);
+    }
+  }
+  return out;
+}
+
 async function browserChecks(ctx, cells) {
   const probe = packet.dep(ctx, 'ui-probe');
   if (!probe || typeof probe.probe !== 'function') return { views: 0, problems: [], notRun: [`browser checks B01-B12: the probe module ${NOT_BUILT}`], browser: null, measures: {} };
   if (cells.length === 0) return { views: 0, problems: [], notRun: ['browser checks B01-B12: no cell to check'], browser: null, measures: {} };
   try {
     const got = await probe.probe(ctx, cells, {});
-    return { views: got.views || 0, problems: list(got.problems), notRun: list(got.notRun), browser: got.browser || null, measures: got.measures || {} };
+    return { views: got.views || 0, problems: list(got.problems), notRun: list(got.notRun), browser: got.browser || null, measures: anchorMeasures(got.measures) };
   } catch (err) {
     return { views: 0, problems: [], notRun: ['browser checks B01-B12: ' + String(err.message).slice(0, 120)], browser: null, measures: {} };
   }
@@ -364,7 +411,10 @@ async function checkSet(ctx, scope, args) {
   const ok = lines.length === 0 && source.notRun.length === 0;
   const files = new Set(source.problems.map((item) => item.file).filter(Boolean));
   const ms = Date.now() - started;
-  if (Object.keys(browser.measures).length > 0) packet.writeJson(path.join(packet.dirs(ctx).control, 'measures.json'), browser.measures);
+  if (Object.keys(browser.measures).length > 0) {
+    const file = path.join(packet.dirs(ctx).control, 'measures.json');
+    packet.writeJson(file, Object.assign({}, packet.readJson(file), browser.measures));
+  }
   const event = ctx.append('ui.checked', { scope, ok, problems: lines.length, cells: scope === 'map' ? packet.cellsOf(ctx).length : cells.length, views: browser.views, notRun: notRun.map((item) => String(item).slice(0, 160)).slice(0, 8), ms, hash: setHash(ctx, scope), tree: null, browser: browser.browser });
   if (args.json) {
     ctx.out.line(JSON.stringify({ scope, ok, problems: lines.slice(0, 200), cells: cells.length, views: browser.views, notRun, browser: browser.browser }));
@@ -456,10 +506,19 @@ async function checkBuilt(ctx, args) {
     ctx.out.line(`ui check --built: not run: the compare module ${NOT_BUILT}.`);
     return 1;
   }
-  const record = await compare.compareBuilt(ctx, { baseUrl: args['base-url'], all: args.all === true, sabotage: args.sabotage === true });
+  const milestone = milestoneNow(ctx);
+  const record = await compare.compareBuilt(ctx, { baseUrl: args['base-url'], all: args.all === true, sabotage: args.sabotage === true, milestone, shotsDir: path.join(packet.dirs(ctx).review, 'built') });
   const levels = record.levels || {};
   const green = record.verdict === 'green';
-  ctx.append('ui.checked', { scope: 'built', ok: green, problems: Object.values(levels).reduce((sum, n) => sum + (Number(n) || 0), 0), cells: record.cells || 0, views: 0, notRun: list(record.notRun), ms: 0, tree: record.tree || null });
+  const notRun = list(record.notRun).map((item) => String(item).slice(0, 160)).slice(0, 8);
+  if (record.verdict === 'not-run') {
+    ctx.append('ui.checked', { scope: 'built', ok: false, problems: 0, cells: 0, views: 0, notRun, ms: 0, tree: null });
+    ctx.out.line(`ui check --built: not run: ${notRun.join('; ') || 'no reason given'}. No parity record was written.`);
+    return 1;
+  }
+  ctx.append('ui.checked', { scope: 'built', ok: green, problems: Object.values(levels).reduce((sum, n) => sum + (Number(n) || 0), 0), cells: record.cells || 0, views: 0, notRun, ms: 0, tree: record.tree || null });
+  const planted = record.sabotage ? `${record.sabotage.found}/${record.sabotage.planted}` : null;
+  ctx.append('ui.parity-recorded', { ok: green, tree: record.tree || null, designHash: record.designHash || null, milestone, verdict: record.verdict, groups: list(record.groups).length, sabotage: planted });
   ctx.out.line(`ui check --built: ${green ? 'GREEN' : 'RED'}  ${record.cells || 0} cells on ${record.browser || 'no browser'}`);
   ctx.out.line(`levels: ${Object.keys(levels).map((key) => `${key} ${levels[key]}`).join(', ') || 'none'}; groups: ${list(record.groups).length}`);
   for (const group of list(record.groups).slice(0, 10)) ctx.out.line(`group: ${group.component} ${group.property} ${group.delta} (${group.cells} cells)${group.accepted ? ' accepted ' + group.accepted : ''}`);
@@ -610,8 +669,16 @@ async function runPage(ctx, argv) {
   const page = packet.dep(ctx, 'ui-page');
   const d = packet.dirs(ctx);
   if (args.stop) {
-    const sent = require('../gates/ui-flows').stopServer(ctx);
-    ctx.out.line(sent ? 'ui page: stop sent to the review server' : 'ui page: no review server is recorded');
+    const server = serverModule(ctx);
+    if (!server || typeof server.stop !== 'function' || typeof server.info !== 'function') {
+      const sent = require('../gates/ui-flows').stopServer(ctx);
+      ctx.out.line(sent ? 'ui page: stop sent to the review server' : 'ui page: no review server is recorded');
+      return 0;
+    }
+    const record = server.info(d.control);
+    if (!record) ctx.out.line('ui page: no review server is recorded');
+    else if (!record.pid) ctx.out.line('ui page: the review server is already stopped');
+    else ctx.out.line((await server.stop(d.control)).stopped ? 'ui page: stop sent to the review server' : 'ui page: the review server does not answer. It is already stopped.');
     return 0;
   }
   if (args.text) {
@@ -632,26 +699,28 @@ async function runPage(ctx, argv) {
   }
   const round = args.round ? { round: Number(args.round), opened: false, changedCells: 0 } : openRound(ctx, gate);
   const built = await page.build(ctx, { gate, round: round.round, built: args.built === true });
-  ctx.out.line(`ui page: round ${round.round} of gate ${gate}, ${count(built.cells, 'cell')}, must look ${list(built.mustLook).length}${round.round > 1 ? `, changed since round ${round.round - 1}: ${round.changedCells}` : ''}`);
+  const shown = Array.isArray(built.cells) ? built.cells.length : Number(built.cells) || 0;
+  ctx.out.line(`ui page: round ${round.round} of gate ${gate}, ${count(shown, 'cell')}, must look ${list(built.mustLook).length}${round.round > 1 ? `, changed since round ${round.round - 1}: ${round.changedCells}` : ''}`);
   let served = null;
-  let why = 'the page module has no server start';
-  const start = page.serve || page.startServer || page.start;
-  if (typeof start === 'function') {
+  let why = `the server module ${NOT_BUILT}`;
+  const server = serverModule(ctx);
+  if (server && typeof server.start === 'function') {
     try {
-      served = await start(ctx, { gate, round: round.round });
+      served = await server.start({ root: d.ui, stateDir: d.control, round: round.round, gate });
     } catch (err) {
       why = String(err.message).slice(0, 120);
     }
   }
-  const file = built.file ? 'file://' + String(built.file).split(path.sep).join('/').replace(/^([^/])/, '/$1') : `${d.uiRel}/review/index.html`;
+  const file = built.fileUrl || (built.file ? pathToFileURL(built.file).href : `${d.uiRel}/review/index.html`);
   if (served && served.url) {
     ctx.out.line(`open: ${served.url}     (macOS: open "<url>"; Windows: start "" "<url>"; Linux: xdg-open "<url>")`);
     ctx.out.line(`fallback: ${file}  (feedback by "Copy feedback")`);
     const created = packet.dep(ctx, 'created');
-    if (created && typeof created.add === 'function') {
-      try {
-        created.add(ctx, { kind: 'process', name: 'ui review server', meta: { stop: 'forgectl ui page --stop' } });
-      } catch (err) {
+    if (created && served.reused !== true) {
+      const meta = { purpose: 'ui review server', stop: 'forgectl ui page --stop' };
+      const startedAt = Number.isInteger(served.pid) && typeof created.startedAt === 'function' ? created.startedAt(served.pid) : null;
+      if (startedAt) meta.startedAt = startedAt;
+      if (!Number.isInteger(served.pid) || !remember(ctx, { kind: 'process', ref: String(served.pid), pid: served.pid, meta })) {
         ctx.out.line('note: stop the server at the end with: forgectl ui page --stop');
       }
     }

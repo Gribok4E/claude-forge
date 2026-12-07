@@ -13,6 +13,7 @@
 ## Coverage
 
 <!-- Each line ends as: answered (D-001), not relevant (<reason>), assumed (A-001) or open (N-001). A blank line is red. -->
+<!-- Size L (a program): replace the 12 lines by these 8: goal, actors, features, entities, journeys, constraints, first-release, out-of-scope. Size S: goal, main-flow, errors, out-of-scope. -->
 - goal:
 - actors:
 - main-flow:

@@ -4,6 +4,8 @@ const path = require('node:path');
 const sectiontable = require('./sectiontable');
 const otlp = require('./otlp');
 const markers = require('./markers');
+const launcher = require('./launcher');
+const dockerq = require('./dockerq');
 
 const SIGNAL_COLUMNS = ['ID', 'Kind', 'Name', 'Attributes', 'For', 'Alert', 'e2e'];
 const HEALTH_COLUMNS = ['Service', 'Live', 'Ready', 'Hard dependencies'];
@@ -485,22 +487,7 @@ function defaultGate(ctx) {
 
 /** Read `.dev/run.json` of a checkout: null or the run object. Bad JSON or a schema that is not 1 throws `ERUNJSON`. */
 function readRun(top) {
-  const launcher = guarded('launcher');
-  if (launcher && typeof launcher.readRun === 'function') return launcher.readRun(top);
-  let text = null;
-  try {
-    text = fs.readFileSync(path.join(top, '.dev', 'run.json'), 'utf8');
-  } catch (err) {
-    return null;
-  }
-  let run = null;
-  try {
-    run = JSON.parse(text);
-  } catch (err) {
-    throw fail('ERUNJSON', '.dev/run.json is not valid JSON');
-  }
-  if (!run || typeof run !== 'object' || run.schema !== 1) throw fail('ERUNJSON', '.dev/run.json: "schema" must be 1');
-  return run;
+  return launcher.readRun(top);
 }
 
 function isLocalUrl(url) {
@@ -750,8 +737,6 @@ function requirementsNotSeen(ctx, parsed, states) {
 }
 
 function memoryInUse(env) {
-  const dockerq = guarded('dockerq');
-  if (!dockerq || typeof dockerq.memoryInUse !== 'function') return null;
   try {
     return dockerq.memoryInUse(env);
   } catch (err) {
@@ -1036,10 +1021,10 @@ function smokePath(ctx) {
 }
 
 async function smokeOk(ctx, apps, smoke, opts) {
-  const launcher = guarded('launcher');
-  if (smoke !== null && launcher && typeof launcher.runVerb === 'function') {
-    const result = await launcher.runVerb(ctx.repo.top, 'e2e', { args: ['--only', smoke], timeoutMs: opts.smokeMs || 600000 });
-    return { ran: 'e2e', ok: Boolean(result) && result.code === 0 };
+  if (smoke !== null) {
+    const env = Object.assign({}, opts.env || ctx.env || process.env);
+    const result = await launcher.runVerb(ctx.repo.top, 'e2e', { args: ['--only', smoke], env, timeoutMs: opts.smokeMs || 600000 });
+    return { ran: 'e2e', ok: result.code === 0 };
   }
   for (const app of apps) {
     if ((await httpStatus(app.ready, opts.httpMs)) !== 200) return { ran: 'ready', ok: false };

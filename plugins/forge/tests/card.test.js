@@ -313,6 +313,14 @@ test('nextLines: each phase asks for its guide; a missing guide throws ENOGUIDE 
     ['intake', 'discover', 'spec', 'ui', 'design', 'plan', 'build', 'finish', 'fix', 'program', 'program', 'quick', null]);
 });
 
+test('nextLines: a program in phase discover asks for the guide discover-product, a feature never does', () => {
+  assert.deepStrictEqual(['discover', 'product', 'program'].map((phase) => card.guideOfPhase(phase, 'program')), ['discover-product', 'program', 'program']);
+  assert.deepStrictEqual(['feature', 'quick', null, undefined].map((kind) => card.guideOfPhase('discover', kind)), ['discover', 'discover', 'discover', 'discover']);
+  const { ctx } = armed({ feature: 'shop', kind: 'program', tier: 'L' });
+  assert.strictEqual(ctx.state().phase, 'discover');
+  assert.throws(() => card.nextLines(ctx), (err) => err.code === 'ENOGUIDE' && err.guide === 'discover-product');
+});
+
 test('nextLines: no feature prints the intake guide', () => {
   const repo = makeRepo({ files: { 'a.txt': 'a\n' } });
   repos.push(repo);

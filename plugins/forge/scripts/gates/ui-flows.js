@@ -187,9 +187,9 @@ function usedKit(ctx) {
 
 function stopServer(ctx) {
   const info = packet.readJson(path.join(packet.dirs(ctx).control, 'server.json'));
-  if (!info || !Number.isInteger(info.port)) return false;
+  if (!info || !Number.isInteger(info.port) || info.pid === null) return false;
   try {
-    const req = http.request({ host: '127.0.0.1', port: info.port, path: '/__forge/stop', method: 'POST', timeout: 1500, headers: { 'x-forge-token': String(info.token || ''), 'content-length': 0 } });
+    const req = http.request({ host: '127.0.0.1', port: info.port, path: '/__forge/stop', method: 'POST', timeout: 1500, headers: { cookie: `forge_ui_${info.port}=${String(info.token || '')}`, 'content-length': 0 } });
     req.on('error', () => {});
     req.on('timeout', () => req.destroy());
     req.end();
@@ -256,7 +256,7 @@ module.exports = {
     const created = packet.dep(ctx, 'created');
     if (created && typeof created.add === 'function' && fs.existsSync(looks)) {
       try {
-        created.add(ctx, { kind: 'tracked', path: `${d.uiRel}/kit/looks` });
+        created.add(ctx, { kind: 'tracked', ref: looks, scope: 'feature' });
       } catch (err) {
         ctx.append('note.added', { text: 'ui-flows: kit/looks could not be recorded for cleanup; remove it by hand after finish' });
       }

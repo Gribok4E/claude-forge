@@ -2,8 +2,11 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const approved = require('./approved');
+const diffcheck = require('./diffcheck');
 const gitlib = require('./git');
 const proc = require('./proc');
+const quality = require('./quality');
 const sabotage = require('./sabotage');
 const secretscan = require('./secretscan');
 const store = require('./store');
@@ -20,15 +23,6 @@ function fail(code, message, extra) {
   return Object.assign(new Error(message), { code }, extra);
 }
 
-function optional(name) {
-  try {
-    return require(name);
-  } catch (err) {
-    if (err && err.code === 'MODULE_NOT_FOUND' && String(err.message).includes(name.replace(/^\.\//, ''))) return null;
-    throw err;
-  }
-}
-
 // #region Due
 
 function ownProtectedHash(ctx, globs) {
@@ -43,17 +37,15 @@ function ownProtectedHash(ctx, globs) {
   return 'sha256:' + crypto.createHash('sha256').update(rows.sort().join('\n')).digest('hex');
 }
 
-/** Hash of the protected files at HEAD: the one of diffcheck when that module exists, else the same rule computed here. */
+/** Hash of the protected files: the one of diffcheck. When diffcheck cannot read the documents, the same rule is computed here at HEAD. */
 function protectedHash(ctx, info) {
-  const diffcheck = optional('./diffcheck');
-  if (diffcheck && typeof diffcheck.protectedHash === 'function') {
-    try {
-      const value = diffcheck.protectedHash(ctx);
-      if (typeof value === 'string' && value !== '') return value;
-    } catch (err) {
-      return null;
-    }
+  let value = null;
+  try {
+    value = diffcheck.protectedHash(ctx);
+  } catch (err) {
+    value = null;
   }
+  if (typeof value === 'string' && value !== '') return value;
   const globs = sabotage.qualityRules(ctx.pluginRoot).protectedDefaults.concat((info && info.protected) || []);
   return ownProtectedHash(ctx, globs);
 }
@@ -84,9 +76,6 @@ function due(ctx) {
 // #region Run
 
 function gateSteps(ctx) {
-  const quality = optional('./quality');
-  const approved = optional('./approved');
-  if (!quality || typeof quality.parseProfile !== 'function' || !approved) return null;
   try {
     const found = approved.textOf(ctx, `${ctx.feature.docsRel}/design.md`);
     if (!found) return null;
@@ -96,13 +85,17 @@ function gateSteps(ctx) {
   }
 }
 
+function isStandard(step) {
+  return (STEP_ALIASES[step] || [step]).some((name) => STANDARD_STEPS.includes(name));
+}
+
 function wanted(ctx, canaries, depth) {
   const valid = canaries.filter((c) => c && typeof c.step === 'string' && typeof c.file === 'string' && typeof c.content === 'string'
     && !path.isAbsolute(c.file) && !c.file.split(/[\\/]/).includes('..'));
-  if (depth !== 'deep') return valid.filter((c) => STANDARD_STEPS.includes(c.step));
+  if (depth !== 'deep') return valid.filter((c) => isStandard(c.step));
   const gates = gateSteps(ctx);
   if (gates === null) return valid;
-  return valid.filter((c) => (STEP_ALIASES[c.step] || [c.step]).some((name) => gates.includes(name)) || STANDARD_STEPS.includes(c.step));
+  return valid.filter((c) => (STEP_ALIASES[c.step] || [c.step]).some((name) => gates.includes(name)) || isStandard(c.step));
 }
 
 function nameOf(file) {

@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const causes = require('./causes');
 const lessons = require('./lessons');
 const lint = require('./lesson-lint');
 const metrics = require('./metrics');
@@ -245,12 +246,16 @@ function lintOf(ctx, record) {
   return errors.concat(meta, hint ? [{ rule: 'hint', msg: hint }] : []);
 }
 
+function tasteScope(scope) {
+  return causes.load().tasteScopes.includes(scope) ? scope : 'all';
+}
+
 function candidateOf(ctx, cand, n) {
   const kind = cand.kind;
   const base = { id: String(n), text: String(cand.text === undefined || cand.text === null ? '' : cand.text).trim(), kind };
   const origin = has(cand.origin) ? cand.origin : has(cand.slot) ? 'retro' : 'user';
   if (kind === 'taste') {
-    return clean(Object.assign(base, { scope: has(cand.scope) ? cand.scope : 'all', origin: 'ui', date: today(ctx) }));
+    return clean(Object.assign(base, { scope: tasteScope(cand.scope), origin: 'ui', date: today(ctx) }));
   }
   if (kind === 'fact') {
     return clean(Object.assign(base, { cause: cand.cause, origin, date: today(ctx), slot: cand.slot, repo: metrics.repoHash(ctx), src: cand.src }));
@@ -336,6 +341,7 @@ function queueLocked(ctx, cand) {
  * Write one candidate to lessons.pending.md: { ok: true, n, line, record }, { ok: false, errors: [{ rule, msg }] } (lint)
  * or { ok: false, errors: [], refusal, code } (another rule). cand = { kind, text, stack, role, cause, trigger, scope, slot, src, replaces, from, check, a, b, bad, good }.
  * @remarks Never writes lessons.md. Takes the lessons lock; throws ELOCKED after 5 s.
+ * A taste scope that is not in the list of causes.json (area 10 sends the name of a UI part) is stored as "all".
  */
 function queue(ctx, cand) {
   if (!cand || !KINDS.includes(cand.kind)) return refuse(`lessons: --kind is one of ${KINDS.join(', ')}`, 2);

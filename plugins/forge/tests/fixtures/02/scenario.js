@@ -95,7 +95,7 @@ function build() {
     { id: 'row 7: designer in the docs folder but not in ui', phase: 'open', path: p('docs', 'feat', 'spec.md'), ...sub('forge:ui-reviewer'), expect: 'G-ROLE' },
     { id: 'row 7: designer inside ui', phase: 'locked', path: p('docs', 'feat', 'ui', 'kit.html'), ...sub('forge:designer'), expect: 'pass' },
     { id: 'row 7: test author in the main checkout', phase: 'open', path: p('tests', 'new.test.cs'), ...sub('forge:test-author'), expect: 'G-ROLE' },
-    { id: 'row 7: attacker without an attack folder', phase: 'open', path: p('tests', 'attack', 'a.cs'), ...sub('forge:attacker'), expect: 'G-ROLE' },
+    { id: 'row 7: attacker without an attack folder', phase: 'open', path: p('tests', 'attack', 'a.cs'), ...sub('forge:attacker'), expect: 'G-ROLE', starts: 'forge: the attacker writes no file before the plan is approved.' },
     { id: 'row 7: wave builder in its worktree', phase: 'open', path: path.join(waveTop, 'src', 'app.cs'), cwd: waveTop, ...sub(BUILDER), expect: 'pass' },
     { id: 'row 7: wave builder writes the main checkout', phase: 'open', path: p('src', 'app.cs'), cwd: waveTop, ...sub(BUILDER), expect: 'G-ROLE' },
     { id: 'row 8: verify.md', phase: 'any', path: p('docs', 'feat', 'verify.md'), expect: 'G-VERIFY' },

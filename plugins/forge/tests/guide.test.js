@@ -157,3 +157,38 @@ test('guide: without a name it prints the list of guides', () => {
   const bare = makePlugin('plugin no guides', {});
   assert.strictEqual(forgectl(bare, plainDir(), ['guide']).out, 'guides: none in this plugin version\n');
 });
+
+test('guide: a recipe name prints the recipe; the list and the refusal name the recipes', () => {
+  const withRecipe = makePlugin('plugin recipes', {
+    'guides/spec.md': '# Spec\n', 'recipes/generic/recipe.md': '# Generic recipe\nstep one\n', 'recipes/generic/quality.json': '{}\n',
+  });
+  const one = forgectl(withRecipe, plainDir(), ['guide', 'generic']);
+  assert.strictEqual(one.code, 0, one.err);
+  assert.deepStrictEqual(one.lines, ['# Generic recipe', 'step one']);
+  assert.deepStrictEqual(forgectl(withRecipe, plainDir(), ['guide']).lines, ['guides: spec', 'recipes: generic', 'Print one with: forgectl guide <name>']);
+  const none = forgectl(withRecipe, plainDir(), ['guide', 'nope']);
+  assert.strictEqual(none.code, 1);
+  assert.strictEqual(none.err, 'forgectl guide: no guide "nope". Guides: spec. Recipes: generic\n');
+});
+
+test('guide: a long list of guides is wrapped, no name is cut', () => {
+  const files = {};
+  const names = Array.from({ length: 60 }, (_, i) => 'guide-number-' + String(i).padStart(2, '0'));
+  for (const name of names) files['guides/' + name + '.md'] = '# x\n';
+  const r = forgectl(makePlugin('plugin many guides', files), plainDir(), ['guide']);
+  assert.strictEqual(r.code, 0, r.err);
+  const listed = r.lines.slice(0, -1);
+  assert.ok(listed.length > 1 && listed.every((line) => line.length <= 200), listed.join('|'));
+  assert.deepStrictEqual(listed.join('').replace(/^guides: /, '').split(/,\s+/), names);
+});
+
+test('guide: the list of this plugin names every guide file and every recipe', () => {
+  const real = path.join(__dirname, '..');
+  const r = forgectl(real, plainDir(), ['guide']);
+  assert.strictEqual(r.code, 0, r.err);
+  const text = r.lines.join(' ');
+  for (const file of fs.readdirSync(path.join(real, 'guides')).filter((name) => /^[a-z][a-z0-9-]*\.md$/.test(name))) {
+    assert.match(text, new RegExp('[ ,]' + file.slice(0, -3) + '(,|$| )'), file);
+  }
+  for (const name of ['dotnet-sqlserver', 'generic', 'ts-node-react']) assert.ok(text.includes(name), name);
+});

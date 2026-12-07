@@ -120,7 +120,7 @@ function bigDiff(top, args) {
   const r = proc.run('git', ['--no-optional-locks', '-C', top, ...args], { maxBuffer: MAX_DIFF_BYTES + 1024 * 1024, timeoutMs: 120000 });
   if (r.code !== 0 || Buffer.byteLength(r.stdout || '') > MAX_DIFF_BYTES) {
     const text = String(r.stderr || '').trim();
-    if (r.code !== 0 && text !== '' && !/maxBuffer|ENOBUFS/i.test(text)) throw fail('EGIT', `diffcheck: git ${args[0]} failed: ${text.split('\n')[0]}`);
+    if (r.code !== 0 && text !== '' && !/maxBuffer|ENOBUFS/i.test(text)) throw fail('EGIT', `diffcheck: git ${args[0]} failed: ${text.split(/\r?\n/)[0]}`);
     throw fail('ETOOLARGE', 'diffcheck: the diff is larger than 64 MB. Not scanned. Commit in smaller parts.');
   }
   return r.stdout;
@@ -136,9 +136,9 @@ function newFileLines(top, file) {
     return [];
   }
   if (buffer.includes(0)) return null;
-  const lines = buffer.toString('utf8').split('\n');
+  const lines = buffer.toString('utf8').split(/\r?\n/);
   if (lines[lines.length - 1] === '') lines.pop();
-  return lines.map((text, i) => ({ file, line: i + 1, text: text.replace(/\r$/, '') }));
+  return lines.map((text, i) => ({ file, line: i + 1, text }));
 }
 
 function collect(top, range, docsRel, withUntracked) {

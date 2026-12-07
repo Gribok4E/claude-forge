@@ -76,8 +76,7 @@ function readCobertura(text, put) {
 
 function readLcov(text, put) {
   let current = null;
-  for (const raw of text.split('\n')) {
-    const line = raw.replace(/\r$/, '');
+  for (const line of text.split(/\r?\n/)) {
     if (line.startsWith('SF:')) current = line.slice(3).trim();
     else if (line === 'end_of_record') current = null;
     else if (line.startsWith('DA:') && current !== null) {

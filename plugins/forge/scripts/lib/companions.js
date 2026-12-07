@@ -168,6 +168,11 @@ function current(ctx, cat) {
   return state;
 }
 
+/** True when the tool of a key is there: found by the script, or recorded as 'yes' in this session. An unknown key is false. */
+function has(ctx, key, cat) {
+  return current(ctx, cat)[key] === 'yes';
+}
+
 function keepNewest(sessions) {
   const ids = Object.keys(sessions).sort((a, b) => String(sessions[b].t).localeCompare(String(sessions[a].t)));
   const out = {};
@@ -219,4 +224,4 @@ function rows(cat, state) {
 
 // #endregion
 
-module.exports = { detect, current, record, rows, seenOf, parsePairs, sessionKeys, scriptKeys, onPath, hasPlaywright, VALUES };
+module.exports = { detect, current, has, record, rows, seenOf, parsePairs, sessionKeys, scriptKeys, onPath, hasPlaywright, VALUES };

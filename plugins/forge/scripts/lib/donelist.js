@@ -10,6 +10,7 @@ const EVENT = /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/;
 const NEEDS = ['ok', 'any'];
 const BINDS = ['tree', 'spec', 'protected', 'none'];
 const RULES = ['weakened-covered', 'each-gate'];
+const MISSING = ['open', 'not-verified'];
 const ORDER = ['open', 'stale', 'not-verified', 'proven'];
 
 function fail(message) {
@@ -40,6 +41,7 @@ function checkProof(item, part, conditions) {
   if (!isPlain(part) || typeof part.event !== 'string' || !EVENT.test(part.event)) throw fail(`${where} needs an event type`);
   if (part.need !== undefined && !NEEDS.includes(part.need)) throw fail(`${where} ${part.event} has an unknown "need"`);
   if (part.bind !== undefined && !BINDS.includes(part.bind)) throw fail(`${where} ${part.event} has an unknown "bind"`);
+  if (part.missing !== undefined && !MISSING.includes(part.missing)) throw fail(`${where} ${part.event} has an unknown "missing"`);
   if (part.rule !== undefined && !RULES.includes(part.rule)) throw fail(`${where} ${part.event} has an unknown "rule"`);
   if (part.tiers !== undefined && !isList(part.tiers, (tier) => TIERS.includes(tier))) throw fail(`${where} ${part.event} has an unknown tier`);
   if (part.when !== undefined && !isList(part.when, (token) => WHEN.test(token))) throw fail(`${where} ${part.event} has an unknown "when"`);
@@ -209,6 +211,7 @@ function partState(item, part, events, opts) {
   if (part.rule === 'each-gate') return eachGate(events, opts);
   const scope = part.where ? ' with ' + Object.keys(part.where).map((key) => `${key} ${part.where[key]}`).join(', ') : '';
   const data = latest(events, part.event, part.where);
+  if (!data && part.missing === 'not-verified') return { state: 'not-verified', reason: `no ${part.event}${scope}: the check did not measure` };
   if (!data) return { state: 'open', reason: `no ${part.event}${scope}` };
   if (data.mode === 'none' || data.result === 'skipped' || data.notVerified === true) {
     return { state: 'not-verified', reason: `${part.event} did not run the check` };
@@ -230,6 +233,7 @@ function applies(part, opts) {
  * proofDetail(item, events, options) -> { state, parts: [{ event, state, reason }] }. events: oldest first, as store.events gives them.
  * options: { tree, approvedHashes } and, when known, { tier, gate, facts, stage, gates, approvedGates, protectedHash }.
  * stage is the built stage of forge: a proof of a later stage is "not verified". The worst part gives the state.
+ * A proof part with "missing": "not-verified" is "not verified" while its event does not exist (the check writes no event when it cannot measure).
  */
 function proofDetail(item, events, options) {
   const opts = options || {};

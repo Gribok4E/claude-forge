@@ -235,3 +235,41 @@ test('launcher: noteDevFolder writes one entry for an ignored .dev folder', (t) 
   assert.equal(entries[0].meta.purpose, 'dev-folder');
   assert.doesNotThrow(() => launcher.noteDevFolder({ repo: null }));
 });
+
+test('launcher: isUp and baseUrl read .dev/run.json of the checkout', (t) => {
+  const repo = makeRepo({ files: { 'readme.txt': 'x\n' } });
+  t.after(() => repo.cleanup());
+  const ctx = { repo: { top: repo.top } };
+  assert.equal(launcher.isUp(ctx), false);
+  assert.equal(launcher.baseUrl(ctx), null);
+  assert.equal(launcher.isUp(null), false);
+  repo.write('.dev/run.json', '{ not json');
+  assert.equal(launcher.isUp(ctx), false);
+  assert.equal(launcher.baseUrl(ctx), null);
+  repo.write('.dev/run.json', JSON.stringify({ schema: 1, instance: 'shop-00000000', baseUrl: 'http://127.0.0.1:64720' }));
+  assert.equal(launcher.isUp(ctx), true);
+  assert.equal(launcher.baseUrl(ctx), 'http://127.0.0.1:64720');
+  repo.write('.dev/run.json', JSON.stringify({ schema: 1, instance: 'shop-00000000', baseUrl: 'http://shop.example.com' }));
+  assert.equal(launcher.isUp(ctx), true);
+  assert.equal(launcher.baseUrl(ctx), null);
+  repo.write('.dev/run.json', JSON.stringify({ schema: 1, instance: 'shop-00000000' }));
+  assert.equal(launcher.baseUrl(ctx), null);
+});
+
+test('launcher: recipeHot lists the files of the recipe table "Files to create"', (t) => {
+  assert.deepEqual(launcher.recipeHot('dotnet-sqlserver'), ['dev', 'dev.cmd', 'tools/Dev/**', 'tools/Seed/**', 'compose.yaml', 'ops/otelcol.yaml', '.gitattributes', '.gitignore']);
+  assert.deepEqual(launcher.recipeHot('ts-node-react'), ['dev', 'dev.cmd', 'tools/dev.mjs', 'tools/dev.config.json', 'compose.yaml', 'ops/otelcol.yaml', 'instrumentation.ts', '.gitignore']);
+  assert.deepEqual(launcher.recipeHot(), ['dev', 'dev.cmd', 'ops/otelcol.yaml', '.gitignore']);
+  assert.deepEqual(launcher.recipeHot('generic'), launcher.recipeHot(null));
+  assert.deepEqual(launcher.recipeHot('no-such-stack'), []);
+  assert.deepEqual(launcher.recipeHot('../guides'), []);
+  const repo = makeRepo({ files: { 'own/recipe.md': '# Recipe\n\n## 3 Files to create\n\nNo table here.\n\n## 4 Next\n\n| File |\n|---|\n| `x` |\n' } });
+  t.after(() => repo.cleanup());
+  assert.deepEqual(launcher.recipeHot('own', repo.top), []);
+});
+
+test('launcher: tools/dev.config.json is a start-up file', () => {
+  assert.deepEqual(launcher.groupsOf('tools/dev.config.json'), ['launcher']);
+  assert.deepEqual(launcher.groupsOf('tools/dev.mjs'), ['launcher']);
+  assert.deepEqual(launcher.groupsOf('tools/other/dev.config.json'), []);
+});

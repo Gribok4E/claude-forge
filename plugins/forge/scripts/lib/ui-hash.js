@@ -32,7 +32,7 @@ function sortKeys(value) {
 }
 
 function cleanText(text) {
-  return text.replace(/^﻿/, '').replace(/\r\n?/g, '\n').split('\n').map((line) => line.replace(/[ \t]+$/, '')).join('\n').replace(/\n+$/, '') + '\n';
+  return text.replace(/^﻿/, '').replace(/\r\n?/g, '\n').split(/\n/).map((line) => line.replace(/[ \t]+$/, '')).join('\n').replace(/\n+$/, '') + '\n';
 }
 
 /** Hash of one file by content: text without BOM, CRLF and trailing space; JSON with sorted keys; binary raw. */
@@ -126,7 +126,7 @@ function cellFile(uiDir, cell) {
 }
 
 function mockPart(text, state) {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const lines = text.split(/\r\n?|\n/);
   const wanted = lines.filter((line) => line.startsWith('"default"') || line.startsWith('"' + state + '"'));
   return lines[0] + '\n' + wanted.join('\n');
 }

@@ -209,6 +209,28 @@ test('P06: a red lint means no proposal; the log holds the lines', async () => {
   assert.strictEqual(fs.existsSync(path.join(w.top, '.git', 'forge', 'feat', 'presented')), false);
 });
 
+test('open weakened items of diffcheck are printed under "Weakened", stored with the proposal and taken over by the approval', async () => {
+  const w = build();
+  const { ctx } = w.cli();
+  store.append(ctx, 'diffcheck.run', { scope: 'task', ok: true, tree: 't1', red: 0, weakened: 2, warn: 0, weakenedKeys: ['w:abc123', 'w:def456'], file: 'evidence/none.json' });
+  const mods = world.modules();
+  const own = mods.spec.summary;
+  mods.spec.summary = (c) => Object.assign(own(c), { weakened: ['skipped test a.cs:4 [w:def456] flaky on CI'] });
+  mods.spec.canApprove = () => ({ ok: true, reason: '', extras: { weakenedKeys: ['w:000001'] } });
+  const r = await run(w, ['spec'], mods);
+  assert.strictEqual(r.code, 0, r.lines.join('\n'));
+  assert.ok(r.lines.includes('Weakened: skipped test a.cs:4 [w:def456] flaky on CI; unknown (run the diffcheck again) (w:abc123; no reason given)'), r.lines.join('\n'));
+  assert.deepStrictEqual(w.events('gate.proposed').pop().data.weakenedKeys, ['w:abc123', 'w:def456']);
+  await approveGate(w, 'spec', mods);
+  assert.deepStrictEqual(w.events('gate.approved').pop().data.weakenedKeys, ['w:000001', 'w:abc123', 'w:def456']);
+
+  const clean = build();
+  assert.strictEqual((await run(clean, ['spec'])).code, 0);
+  assert.ok(!('weakenedKeys' in clean.events('gate.proposed').pop().data));
+  await approveGate(clean, 'spec');
+  assert.ok(!('weakenedKeys' in clean.events('gate.approved').pop().data));
+});
+
 test('a lint with warn: true does not stop the proposal; its line is under "Not verified"', async () => {
   const w = build();
   const mods = world.modules();

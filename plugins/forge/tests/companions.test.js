@@ -133,6 +133,11 @@ test('companions: a session tool is unknown until it is recorded; a record merge
   assert.strictEqual(after.atlassian, 'yes');
   assert.strictEqual(after.rider, 'yes');
   assert.strictEqual(after['browser-pane'], 'no');
+  assert.strictEqual(companions.has(ctx, 'atlassian', cat), true);
+  assert.strictEqual(companions.has(ctx, 'browser-pane'), false);
+  assert.strictEqual(companions.has(ctx, 'frontend-design'), false, 'unknown is not yes');
+  assert.strictEqual(companions.has(ctx, 'review-skills'), true, 'a script key');
+  assert.strictEqual(companions.has(ctx, 'nosuch'), false);
   assert.strictEqual(after['frontend-design'], 'unknown');
   ctx.reload();
   const events = store.events(ctx, { type: 'companions.recorded' });

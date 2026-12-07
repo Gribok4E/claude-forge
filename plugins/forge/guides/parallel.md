@@ -44,6 +44,7 @@ Never at the same time:
 
 Cases:
 - Tier S: only steps 1, 2 and 3.
+- Tier L, two features of a program at the same time: `forgectl guide program-parallel`.
 - A new product has no launcher yet. The jobs that need a launcher are skipped until it exists. An existing repo follows the same map.
 - A background job is still running at the approval: the approval does not wait. A job that a later gate needs (the baseline) is checked by that gate.
 - The session ended while a job ran: the job goes on and writes its result. `forgectl next` shows it in the next session.

@@ -62,13 +62,23 @@ function touchesStack(name, mode) {
   return name === 'final-verify' || (name === 'attack' && mode === 'final');
 }
 
-/** The stack of the checkout: { up: true | false | null, baseUrl }. up is null when no launcher library can tell. */
+/**
+ * The stack of the checkout: { up: true | false | null, baseUrl }.
+ * @remarks Up means: `.dev/run.json` exists (the launcher writes it at `up` and removes it at `down`). up is null when no launcher library or no launcher file can tell.
+ */
 function stackOf(ctx) {
   const launcher = optional('../lib/launcher');
-  if (!launcher || typeof launcher.isUp !== 'function') return { up: null, baseUrl: null };
-  const up = Boolean(launcher.isUp(ctx));
-  const baseUrl = up && typeof launcher.baseUrl === 'function' ? launcher.baseUrl(ctx) || null : null;
-  return { up, baseUrl };
+  if (!launcher || typeof launcher.readRun !== 'function' || !ctx.repo) return { up: null, baseUrl: null };
+  if (typeof launcher.findLauncher === 'function' && !launcher.findLauncher(ctx.repo.top)) return { up: null, baseUrl: null };
+  let run;
+  try {
+    run = launcher.readRun(ctx.repo.top);
+  } catch (err) {
+    if (err && err.code === 'ERUNJSON') throw refusal(1, `refused: ${err.message}: run ./dev down, then ./dev up`);
+    throw err;
+  }
+  if (!run) return { up: false, baseUrl: null };
+  return { up: true, baseUrl: typeof run.baseUrl === 'string' && run.baseUrl !== '' ? run.baseUrl : null };
 }
 
 function stackChecks(ctx, deps) {
@@ -153,19 +163,35 @@ function countText(counts) {
   return Object.keys(counts).map((key) => `${counts[key]} ${key}`).join(', ');
 }
 
-function nextLine(name, file, gate) {
+function nextLine(name, file, gate, round) {
   if (name === 'review') return `next: forgectl review-check add "${file}" --source review`;
   if (name === 'attack') return `next: forgectl review-check add "${file}" --source attack`;
   if (name === 'prep') return `next: the notes wait for the approval of the gate ${gate}. forgectl next`;
   if (name === 'design-options') return 'next: write the options and your choice into design.md (forgectl guide design). Read the stored file first.';
+  if (name === 'ui-screens') return 'next: forgectl ui gen, then forgectl ui check --flows. Run forgectl incident for a failed agent. Go on with forgectl guide ui-flows.';
+  if (name === 'ui-review') return `next: forgectl ui check --findings ${round}, then fix the confirmed blocker and major rows (forgectl guide ui-flows)`;
   return 'next: fix every "weak", "missing" and failed walk step, then forgectl done';
 }
 
+/** Copy a stored review result to the file that the open review round names (<round dir>/r<N>/deep.json); the stored path when there is no such round. */
+function roundCopy(ctx, json, stored) {
+  const open = deep.openRound(ctx);
+  if (!open || typeof open.dir !== 'string' || open.dir === '' || !Number.isInteger(open.round)) return stored;
+  const target = path.join(open.dir, 'r' + open.round, 'deep.json');
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, JSON.stringify(json, null, 2) + '\n');
+  } catch (err) {
+    return stored;
+  }
+  return target;
+}
+
 /** The printed lines of a stored result. */
-function doneLines(name, json, file, counts, incomplete) {
+function doneLines(name, json, file, counts, incomplete, addFile) {
   const lines = [`deep ${name}: stored. ${countText(counts)}`, `file: ${file}`];
   if (incomplete) lines.push('INCOMPLETE: one or more agents failed. Their part is missing. Run the workflow again, or do that part with the fallback of forgectl guide deep.');
-  lines.push(nextLine(name, file, json.gate));
+  lines.push(nextLine(name, addFile || file, json.gate, json.round));
   return lines;
 }
 
@@ -190,7 +216,7 @@ function done(ctx, argv) {
   const counts = deep.countsOf(opts.name, json);
   const incomplete = deep.isIncomplete(json);
   ctx.append('deep.done', { workflow: opts.name, fileRel: deep.fileRel(ctx, file), counts, incomplete });
-  ctx.out.lines(doneLines(opts.name, json, file, counts, incomplete));
+  ctx.out.lines(doneLines(opts.name, json, file, counts, incomplete, opts.name === 'review' ? roundCopy(ctx, json, file) : file));
   return 0;
 }
 

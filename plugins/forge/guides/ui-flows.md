@@ -9,6 +9,9 @@ Start agents only with `forgectl brief <role> --mode <mode> [--part <x>]` and th
    - mode `screens`, one per cluster of `map.json` (8 to 12 screens each): `--part <cluster>`;
    - one in mode `nonscreen` (emails, print pages, exports, system pages).
    After a rate-limit error halve the number and run `forgectl incident`. While they run you may do steps 3 to 6 of `forgectl guide design` (documents only).
+<!-- forge:if depth=deep -->
+   Deep depth: build every brief first (`forgectl brief designer --mode screens --part <cluster>`, one for `nonscreen`, one for `kit-add`). Then run `forgectl deep start ui-screens` and pass the brief paths. It prints "unknown": start the agents by hand as above. A result with failed agents: run `forgectl incident`.
+<!-- forge:end -->
 3. Each answer: run `forgectl ui check --files <its files>`. Red: one designer in mode `fix` with at most 3 files.
 4. All are back: start ONE designer in mode `kit-add` for all lines of `kit/requests.json`. It writes only `kit/additions/`. Then `forgectl ui gen` and `forgectl ui check --flows`.
 5. Run `forgectl ui gen --handoff`, then `forgectl ui shots`. In parallel:
@@ -17,7 +20,7 @@ Start agents only with `forgectl brief <role> --mode <mode> [--part <x>]` and th
    - `forge:spec-checker` and `forge:attacker` on `handoff/trace.md` (`--part ui-trace`). They do not see each other.
    Then `forgectl ui check --findings <round>`. Then one reviewer in mode `refute` on the open blocker and major rows. Fix loop: at most 2 rounds.
 <!-- forge:if depth=deep -->
-   Deep depth: at most 3 fix rounds, and a second reviewer alone per flow packet.
+   Deep depth: at most 3 fix rounds, and a second reviewer alone per flow packet. Build every brief first (review and walk per packet, one `--mode refute`, the two `--part ui-trace` briefs). Then run `forgectl deep start ui-review` and pass the brief paths. It prints "unknown": start the agents by hand as above. The refute pass runs inside it; run `forgectl ui check --findings <round>` after it.
 <!-- forge:end -->
 6. Start one designer in mode `polish` on the default cells of the top flows. Run `forgectl ui check --flows` again.
 7. Business points you are not sure of become "Business questions" on the page: at most 5, each with a recommended answer.

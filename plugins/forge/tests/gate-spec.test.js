@@ -104,6 +104,26 @@ test('documents: the folders of the control record are used, not the text "docs/
   assert.match(gate.documents(ctx)[1].key, /^specs\/rules\.md#rules:BR-014,/);
 });
 
+test('documents: tier S with a UI folder adds the UI set of area 10; tier M does not', () => {
+  const small = smallWorld();
+  const uiRel = `docs/${mutations.FEATURE}/ui/`;
+  small.repo.write(uiRel + 'map.json', '{}\n');
+  assert.strictEqual(gate.documents(fresh(small)).length, 2, 'no UI mode in the record: no UI entry');
+  store.append(fresh(small), 'feature.updated', { extra: { ui: { mode: 'S' } } });
+  const docs = gate.documents(fresh(small));
+  assert.strictEqual(docs.length, 3);
+  assert.deepStrictEqual([docs[2].path, docs[2].part, docs[2].key], [uiRel, 'ui', uiRel + '#ui:s']);
+  assert.ok(docs[2].files.includes(uiRel + 'map.json'), JSON.stringify(docs[2].files));
+  const hashes = propose.lib.hashDocs(small.repo.top, docs);
+  assert.deepStrictEqual(hashes.missing, []);
+  assert.match(hashes.hashes[uiRel + '#ui:s'], /^sha256:/);
+
+  const medium = world();
+  medium.repo.write(uiRel + 'map.json', '{}\n');
+  store.append(fresh(medium), 'feature.updated', { extra: { ui: { mode: 'M' } } });
+  assert.strictEqual(gate.documents(fresh(medium)).length, 2);
+});
+
 test('lints: one lint per rule code, so the approval stores the rule codes', () => {
   const w = world();
   const names = gate.lints(fresh(w)).map((lint) => lint.name);
@@ -111,6 +131,7 @@ test('lints: one lint per rule code, so the approval stores the rule codes', () 
   for (const code of speclint.CODES.concat(['docs', 'T01', 'T02', 'T10', 'T15', 'T21', 'T25', 'T30', 'T60', 'T40', 'B01', 'B02', 'C01', 'C03', 'committed'])) {
     assert.ok(names.includes(code), code);
   }
+  assert.ok(names.includes('signals'), 'the signals lint of area 09a is a lint of the gate');
   assert.ok(!names.includes('P3'), 'the plan part is linted in tier S only');
   const small = gate.lints(fresh(smallWorld())).map((lint) => lint.name);
   assert.ok(small.includes('P3') && small.includes('P4') && !small.includes('committed'));
@@ -164,6 +185,35 @@ test('a red lint of each family reaches the gate: table, join, budget, cite', as
   const cited = await runLints(fresh(cite));
   assert.ok(red(cited).includes('C03'), JSON.stringify(red(cited)));
   assert.strictEqual(gate.canApprove(fresh(cite)).ok, false);
+});
+
+test('signals: the lint of area 09a reaches the gate; a line that L12 reports is not reported twice', async (t) => {
+  const signals = require('../scripts/lib/signals');
+  const twice = checked(world());
+  const text = twice.repo.read(SPEC);
+  const first = /^Signals: .*$/m.exec(text)[0];
+  twice.edit('spec', first + '\n', first + '\n' + first + '\n');
+  twice.repo.commit('docs');
+  const doubled = await runLints(fresh(twice));
+  assert.deepStrictEqual(red(doubled), ['signals']);
+  assert.deepStrictEqual(doubled.signals.lines, ['R-001 has 2 "Signals:" lines, exactly one is allowed (line 36)']);
+  assert.match(gate.canApprove(fresh(twice)).reason, /^signals R-001 has 2 "Signals:" lines/);
+
+  const none = checked(world());
+  none.edit('spec', first + '\n', '');
+  none.repo.commit('docs');
+  const missing = await runLints(fresh(none));
+  assert.deepStrictEqual(red(missing), ['L12']);
+  assert.deepStrictEqual(missing.signals, { ok: true, lines: [] });
+
+  const real = signals.lint;
+  t.after(() => {
+    signals.lint = real;
+  });
+  signals.lint = () => { throw new Error('boom'); };
+  const broken = await runLints(fresh(checked(world())));
+  assert.deepStrictEqual(red(broken), ['signals']);
+  assert.deepStrictEqual(broken.signals.lines, ['the signals lint could not run: boom']);
 });
 
 test('a missing spec.md: the lint "docs" is red with the way out, nothing throws', async () => {

@@ -143,7 +143,7 @@ function copySeed(ctx) {
 }
 
 function runtimeVersion() {
-  const first = (readText(path.join(UI_TEMPLATES, 'runtime', 'shell.js')) || '').split('\n')[0];
+  const first = (readText(path.join(UI_TEMPLATES, 'runtime', 'shell.js')) || '').split(/\r?\n/)[0];
   const found = /forge-ui-runtime ([0-9][\w.-]*)/.exec(first);
   return found ? found[1] : '0';
 }

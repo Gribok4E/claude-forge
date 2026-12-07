@@ -5,7 +5,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { isolateGit } = require('./helpers/store');
-const sabotage = require('../scripts/lib/sabotage');
+const { lib } = require('./fixtures/09b/g2-helper');
+
+const sabotage = lib('sabotage');
 const command = require('../scripts/commands/sabotage');
 const brief = require('../scripts/briefs/saboteur');
 const created = require('../scripts/lib/created');
@@ -99,6 +101,18 @@ test('sabotage: the plan counts faults by depth and by changed code file', () =>
   for (const name of ['a', 'b', 'c', 'd']) deep.repo.write(`src/more-${name}.js`, `'use strict';\nmodule.exports = (x) => x > 1;\n`);
   deep.repo.commit('more code');
   assert.strictEqual(sabotage.plan(deep.ctx).logic, 10);
+});
+
+test('sabotage: the milestone range is the one of diffcheck: gate approval first, then the first task start', () => {
+  const w = world();
+  const planHead = store.lastEvent(w.ctx, 'gate.approved', (e) => e.data.gate === 'plan').head;
+  assert.notStrictEqual(planHead, w.repo.git(['rev-parse', 'HEAD']).trim(), 'the code commit is after the plan gate');
+  assert.deepStrictEqual(sabotage.plan(w.ctx).files.map((f) => f.file), ['src/audit.js', 'src/calc.js']);
+  w.ctx.append('task.started', { task: 'T-001', milestone: 1, enabling: false, checkout: 'main' });
+  assert.deepStrictEqual(sabotage.plan(w.ctx).files.map((f) => f.file), ['src/audit.js', 'src/calc.js'], 'an empty range of area 05 starts at the gate before');
+  w.repo.write('src/later.js', "'use strict';\nmodule.exports = (x) => x > 1;\n");
+  w.repo.commit('later code');
+  assert.deepStrictEqual(sabotage.plan(w.ctx).files.map((f) => f.file), ['src/later.js'], 'the range starts at the first task of the milestone');
 });
 
 test('sabotage: a guard fault is due when the milestone adds such a guard, and once only', () => {

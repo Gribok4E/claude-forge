@@ -154,6 +154,33 @@ test('lint --gate design adds the security tables', (t) => {
   assert.strictEqual(store.lastEvent(ctx, 'rules.linted').data.gate, 'design');
 });
 
+test('gate lint: rules.lint(ctx, gate) gives the gate modules { ok, problems } and appends no event', (t) => {
+  const gateparts = require('../scripts/lib/gateparts');
+  const { ctx } = armed(t);
+  const before = store.events(ctx, {}).length;
+  assert.deepStrictEqual(rules.lint(ctx, 'design'), { ok: true, problems: [], errors: [] });
+  assert.deepStrictEqual(rules.gateLint(ctx, 'spec'), { ok: true, problems: [], errors: [] });
+  put(ctx.feature.docsAbs, 'design.md', DESIGN.replace('| POST /orders | deny | allow | allow |', '| POST /orders | deny | yes | allow |'));
+  const red = rules.lint(ctx, 'design');
+  assert.strictEqual(red.ok, false);
+  assert.strictEqual(red.problems.length, 1);
+  assert.match(red.problems[0], /^Authorization matrix line \d+: POST \/orders x user: the cell must be/);
+  assert.strictEqual(rules.gateLint(ctx, 'spec').ok, true, 'the spec gate does not read design.md');
+  const [lint] = gateparts.optionalLints(ctx, [{ lib: 'rules', fn: 'lint', args: ['design'] }]);
+  const shown = lint.run();
+  assert.strictEqual(shown.ok, false);
+  assert.ok(shown.lines.some((line) => line.includes('Authorization matrix')), shown.lines.join(' | '));
+  put(ctx.feature.docsAbs, 'spec.md', SPEC.replace('| BR-001.3 | false | 100 | 0% | edge |\n', ''));
+  assert.match(rules.gateLint(ctx, 'spec').problems[0], /^BR-001 line \d+: no row for/);
+  fs.rmSync(path.join(ctx.feature.docsAbs, 'design.md'));
+  assert.deepStrictEqual(rules.lint(ctx, 'design').problems, ['docs/feat/design.md does not exist']);
+  fs.rmSync(path.join(ctx.feature.docsAbs, 'spec.md'));
+  assert.deepStrictEqual(rules.lint(ctx, 'design'), { ok: false, problems: ['docs/feat/spec.md does not exist'], errors: [] });
+  assert.strictEqual(store.events(ctx, {}).length, before, 'no event');
+  const small = armed(t, { tier: 'S' });
+  assert.strictEqual(rules.lint(small.ctx, 'design').ok, true, 'tier S has no design');
+});
+
 test('export: refused before the spec gate and before the plan gate', (t) => {
   const { ctx, run } = armed(t);
   const noSpec = run(['export']);

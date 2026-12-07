@@ -127,6 +127,24 @@ test('writeLimit: the four fine limits of other areas are called inside it, each
   assert.deepStrictEqual(calls, [], 'no fine limit for other roles, and none without a target');
 });
 
+test('writeLimit: the deny text of area 09b for a write outside the folder of the attacker or the saboteur', () => {
+  const seen = [];
+  const attack = {
+    writeLimit: () => ({ allow: [path.join(root, 'repo', 'tests', 'attack')] }),
+    denyText(agentType, ctx) { seen.push([agentType, ctx.id]); return agentType === 'forge:saboteur' ? 'forge: the saboteur writes only the fault file.' : 'forge: the attacker writes only in tests/attack/.'; },
+  };
+  let made = 0;
+  const info = (agentType, lib) => ({ ctx: () => { made += 1; return { id: 'c' }; }, target: path.join(root, 'repo', 'src', 'a.cs'), agentType, load: (name) => (name === 'attack' ? lib : null) });
+  assert.strictEqual(roles.writeLimit('attacker', state(), info('forge:attacker', attack)).outside, 'forge: the attacker writes only in tests/attack/.');
+  assert.strictEqual(made, 1, 'one ctx for both calls of the module');
+  assert.strictEqual(roles.writeLimit('saboteur', state(), info('my-saboteur', attack)).outside, 'forge: the saboteur writes only the fault file.');
+  assert.deepStrictEqual(seen, [['forge:attacker', 'c'], ['forge:saboteur', 'c']]);
+  for (const lib of [{ writeLimit: attack.writeLimit }, { writeLimit: attack.writeLimit, denyText: () => null }, { writeLimit: attack.writeLimit, denyText: () => '' }, null]) {
+    assert.ok(!('outside' in roles.writeLimit('attacker', state(), info('forge:attacker', lib))));
+  }
+  assert.ok(!('outside' in roles.writeLimit('designer', state(), info('forge:designer', attack))));
+});
+
 test('writeLimit: the ctx may be a function; it is called only when a module needs it', () => {
   let made = 0;
   const ctx = () => { made += 1; return { id: 'lazy' }; };
@@ -183,6 +201,7 @@ test('cliAllowed: the table of the spec', () => {
   assert.ok(!roles.cliAllowed('builder').includes('approve'));
   for (const role of ALL) {
     for (const typedOnly of ['approve', 'pause', 'adopt', 'propose', 'lessons']) assert.ok(!roles.cliAllowed(role).includes(typedOnly), role);
+    for (const mainOnly of ['brief', 'deep', 'base', 'pr', 'fix', 'spike', 'quick', 'wave']) assert.ok(!roles.cliAllowed(role).includes(mainOnly), `${role}: ${mainOnly}`);
   }
 });
 

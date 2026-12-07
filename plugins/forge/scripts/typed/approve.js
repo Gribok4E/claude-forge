@@ -107,6 +107,14 @@ function withExtras(data, extras) {
   return data;
 }
 
+/** Add the weakened keys that the proposal showed to the user (gate.proposed.weakenedKeys) to the approval. */
+function withShownWeakened(data, shown) {
+  const list = shown && shown.data && Array.isArray(shown.data.weakenedKeys) ? shown.data.weakenedKeys.filter((key) => typeof key === 'string') : [];
+  if (list.length === 0) return data;
+  data.weakenedKeys = [...new Set((Array.isArray(data.weakenedKeys) ? data.weakenedKeys : []).concat(list))];
+  return data;
+}
+
 function stateRefusal(ctx, gate) {
   const record = ctx.feature.control.gates[gate.name] || { approved: null, proposed: null };
   const current = ctx.live.hashes()[gate.name] || {};
@@ -157,13 +165,13 @@ async function approveGate(ctx, gate, info) {
   const store = require('../lib/store');
   const proposed = ctx.feature.control.gates[gate.name].proposed;
   const shown = store.lastEvent(ctx, 'gate.proposed', (event) => event.data && event.data.gate === gate.name);
-  const data = withExtras({
+  const data = withShownWeakened(withExtras({
     gate: gate.name,
     hashes: proposed.hashes,
     tree: proposed.tree || null,
     lintSet: shown && shown.data.lintSet !== undefined ? shown.data.lintSet : null,
     prompt: (info.ticket && info.ticket.prompt_id) || null,
-  }, can.extras);
+  }, can.extras), shown);
   const featureName = ctx.feature.name;
   const result = store.append(ctx, 'gate.approved', data);
 

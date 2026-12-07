@@ -344,13 +344,24 @@ function pack(groups, costOf, base, cap) {
   return packets;
 }
 
-async function shootCell(ctx, probe, cell, width, file) {
+async function shootCell(ctx, probe, cell, width, file, browser) {
   if (!probe || typeof probe.shoot !== 'function') return false;
   try {
-    await probe.shoot(ctx, { cell: cell.id, width, theme: 'light' }, file);
-    return fs.existsSync(file);
+    const got = await probe.shoot(ctx, { cell: cell.id, width, theme: 'light' }, file, browser && browser.cdp ? { cdp: browser.cdp, label: browser.label } : {});
+    return !(got && got.ok === false) && fs.existsSync(file);
   } catch (err) {
     return false;
+  }
+}
+
+/** One browser for all pictures of a build: { cdp, label, release } or null (then `probe.shoot` starts its own, or reports "not run"). */
+async function sharedBrowser(ctx, probe) {
+  if (!probe || typeof probe.acquire !== 'function') return null;
+  try {
+    const got = await probe.acquire(ctx);
+    return got && got.cdp ? got : { none: true };
+  } catch (err) {
+    return { none: true };
   }
 }
 
@@ -365,7 +376,9 @@ async function build(ctx, options) {
   const round = Number.isInteger(opts.round) && opts.round > 0 ? opts.round : uiState(ctx).round || 1;
   const all = cellsOf(ctx);
   const wanted = Array.isArray(opts.cells) && opts.cells.length > 0 ? all.filter((cell) => opts.cells.includes(cell.id) || opts.cells.includes(screenOf(cell.id))) : all;
-  const probe = opts.pictures === false ? null : dep(ctx, 'ui-probe');
+  const found = opts.pictures === false ? null : dep(ctx, 'ui-probe');
+  const browser = await sharedBrowser(ctx, found);
+  const probe = browser && browser.none ? null : found;
   const sources = new Map();
   for (const cell of wanted) {
     const got = bakedHtml(ctx, cell, d);
@@ -380,43 +393,48 @@ async function build(ctx, options) {
   const roundDir = path.join(d.review, `round-${round}`);
   const canary = {};
   const out = [];
-  for (let i = 0; i < packets.length; i += 1) {
-    const packet = packets[i];
-    const name = `packet-${i + 1}`;
-    const dir = path.join(roundDir, name);
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.mkdirSync(path.join(dir, 'cells'), { recursive: true });
-    const planted = [];
-    const picks = opts.canary ? packet.cells.slice(-CANARY_PER_PACKET).map((cell) => cell.id) : [];
-    let pictures = 0;
-    const listed = [];
-    for (const cell of packet.cells) {
-      let html = sources.get(cell.id).html;
-      const at = picks.indexOf(cell.id);
-      if (at !== -1) {
-        const done = plantAny(html, at + i);
-        if (done) {
-          html = done.html;
-          planted.push({ cell: cell.id, kind: done.kind, anchor: done.anchor });
+  try {
+    for (let i = 0; i < packets.length; i += 1) {
+      const packet = packets[i];
+      const name = `packet-${i + 1}`;
+      const dir = path.join(roundDir, name);
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(path.join(dir, 'cells'), { recursive: true });
+      const planted = [];
+      const picks = opts.canary ? packet.cells.slice(-CANARY_PER_PACKET).map((cell) => cell.id) : [];
+      let pictures = 0;
+      const listed = [];
+      for (const cell of packet.cells) {
+        let html = sources.get(cell.id).html;
+        const at = picks.indexOf(cell.id);
+        if (at !== -1) {
+          const done = plantAny(html, at + i);
+          if (done) {
+            html = done.html;
+            planted.push({ cell: cell.id, kind: done.kind, anchor: done.anchor });
+          }
         }
+        const file = safeName(cell.id);
+        writeText(path.join(dir, 'cells', file + '.html'), html);
+        const shots = [];
+        for (const width of cell.top ? [1280, 375] : [1280]) {
+          if (await shootCell(ctx, probe, cell, width, path.join(dir, 'cells', `${file}@${width}.png`), browser)) shots.push(width);
+        }
+        pictures += shots.length;
+        const source = cell.file || cellFile(ctx, cell.id, all);
+        listed.push({ id: cell.id, file: `cells/${file}.html`, source: source ? `${d.uiRel}/${source}` : null, kind: cell.kind || 'screen', pictures: shots, baked: sources.get(cell.id).baked });
       }
-      const file = safeName(cell.id);
-      writeText(path.join(dir, 'cells', file + '.html'), html);
-      const shots = [];
-      for (const width of cell.top ? [1280, 375] : [1280]) {
-        if (await shootCell(ctx, probe, cell, width, path.join(dir, 'cells', `${file}@${width}.png`))) shots.push(width);
-      }
-      pictures += shots.length;
-      listed.push({ id: cell.id, file: `cells/${file}.html`, kind: cell.kind || 'screen', pictures: shots, baked: sources.get(cell.id).baked });
+      for (const file of common) writeText(path.join(dir, file.name), file.text);
+      const measure = opts.measures && typeof opts.measures === 'object' ? opts.measures : {};
+      const own = {};
+      for (const cell of packet.cells) if (measure[cell.id]) own[cell.id] = measure[cell.id];
+      writeJson(path.join(dir, 'measure.json'), own);
+      writeJson(path.join(dir, 'packet.json'), { round, packet: i + 1, built: Boolean(opts.built), flows: packet.flows.filter(Boolean), cells: listed, pictures });
+      if (planted.length > 0) canary[name] = planted;
+      out.push({ dir, rel: `${d.uiRel}/review/round-${round}/${name}`, cells: packet.cells.map((cell) => cell.id), tokens: packet.tokens, flows: packet.flows, pictures, canary: planted.length });
     }
-    for (const file of common) writeText(path.join(dir, file.name), file.text);
-    const measure = opts.measures && typeof opts.measures === 'object' ? opts.measures : {};
-    const own = {};
-    for (const cell of packet.cells) if (measure[cell.id]) own[cell.id] = measure[cell.id];
-    writeJson(path.join(dir, 'measure.json'), own);
-    writeJson(path.join(dir, 'packet.json'), { round, packet: i + 1, built: Boolean(opts.built), flows: packet.flows.filter(Boolean), cells: listed, pictures });
-    if (planted.length > 0) canary[name] = planted;
-    out.push({ dir, rel: `${d.uiRel}/review/round-${round}/${name}`, cells: packet.cells.map((cell) => cell.id), tokens: packet.tokens, flows: packet.flows, pictures, canary: planted.length });
+  } finally {
+    if (browser && typeof browser.release === 'function') await browser.release().catch(() => {});
   }
   writeJson(path.join(d.control, 'rounds', String(round), 'canary.json'), canary);
   return out;

@@ -4,14 +4,22 @@ const path = require('node:path');
 const catalogue = require('../lib/catalogue');
 const hash = require('../lib/hash');
 
-const USAGE = 'forgectl brief <role> [--task T-nnn | --gate <gate> | --range <a>..<b> | --part <text>] [--mode <m>] [--inline]';
+const USAGE = 'forgectl brief <role> [--task T-nnn | --gate <gate> | --range <a>..<b> | --part <text>] [--mode <m>] [--round <n>] [--lens <lens>] [--refute <FD ids>] [--inline]';
 const NAME = /^[a-z][a-z0-9-]*$/;
 const SCOPES = ['task', 'gate', 'range', 'part'];
+const EXTRA = ['round', 'lens', 'refute'];
 const VALUE = {
   task: /^T-\d{3}$/,
   gate: NAME,
   range: /^[A-Za-z0-9_][\w./@^~-]*\.\.[A-Za-z0-9_][\w./@^~-]*$/,
   mode: NAME,
+  round: /^[1-9]\d?$/,
+  lens: /^[a-z][a-z0-9+-]*(\/[1-9]\d?)?$/,
+  refute: /^FD-\d{3,}(,FD-\d{3,})*$/,
+};
+const READ = {
+  round: Number,
+  refute: (value) => value.split(','),
 };
 const PART_CHARS = 200;
 const DEFAULT_LINES = 150;
@@ -49,9 +57,9 @@ function takeText(argv, at) {
   return { text, used: words.length };
 }
 
-/** Parse the arguments: { role, task, gate, range, part, mode, inline }. Throws a refusal with exit 2. */
+/** Parse the arguments: { role, task, gate, range, part, mode, round, lens, refute, inline }. round is a number, refute a list of finding IDs. Throws a refusal with exit 2. */
 function parseArgs(argv) {
-  const args = { role: argv[0], task: null, gate: null, range: null, part: null, mode: null, inline: false };
+  const args = { role: argv[0], task: null, gate: null, range: null, part: null, mode: null, round: null, lens: null, refute: null, inline: false };
   if (typeof args.role !== 'string' || args.role.startsWith('--')) throw refusal(2, 'forgectl brief: usage: ' + USAGE);
   for (let i = 1; i < argv.length; i += 1) {
     const name = argv[i].startsWith('--') ? argv[i].slice(2) : null;
@@ -64,7 +72,7 @@ function parseArgs(argv) {
     } else if (name !== null && VALUE[name]) {
       const value = takeValue(argv, i, name);
       if (!VALUE[name].test(value)) throw refusal(2, `forgectl brief: bad value for --${name}: "${value}"`);
-      args[name] = value;
+      args[name] = READ[name] ? READ[name](value) : value;
       i += 1;
     } else {
       throw refusal(2, `forgectl brief: unknown option "${argv[i]}". usage: ${USAGE}`);
@@ -177,7 +185,11 @@ function compose(ctx, args) {
   if (!ctx.feature) throw refusal(1, 'No forge feature on this branch.');
   const mod = loadModule(ctx, args.role);
   const agent = agentOf(cat, args.role, ctx.config);
-  const result = mod.build(ctx, { task: args.task, gate: args.gate, range: args.range, part: args.part, mode: args.mode, inline: args.inline });
+  const given = { task: args.task, gate: args.gate, range: args.range, part: args.part, mode: args.mode, inline: args.inline };
+  for (const key of EXTRA) {
+    if (args[key] !== null && args[key] !== undefined) given[key] = args[key];
+  }
+  const result = mod.build(ctx, given);
   if (!isObject(result) || !isObject(result.sections)) throw fail('EBRIEF', `the brief module "${args.role}" returned no sections`);
   const mode = typeof result.mode === 'string' && result.mode !== '' ? result.mode : args.mode || 'default';
   const sections = {

@@ -294,7 +294,7 @@ test('signals observe: a full tap is green; record and event are written', async
 });
 
 test('signals observe: missing signal, value outside the list, marker hit, empty tap are red', async () => {
-  const at = Date.now() + 1000;
+  const at = Date.now() + 600000;
   const missing = setup();
   stack(missing, { tap: goodTap(at).filter((line) => !line.includes('shop.orders.placed')) });
   let record = await observe(missing);
@@ -333,7 +333,7 @@ test('signals observe: missing signal, value outside the list, marker hit, empty
 });
 
 test('signals observe: an overflow point and a broken line are red; a cut last line is ignored', async () => {
-  const at = Date.now() + 1000;
+  const at = Date.now() + 600000;
   const w = setup();
   stack(w, { tap: goodTap(at).concat([metric('shop-api', 'shop.orders.placed', { 'otel.metric.overflow': true }, at)]) });
   let record = await observe(w);
@@ -398,7 +398,7 @@ test('signals observe: refusals for no run file, no tap and no approved design; 
 });
 
 test('signals observe: trace probe needs every service and an error log', async () => {
-  const at = Date.now() + 1000;
+  const at = Date.now() + 600000;
   const w = setup();
   const other = 'ffffffffffffffffffffffffffffffff';
   stack(w, { tap: goodTap(at).map((line) => (line.includes('orders.process') ? line.replace(TRACE, other) : line)) });
@@ -425,7 +425,7 @@ test('signals observe: trace probe needs every service and an error log', async 
 });
 
 test('signals observe: only signals of the milestones up to Mn are needed; unlisted product metrics are listed, not red', async () => {
-  const at = Date.now() + 1000;
+  const at = Date.now() + 600000;
   const w = setup();
   const tap = goodTap(at).filter((line) => !line.includes('"event.name"')).concat([
     log('shop-worker', 'other.event', at, { severityNumber: 17, traceId: TRACE }),
@@ -446,14 +446,14 @@ test('signals observe: only signals of the milestones up to Mn are needed; unlis
 });
 
 test('signals observe: it polls until the signal arrives', async () => {
-  const at = Date.now() + 1000;
+  const at = Date.now() + 600000;
   const w = setup();
   const all = goodTap(at);
   stack(w, { tap: all.slice(0, 3) });
-  setTimeout(() => fs.appendFileSync(path.join(w.repo.top, '.dev', 'tap', 'otlp.jsonl'), all[3] + '\n'), 150);
-  const record = await observe(w, { waitMs: 5000, pollMs: 50 });
+  setTimeout(() => fs.appendFileSync(path.join(w.repo.top, '.dev', 'tap', 'otlp.jsonl'), all[3] + '\n'), 1500);
+  const record = await observe(w, { waitMs: 20000, pollMs: 50 });
   assert.strictEqual(record.result, 'green');
-  assert.ok(record.waitedMs >= 100 && record.waitedMs < 4000);
+  assert.ok(record.waitedMs >= 100 && record.waitedMs < 15000);
 });
 
 test('signals observe: a cli product needs no stack; only the captured output is scanned', async () => {
@@ -504,11 +504,11 @@ function healthServer(fake, mode) {
   });
 }
 
-async function drillWorld(mode, rules) {
+async function drillWorld(mode, rules, setupOptions) {
   const fake = makeFakeDocker(rules || [{ args: 'compose', code: 0 }]);
   cleanups.push(() => fake.cleanup());
   const { server, base } = await healthServer(fake, mode);
-  const w = setup();
+  const w = setup(setupOptions);
   stack(w, { base });
   const options = { env: fake.env, pollMs: 20, downMs: 400, upMs: 3000, httpMs: 500 };
   return { w, fake, server, options };
@@ -560,6 +560,27 @@ test('signals drill: restores services after a failure', async () => {
   const third = await signals.drill(crash.w.ctx, Object.assign({}, crash.options, { downMs: 100, upMs: 100 }));
   assert.strictEqual(third.result, 'red');
   assert.deepStrictEqual(composeCalls(crash.fake).filter((text) => text.startsWith('start')).sort(), ['start dashboard', 'start db', 'start otelcol']);
+});
+
+test('signals drill: the smoke path of the plan runs through the launcher with the given environment', { skip: process.platform === 'win32' }, async () => {
+  const plan = doc('plan-good.md').replace('final: ./dev verify\n', 'final: ./dev verify\nsmoke: e2e/smoke.spec.ts\n');
+  assert.notStrictEqual(plan, doc('plan-good.md'));
+  const d = await drillWorld('real', null, { plan });
+  const dev = path.join(d.w.repo.top, 'dev');
+  fs.writeFileSync(dev, '#!/bin/sh\necho "$@ marker=$SMOKE_MARKER" >> "${0%/*}/.dev/smoke.txt"\nexit "${SMOKE_EXIT:-0}"\n');
+  fs.chmodSync(dev, 0o755);
+  const env = Object.assign({}, d.fake.env, { SMOKE_MARKER: 'given' });
+  const record = await signals.drill(d.w.ctx, Object.assign({}, d.options, { env }));
+  assert.strictEqual(record.result, 'green');
+  assert.strictEqual(record.monitoringStopped.smoke, 'e2e/smoke.spec.ts');
+  assert.strictEqual(record.monitoringStopped.smokeBy, 'e2e');
+  assert.strictEqual(fs.readFileSync(path.join(d.w.repo.top, '.dev', 'smoke.txt'), 'utf8'), 'e2e --only e2e/smoke.spec.ts marker=given\n');
+
+  const red = await signals.drill(d.w.ctx, Object.assign({}, d.options, { env: Object.assign({}, env, { SMOKE_EXIT: '1' }) }));
+  d.server.close();
+  assert.strictEqual(red.result, 'red');
+  assert.strictEqual(red.monitoringStopped.ok, false);
+  assert.ok(composeCalls(d.fake).slice(-2).every((text) => text.startsWith('start')));
 });
 
 test('signals drill: refusals and skipped runs', async () => {

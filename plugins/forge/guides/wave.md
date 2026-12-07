@@ -1,6 +1,6 @@
 Used by: build in tier M and in the features of tier L; never in tier S or quick mode; the same at standard and deep depth
 Reads: the approved plan (task cards with `files`, `size`, `parallel-safe`), the wave record, the ledger
-Exit: `forgectl wave merge` printed MERGED or FAILED, and every task that was handed back is built in the main thread
+Exit: forgectl wave merge printed MERGED or FAILED, and every task that was handed back is built in the main thread
 
 A wave builds 2 to 4 independent tasks at the same time. Each builder works in its own agent worktree. Forge decides if a wave is possible. Do not ask the user.
 

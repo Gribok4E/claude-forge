@@ -25,7 +25,7 @@ Exit: forgectl verify --milestone <n>
 7. Differences come in groups (component + property + delta). The user decides once per group, at most 10 groups per milestone. More than 10: align the kit first. An accepted group is a line in `ui/deviations.json`. It is printed under "Weakened" at the gate `m<N>`.
 8. `forgectl ui page --built` builds the milestone page: the approved cell live, the built cell as a picture with a link. The user may comment per cell. Then `forgectl ui feedback import`.
 9. One product test per cell, written by `forge:test-author` from `ui/cells.json` (an ARIA snapshot with `children: deep-equal`).
-10. Finish: `forgectl ui check --built --all --sabotage --base-url <url>`, then one `forge:ui-reviewer` in mode `compare` as the UI lens of the final review.
+10. Finish: `forgectl ui check --built --all --sabotage --base-url <url>`. The final review has a UI lens: `forgectl review-check pack` prints `forgectl brief ui-reviewer` and a file path. Start one `forge:ui-reviewer` with that brief. Save its JSON answer at the printed path. Then run `forgectl review-check add <path> --source ui`.
 
 Cases:
 - A check prints `not run: <reason>`: it did not pass. Copy the line to the user. It is listed under "Not verified".

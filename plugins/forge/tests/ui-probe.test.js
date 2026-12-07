@@ -150,6 +150,8 @@ test('ui-probe: a real browser finds seeded overflow, console error, wrong state
   assert.deepStrictEqual(rulesOf('SC-005'), ['B06:name']);
   assert.deepStrictEqual(rulesOf('SC-006'), ['B05:del']);
   assert.deepStrictEqual(result.measures['SC-001@375/light'].tabOrder, ['add']);
+  assert.deepStrictEqual(Object.keys(result.measures['SC-001@375/light'].anchors).sort(), ['add', 'list', 'title'], 'one box per visible anchor');
+  assert.strictEqual(result.measures['SC-002@375/light'].anchors.table.w, 900);
   const shot = await probe.shoot(null, { cell: 'SC-001', width: 375, height: 300 }, path.join(dir, 'real.png'), { uiDir, browser });
   assert.ok(shot.ok && shot.bytes > 500);
 });

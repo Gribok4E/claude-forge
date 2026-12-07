@@ -92,14 +92,19 @@ function uiDeny(role, view, info, load, ctxOf) {
   return result && result.ok === false ? String(result.reason || 'forge: this role may not write this file.') : null;
 }
 
-/** Limits of other areas for one target: { attack: { allow } | null, deny: text | null }. A missing module adds nothing. */
+/** Limits of other areas for one target: { attack: { allow } | null, deny: text | null, outside: text | null }. A missing module adds nothing. */
 function fineLimits(role, view, info, load) {
-  const out = { attack: null, deny: null };
+  const out = { attack: null, deny: null, outside: null };
   if (!FINE_ROLES.has(role) || typeof info.target !== 'string' || info.target === '') return out;
-  const ctxOf = () => (typeof info.ctx === 'function' ? info.ctx() : info.ctx);
+  let made;
+  const ctxOf = () => {
+    if (made === undefined) made = typeof info.ctx === 'function' ? info.ctx() : info.ctx;
+    return made;
+  };
   if (role === 'attacker' || role === 'saboteur') {
     const attack = load('attack');
     if (attack && typeof attack.writeLimit === 'function') out.attack = attack.writeLimit(info.agentType || 'forge:' + role, ctxOf()) || null;
+    if (attack && typeof attack.denyText === 'function') out.outside = attack.denyText('forge:' + role, ctxOf()) || null;
   }
   if (role === 'test-author') {
     const taskloop = load('taskloop');
@@ -110,10 +115,11 @@ function fineLimits(role, view, info, load) {
 }
 
 /**
- * Write limit of a role: { allow: null (no folder limit) | [canonical path], denyDocs, none, label, deny? }.
+ * Write limit of a role: { allow: null (no folder limit) | [canonical path], denyDocs, none, label, deny?, outside? }.
  * view: the gate view ({ top, docsRel, feature, control, attackDir }).
  * info: { ctx (a ctx or a function that gives one), target (absolute path), agentType, home (repo of the caller), load(name) }.
  * deny is the text of a limit of another area that refuses the target.
+ * outside is the deny text of area 09b for a write outside allow (attacker, saboteur).
  */
 function writeLimit(role, view, info) {
   const given = info || {};
@@ -125,12 +131,13 @@ function writeLimit(role, view, info) {
   const fine = fineLimits(role, view, given, load);
   const more = fine.deny ? { deny: fine.deny } : {};
   const own = fine.attack && Array.isArray(fine.attack.allow) ? fine.attack.allow : null;
+  const told = typeof fine.outside === 'string' && fine.outside !== '' ? { outside: fine.outside } : {};
   if (kind === 'ui') return limit(dirs(inDocs(view, 'ui')), `${docs}/ui/`, more);
   if (kind === 'attack') {
     const folder = view && view.attackDir && view.top ? [path.resolve(view.top, view.attackDir)] : [];
-    return limit(dirs(own || folder), 'the attack test folder');
+    return limit(dirs(own || folder), 'the attack test folder', told);
   }
-  if (kind === 'sabotage') return limit(dirs(own || inDocs(view, ...FAULT_FILE)), 'the fault file of the feature');
+  if (kind === 'sabotage') return limit(dirs(own || inDocs(view, ...FAULT_FILE)), 'the fault file of the feature', told);
   const worktree = worktreeOf(view, given, load);
   const held = worktree.foreign ? [] : dirs(worktree.dir ? [worktree.dir] : []);
   if (kind === 'code') {

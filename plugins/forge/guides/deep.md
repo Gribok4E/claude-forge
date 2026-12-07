@@ -20,9 +20,11 @@ At depth standard the same steps are single agents, and `forgectl deep start` re
 |---|---|---|---|---|
 | `prep` | behind a proposed gate `spec`, `design` or `mN` | `forgectl deep start prep --gate <gate>` | one `forge:scout` per topic, at most 6 | reading notes; used after the approval when they are still fresh |
 | `design-options` | design phase, costly decisions | `forgectl deep start design-options` | one agent per option, one `forge:spec-checker` and one judge per decision; at most 3 decisions with 3 options | option sheets for `design.md`; the user still chooses |
-| `review` | finish, each round, at most 5 | `forgectl deep start review --round <n>` | one `forge:reviewer` per lens and chunk, at most 12; one `forge:reviewer` per blocker or major finding, at most 16 | `forgectl review-check add <stored file> --source review` |
+| `review` | finish, each round, at most 5, after `forgectl review-check pack` | `forgectl deep start review` | one `forge:reviewer` per lens and chunk, at most 12; one `forge:reviewer` per blocker or major finding, at most 16 | `forgectl review-check add <printed file> --source review` |
 | `attack` | spec, design, finish | `forgectl deep start attack --mode <spec, design or final>` | one `forge:attacker` per actor, at most 4; one `forge:reviewer` per finding, at most 12 | `forgectl review-check add <stored file> --source attack` |
 | `final-verify` | finish, after a green `forgectl verify --final` | `forgectl deep start final-verify` | one `forge:reviewer` per group of acceptance criteria, at most 8; one agent walks the manual test guide | fix every `weak`, `missing` and failed step, then `forgectl done` |
+| `ui-screens` | UI track, after the gate `ui-kit`, the screens step of `forgectl guide ui-flows` | `forgectl deep start ui-screens` | one `forge:designer` per screen cluster of `map.json`, at most 30; one for emails, print and export; one for all kit requests | `forgectl ui gen`, then `forgectl ui check --flows` |
+| `ui-review` | UI track, the review step, once per round, after `forgectl ui shots` | `forgectl deep start ui-review` | two `forge:ui-reviewer` per packet, each alone; one per role as a walk; `forge:spec-checker` and `forge:attacker` on the trace; one `forge:ui-reviewer` refutes; at most 32 | `forgectl ui check --findings <round>` |
 
 ## Rules
 
@@ -34,6 +36,8 @@ At depth standard the same steps are single agents, and `forgectl deep start` re
 6. A review verdict in the result is `confirmed`, `refuted` or `unverified`. `unverified` means no verifier looked: minor findings, and findings over the verifier limit. Judge those yourself as `forgectl guide review` says.
 7. The options of `design-options` come with a recommendation. It is advice. Ask the user every costly decision as `forgectl guide design` says.
 8. A result that arrives after `/clear` or in a new session is still good: `forgectl deep done` needs only the file. A lost result: run the workflow again.
+9. `review` takes its round and its commit range from the round that `forgectl review-check pack` opened. `--round <n>` is only for a run with no open round.
+10. `ui-screens` and `ui-review` write the brief files of their agents themselves and put only the paths into the args. Do not run `forgectl brief` for them. The steps with `forgectl ui gen`, `forgectl ui check` and the fix loop stay in the main thread.
 
 ## Fallback
 
@@ -53,6 +57,8 @@ Result fields per workflow:
 - `review`: `round`, `findings` with `lens`, `severity`, `file`, `line`, `ids`, `claim`, `evidence`, `verdict`, `note`; `counts`.
 - `attack`: `mode`, `findings` with `actor`, `ab`, `title`, `steps`, `test`, `severity`, `verdict`.
 - `final-verify`: `head`, `acs` with `id`, `verdict` (`proven`, `weak`, `missing`), `note`, `ref`; `walk` with `step`, `result` (`ok`, `failed`, `skipped`), `note`.
+- `ui-screens`: `round`, `clusters` with `id`, `status` (`DONE`, `NEEDS_KIT_CHANGE`, `NOT_DONE`), `files`, `requests`, `note`; `nonscreen` and `kitAdd` (the same fields, or `null`); `counts`.
+- `ui-review`: `round`, `agents` with `id`, `mode`, `rows`, `file`; `findings` with `n`, `packet`, `mode`, `severity`, `cell`, `anchor`, `rule`, `claim`, `seen`, `verdict`, `note`; `trace` with `source`, `severity`, `ids`, `claim`; `counts`.
 
 ## Limits
 

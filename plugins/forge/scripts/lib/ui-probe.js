@@ -10,6 +10,8 @@ const ERROR_EVENTS = ['Runtime.exceptionThrown', 'Runtime.consoleAPICalled', 'Lo
 const TARGET_MIN_PX = 24;
 const TAB_REPEATS = 6;
 const TAB_MAX_STEPS = 80;
+const ANCHOR_MAX = 400;
+const CACHE_VERSION = 2;
 const NOT_BUILT = ['B07 pseudo-locale and long data', 'B08 forced hover, focus, active', 'B09 print to PDF', 'B10 render twice', 'B12 bake equals browser digest'];
 const CELL_DIRS = ['screens', 'emails', 'print', 'system', 'kit/patterns', 'kit'];
 
@@ -33,7 +35,15 @@ const measureExpr = (width) => `(() => {
     const box = el.getBoundingClientRect();
     return box.width < ${TARGET_MIN_PX} || box.height < ${TARGET_MIN_PX};
   });
+  const anchors = {};
+  Array.from(document.querySelectorAll('[data-ui]')).filter(shown).slice(0, ${ANCHOR_MAX}).forEach((el) => {
+    const id = el.getAttribute('data-ui');
+    if (Object.prototype.hasOwnProperty.call(anchors, id)) return;
+    const box = el.getBoundingClientRect();
+    anchors[id] = { x: Math.round(box.x), y: Math.round(box.y), w: Math.round(box.width), h: Math.round(box.height) };
+  });
   return JSON.stringify({
+    anchors: anchors,
     ready: root.getAttribute('data-forge-ready'), screen: root.getAttribute('data-screen'), state: state,
     scrollWidth: root.scrollWidth, innerWidth: limit,
     ownBlocks: own.length, ownVisible: own.filter(shown).length,
@@ -373,7 +383,8 @@ async function probe(ctx, cells, opts) {
           const view = `${cell.id}@${width}/${theme}`;
           const key = options.cache && cacheDir ? cacheKey(uiDir, cell, width, theme) : null;
           const file = key ? path.join(cacheDir, key + '.json') : null;
-          let measure = file ? (readJson(file) || {}).measure : null;
+          const cached = file ? readJson(file) : null;
+          let measure = cached && cached.v === CACHE_VERSION ? cached.measure : null;
           if (!measure) {
             try {
               measure = await measureView(session, cellUrl(uiDir, cell, Object.assign({}, options, { theme })), width, options);
@@ -382,7 +393,7 @@ async function probe(ctx, cells, opts) {
               out.notRun.push(`${view}: ${String(err.message).split('\n')[0]}`);
               continue;
             }
-            if (file) writeJson(file, { v: 1, view, measure });
+            if (file) writeJson(file, { v: CACHE_VERSION, view, measure });
           }
           out.views += 1;
           out.measures[view] = measure;

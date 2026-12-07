@@ -70,6 +70,12 @@ test('slots: lowest free slot; a 4th checkout refused; a non-program refused; li
   assert.strictEqual(w.add('F-03').slot, 3);
   const stored = JSON.parse(fs.readFileSync(path.join(ctx.controlRoot, slots.FILE), 'utf8'));
   assert.deepStrictEqual([stored.v, stored.slots.map((row) => row.slot)], [1, [0, 1, 2, 3]]);
+  assert.deepStrictEqual(stored.slots.map((row) => [row.item || null, row.program || null]), [[null, null], ['F-01', 'shop'], ['F-02', 'shop'], ['F-03', 'shop']]);
+  assert.deepStrictEqual(slots.rowOf(ctx.controlRoot, w.target('pay-export')),
+    { slot: 2, path: w.target('pay-export'), branch: 'feature/pay-export', item: 'F-02', program: 'shop' });
+  assert.strictEqual(slots.rowOf(ctx.controlRoot, w.repo.top), null);
+  assert.strictEqual(slots.rowOf(ctx.controlRoot, path.join(w.repo.root, 'nowhere')), null);
+  assert.strictEqual(slots.rowOf(null, w.repo.top), null);
 
   const full = codeOf(() => w.add('F-04'));
   assert.deepStrictEqual([full.code, full.message], ['ESLOT_FULL', 'refused: 3 feature checkouts are open; finish one first']);
@@ -131,4 +137,21 @@ test('slots: a feature of a program reaches the program record', (t) => {
   assert.deepStrictEqual([result.slot, result.branch], [1, 'feature/pay-export']);
   const linked = codeOf(() => slots.addCheckout(w.ctxAt(w.repo.top), 'F-05', { deps: w.deps }));
   assert.strictEqual(linked.code, 'ESLOT_LINKED');
+});
+
+test('slots: an open item is found by the item of its row after the branch of that checkout was renamed', (t) => {
+  const w = programWorld(t);
+  const first = w.add('F-01');
+  w.git(first.path, ['branch', '-m', 'feature/2026-12-07-pay-refunds']);
+  const linked = codeOf(() => w.add('F-05'));
+  assert.strictEqual(linked.code, 'ESLOT_LINKED');
+  const list = slots.listCheckouts(w.ctxAt(w.repo.top));
+  assert.deepStrictEqual(list.map((row) => row.branch), ['feature/shop', 'feature/2026-12-07-pay-refunds']);
+});
+
+test('slots: the branch of a new checkout takes the branch prefix that the repository uses most', (t) => {
+  const w = programWorld(t);
+  w.repo.git(['branch', 'feat/one']);
+  w.repo.git(['branch', 'feat/two']);
+  assert.strictEqual(w.add('F-02').branch, 'feat/pay-export');
 });

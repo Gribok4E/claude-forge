@@ -185,6 +185,28 @@ test('README: the support table equals rules/support.json', repoCase, () => {
   for (const row of support.rows) assert.ok(['tested', 'script-tests', 'not-tested', 'not-supported'].includes(row.state), row.state);
 });
 
+test('README and CLAUDE.md: the Node floor of engines, the browser switch, and a layout that exists on disk', repoCase, () => {
+  const floor = /^>=(\d+)/.exec(readJson(path.join(PLUGIN, '.claude-plugin', 'plugin.json')).engines.node)[1];
+  const readme = linesOf(path.join(ROOT, 'README.md')).join('\n');
+  const rules = linesOf(path.join(ROOT, 'CLAUDE.md')).join('\n');
+  assert.ok(readme.includes(`Node ${floor} or newer`), 'README names the Node floor');
+  assert.ok(rules.includes(`Node ${floor} or newer`), 'CLAUDE.md names the Node floor');
+  assert.doesNotMatch(readme + rules, /Node 18\b/);
+  assert.match(readme, /`FORGE_UI_BROWSER`[^\n]*`none`/, 'README names the browser variable and the value none');
+  const layout = rules.slice(rules.indexOf('## Layout'), rules.indexOf('## Code'));
+  const folders = (layout.match(/`[a-z-]+\//g) || []).map((span) => span.slice(1));
+  const programs = (layout.match(/`scripts\/[a-z-]+\.js`/g) || []).map((span) => span.slice(1, -1));
+  const named = [...new Set(folders.concat(programs))];
+  for (const name of ['workflows/', 'vendor/', 'recipes/', 'rules/', 'scripts/cli.js', 'scripts/ui-server.js', 'scripts/wave-step.js']) {
+    assert.ok(named.includes(name), 'CLAUDE.md layout has no ' + name);
+  }
+  for (const name of named.filter((item) => item !== 'plugins/')) {
+    assert.ok(fs.existsSync(path.join(PLUGIN, ...name.split('/').filter(Boolean))), 'CLAUDE.md names a path that does not exist: ' + name);
+  }
+  const top = fs.readdirSync(path.join(PLUGIN, 'scripts')).filter((name) => name.endsWith('.js')).sort();
+  assert.deepStrictEqual(named.filter((name) => /^scripts\/[a-z-]+\.js$/.test(name)).map((name) => name.slice(8)).sort(), top, 'every program in scripts/ is in the layout');
+});
+
 test('the CI file, when it exists, starts by hand only and has no comment', repoCase, (t) => {
   const file = path.join(ROOT, '.github', 'workflows', 'test.yml');
   if (!fs.existsSync(file)) return t.skip('.github/workflows/test.yml is not written yet');

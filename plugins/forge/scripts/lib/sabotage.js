@@ -1,12 +1,14 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const approved = require('./approved');
 const created = require('./created');
 const diff = require('./diff');
 const gitlib = require('./git');
 const jsonfile = require('./jsonfile');
 const plandoc = require('./plandoc');
 const proc = require('./proc');
+const quality = require('./quality');
 const results = require('./results');
 const store = require('./store');
 const targets = require('./targets');
@@ -46,15 +48,6 @@ const EMPTY_RECIPE = { steps: [], canaries: [], worktreeLinks: [], worktreePrepa
 
 function fail(code, message, extra) {
   return Object.assign(new Error(message), { code }, extra);
-}
-
-function optional(name) {
-  try {
-    return require(name);
-  } catch (err) {
-    if (err && err.code === 'MODULE_NOT_FOUND' && String(err.message).includes(name.replace(/^\.\//, ''))) return null;
-    throw err;
-  }
 }
 
 function readJsonOrNull(file) {
@@ -142,13 +135,18 @@ function milestoneLabel(ctx) {
   return Number.isInteger(n) && n > 0 ? `M${n}` : null;
 }
 
-/** The commit range of the open milestone: { from, to }. Area 05 owns the rule; before it exists the range starts at the feature base. */
+/**
+ * The commit range of the open milestone: { from, to }. It is the milestone range of diffcheck (area 05 rule first).
+ * @remarks An unknown range falls back to the feature base. This only makes the range larger.
+ */
 function rangeOf(ctx) {
-  const taskloop = optional('./taskloop');
-  if (taskloop && typeof taskloop.range === 'function') {
-    const r = taskloop.range(ctx, 'milestone');
-    if (r && r.from) return { from: r.from, to: r.to || 'HEAD' };
+  let r = null;
+  try {
+    r = require('./diffcheck').rangeOf(ctx, 'milestone');
+  } catch (err) {
+    if (!err || !['ENOMILESTONE', 'ENORANGE'].includes(err.code)) throw err;
   }
+  if (r && r.from) return { from: r.from, to: r.to || 'HEAD' };
   const base = ctx.feature.control.base;
   if (!base || !base.sha) throw fail('ENOMILESTONE', 'the feature has no base commit');
   return { from: base.sha, to: 'HEAD' };
@@ -184,9 +182,6 @@ function evidenceFile(ctx, label) {
 }
 
 function mutationGate(ctx) {
-  const quality = optional('./quality');
-  const approved = optional('./approved');
-  if (!quality || typeof quality.parseProfile !== 'function' || !approved) return false;
   try {
     const found = approved.textOf(ctx, `${ctx.feature.docsRel}/design.md`);
     const rows = found ? quality.parseProfile(found.text).rows || [] : [];

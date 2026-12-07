@@ -137,10 +137,29 @@ test('gate-ui-flows: onApproved writes the handoff and closes the track', (t) =>
   w.ctx.uiDeps.created = { add(ctx, entry) { added.push(entry); return { id: 'c1' }; } };
   fs.rmSync(path.join(w.ui, 'handoff'), { recursive: true });
   gate.onApproved(w.ctx, {});
-  assert.deepStrictEqual(added, [{ kind: 'tracked', path: 'docs/inv/ui/kit/looks' }]);
+  assert.deepStrictEqual(added, [{ kind: 'tracked', ref: path.join(w.ui, 'kit', 'looks'), scope: 'feature' }]);
+  assert.doesNotThrow(() => require('../scripts/lib/created').add(w.ctx, added[0]), 'the entry is valid for the real created.add');
   assert.ok(fs.existsSync(path.join(w.ui, 'handoff', 'e2e.md')));
   assert.deepStrictEqual(store.lastEvent(w.ctx, 'ui.generated').data, { form: 'handoff', files: 5, cells: 3 });
   assert.strictEqual(store.control(w.ctx).extra.ui.step, 'done');
   w.ctx.uiDeps.created = { add() { throw new Error('unknown kind'); } };
   assert.doesNotThrow(() => gate.onApproved(w.ctx, {}));
+});
+
+test('gate-ui-flows: stopServer stops the real review server with its cookie', async (t) => {
+  const w = makeWorld(t);
+  const server = require('../scripts/ui-server');
+  assert.strictEqual(gate.stopServer(w.ctx), false, 'no server record');
+  let stopped = null;
+  const app = server.createServer({ root: w.ui, stateDir: w.control, round: 1, gate: 'ui-flows', onStop: (reason) => { stopped = reason; } });
+  try {
+    await app.listen();
+  } catch (err) {
+    return t.skip('cannot bind a loopback port here: ' + err.code);
+  }
+  assert.strictEqual(gate.stopServer(w.ctx), true);
+  for (let i = 0; i < 100 && stopped === null; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.strictEqual(stopped, 'asked');
+  assert.strictEqual(gate.stopServer(w.ctx), false, 'a stopped server gets no second request');
+  return undefined;
 });

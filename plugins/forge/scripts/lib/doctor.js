@@ -18,7 +18,9 @@ function broken(name, message) {
   return { name, status: 'fail', line: 'the check itself failed: ' + oneLine(message), fix: 'run /forge:doctor again. If it stays, report it with: forgectl doctor --report' };
 }
 
-function loadChecks(dir) {
+/** The checks of a folder, sorted by file name: [{ name, quick, run }] or { name, error } for a file that does not load. Default folder: scripts/doctor/. */
+function loadChecks(folder) {
+  const dir = folder || CHECKS_DIR;
   let files = [];
   try {
     files = fs.readdirSync(dir).filter((name) => name.endsWith('.js')).sort();
@@ -109,4 +111,4 @@ async function runAll(ctx, options) {
   return results;
 }
 
-module.exports = { runAll, cached, TIMEOUT_MS, CACHE_MS, STATUSES };
+module.exports = { runAll, cached, loadChecks, TIMEOUT_MS, CACHE_MS, STATUSES };

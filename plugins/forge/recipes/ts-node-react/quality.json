@@ -79,14 +79,12 @@
         "--no-install",
         "vitest",
         "run",
-        "--reporter",
-        "junit",
-        "--outputFile",
-        ".dev/results/junit.xml",
+        "--reporter=junit",
+        "--outputFile=.dev/results/test/unit.xml",
         "--coverage"
       ],
       "verb": "check",
-      "report": ".dev/results/junit.xml",
+      "report": ".dev/results/test/unit.xml",
       "mode": "gate"
     },
     {

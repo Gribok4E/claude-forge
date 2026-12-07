@@ -49,13 +49,19 @@ function world(t, mapChange) {
 test('ui-handoff: gen writes the generated files and --check sees a hand edit', (t) => {
   const w = world(t);
   const first = handoff.generate(w.ctx);
-  assert.deepStrictEqual(first.files, ['kit/kit.css', 'kit/index.html', 'flows.md', 'screens.md', 'copy.json', 'cells.json']);
-  assert.strictEqual(first.written, 6);
+  assert.deepStrictEqual(first.files, ['kit/kit.css', 'kit/index.html', 'flows.md', 'screens.md', 'copy.json', 'cells.json', 'kit/runtime/data.js']);
+  assert.strictEqual(first.written, 7);
+  const data = fs.readFileSync(path.join(w.ui, 'kit', 'runtime', 'data.js'), 'utf8');
+  assert.ok(data.startsWith('window.__forgeUi = {'), 'the page data of the runtime is generated');
+  assert.strictEqual(JSON.parse(data.slice('window.__forgeUi = '.length).replace(/;\s*$/, '')).copy['en-GB']['invoice.total.label'], 'Total');
   assert.deepStrictEqual(first.notRun, ['kit/tokens.css (the token module is not in this plugin copy)']);
   assert.strictEqual(first.kitCells, 2);
   const again = handoff.generate(w.ctx);
   assert.strictEqual(again.written, 0);
-  assert.strictEqual(again.unchanged, 6);
+  assert.strictEqual(again.unchanged, 7);
+  w.ctx.uiDeps['ui-render'] = null;
+  assert.ok(handoff.generate(w.ctx, { check: true }).notRun.includes('kit/runtime/data.js (the render module is not in this plugin copy)'));
+  delete w.ctx.uiDeps['ui-render'];
   assert.deepStrictEqual(handoff.generate(w.ctx, { check: true }).stale, []);
   fs.appendFileSync(path.join(w.ui, 'screens.md'), '\nedited by hand\n');
   assert.deepStrictEqual(handoff.generate(w.ctx, { check: true }).stale, ['screens.md']);
@@ -140,6 +146,13 @@ test('ui-handoff: e2e, authz, kit-needs, seed, trace', (t) => {
   assert.ok(read('authz.md').includes('| clerk | invoice | paid | delete | no | BR-007 | INVOICE_PAID |'));
   assert.ok(read('kit-needs.md').includes('| table | request | - | - |') && read('kit-needs.md').includes('| button | kit | - | - |') && read('kit-needs.md').includes('| timeline | addition (done) | SC-014 | status history |'));
   assert.deepStrictEqual(JSON.parse(read('seed.json')), { invoice: { default: [{ id: 'INV-1003', total: 119 }], empty: [] } });
+  w.ctx.uiDeps['ui-lint'] = null;
+  handoff.handoff(w.ctx);
+  assert.deepStrictEqual(JSON.parse(read('seed.json')), { invoice: { default: [{ id: 'INV-1003', total: 119 }], empty: [] } }, 'the same sets without the lint module');
+  delete w.ctx.uiDeps['ui-lint'];
+  fs.writeFileSync(path.join(w.ui, 'mock', 'invoice.js'), 'window.__forgeMock = window.__forgeMock || {}; window.__forgeMock.invoice = {\n"default": [{ "id": 1 }] }\n');
+  handoff.handoff(w.ctx);
+  assert.deepStrictEqual(JSON.parse(read('seed.json')), { invoice: { error: 'the mock file does not parse as one JSON object' } }, 'the mock format of ui-lint.parseMock is the rule');
   const trace = read('trace.md');
   assert.ok(trace.includes('| SC-014 | total | invoice.total | invoice.total.label = "Total" | AC-002.1 | BR-004 |'));
   assert.ok(trace.includes('| invoice | total | money | money | yes | BR-004 |'));
@@ -190,4 +203,25 @@ test('ui-handoff: covers', () => {
   assert.strictEqual(handoff.covers('SC-014?state=default&record=paid', 'SC-014?state=default&record=draft'), false);
   assert.strictEqual(handoff.covers('SC-014', 'SC-014?state=default'), true);
   assert.strictEqual(handoff.covers('SC-013?state=default', 'SC-014?state=default'), false);
+});
+
+test('ui-handoff: a stub has the body regions of its page template', (t) => {
+  const w = world(t);
+  w.repo.write(UI + 'kit/templates/list.html', '<!doctype html>\n<html lang="en">\n<body class="kit-page" data-template="list">\n<header class="kit-header"><p>Name</p></header>\n<main class="kit-main"><header>inner</header></main>\n<footer class="kit-footer"></footer>\n</body>\n</html>\n');
+  const made = handoff.stubs(w.ctx);
+  assert.ok(made.written.includes('screens/SC-012-invoice-list.html'));
+  const list = fs.readFileSync(path.join(w.ui, 'screens', 'SC-012-invoice-list.html'), 'utf8');
+  assert.deepStrictEqual(list.match(/^<(header|nav|main|aside|footer)\b/gm), ['<header', '<main', '<footer'], 'the regions of kit/templates/list.html, in order');
+  assert.ok(!/kit-shell-/.test(list));
+  const mail = made.written.find((rel) => rel.startsWith('emails/'));
+  assert.deepStrictEqual(fs.readFileSync(path.join(w.ui, ...mail.split('/')), 'utf8').match(/^<(header|nav|main|aside|footer)\b/gm), ['<main'], 'no template file: main only');
+});
+
+test('ui-handoff: templates/screen.html uses the layout classes of the seed kit', () => {
+  const root = path.join(__dirname, '..', 'templates');
+  const screen = fs.readFileSync(path.join(root, 'screen.html'), 'utf8');
+  const base = fs.readFileSync(path.join(root, 'ui', 'seed-kit', 'components', 'base.css'), 'utf8');
+  const used = [...new Set(screen.match(/\bkit-[a-z-]+/g))];
+  assert.deepStrictEqual(used, ['kit-page', 'kit-header', 'kit-main', 'kit-footer']);
+  for (const name of used) assert.ok(base.includes('.' + name), `${name} is a class of the seed kit`);
 });

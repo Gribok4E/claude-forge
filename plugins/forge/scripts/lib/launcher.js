@@ -8,6 +8,7 @@ const { spawn } = require('node:child_process');
 const proc = require('./proc');
 const { git } = require('./git');
 const results = require('./results');
+const sectiontable = require('./sectiontable');
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const TIMEOUT_CODE = 124;
@@ -343,6 +344,58 @@ function portClosed(url, timeoutMs) {
 
 // #endregion
 
+// #region Stack state and recipes
+
+function runOrNull(top) {
+  try {
+    return readRun(top);
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
+ * True when the stack of the checkout is up: isUp(ctx) -> boolean.
+ * @remarks It reads `.dev/run.json` only: `up` writes the file and `down` removes it. No port is tried, so a stack that died without `down` still counts as up.
+ */
+function isUp(ctx) {
+  return Boolean(ctx && ctx.repo && runOrNull(ctx.repo.top));
+}
+
+/** Base URL of the running stack: baseUrl(ctx) -> string | null. null when the stack is down or the URL is not local. */
+function baseUrl(ctx) {
+  const run = ctx && ctx.repo ? runOrNull(ctx.repo.top) : null;
+  if (!run || typeof run.baseUrl !== 'string') return null;
+  return LOOPBACK.has(hostOf(run.baseUrl)) ? run.baseUrl : null;
+}
+
+/**
+ * Hot files of a stack recipe: recipeHot(stack, root?) -> glob[].
+ * @remarks The list is the `File` column of the table under "Files to create" in `recipes/<stack>/recipe.md`. A folder gives `<folder>/**`. An unknown stack gives [].
+ */
+function recipeHot(stack, root) {
+  const name = String(stack || 'generic');
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return [];
+  let text;
+  try {
+    text = fs.readFileSync(path.join(root || path.join(__dirname, '..', '..', 'recipes'), name, 'recipe.md'), 'utf8');
+  } catch (err) {
+    return [];
+  }
+  const part = sectiontable.section(text, 'Files to create');
+  if (!part) return [];
+  const hot = [];
+  for (const row of sectiontable.table(part.lines)) {
+    for (const found of String(row.cells.File || '').matchAll(/`([^`]+)`/g)) {
+      const file = found[1].trim();
+      hot.push(file.endsWith('/') ? `${file}**` : file);
+    }
+  }
+  return [...new Set(hot)];
+}
+
+// #endregion
+
 /** Write the `dev-folder` entry to created.jsonl once, when `<top>/.dev` exists and git ignores it. */
 function noteDevFolder(ctx) {
   if (!ctx || !ctx.repo) return;
@@ -366,5 +419,6 @@ function noteDevFolder(ctx) {
 module.exports = {
   findLauncher, launcherInCommit, runVerb, readRun, checkRunLocal, runUrls, instanceName, instanceSuffix, readResults,
   groupsOf, listFiles, changedFiles, startupFiles, startupFilesChanged, changedE2eFiles, freePort, portClosed, noteDevFolder,
+  isUp, baseUrl, recipeHot,
   LOOPBACK, TIMEOUT_CODE, NOT_STARTED_CODE,
 };

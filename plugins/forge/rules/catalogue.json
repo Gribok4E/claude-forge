@@ -303,7 +303,7 @@
     "M": { "standard": { "beforeCode": { "scout": 2, "spec-checker": 3, "attacker": 2 }, "perMilestone": { "test-author": 1, "reviewer": 1, "saboteur": 1 }, "finish": { "reviewer": 1, "attacker": 1 } }, "deep": { "beforeCode": { "scout": 3, "spec-checker": 3, "attacker": 4, "reviewer": 2 }, "perMilestone": { "test-author": 2, "reviewer": 3, "saboteur": 1 }, "finish": { "reviewer": 5, "attacker": 1 } } },
     "L": { "standard": { "beforeCode": { "scout": 5, "spec-checker": 2, "attacker": 1 }, "perMilestone": {}, "finish": {} } },
     "ui": { "new": { "designer": 6, "ui-reviewer": 3 }, "existing-kit": { "designer": 3, "ui-reviewer": 2 } },
-    "workflows": { "prep": { "scout": 6 }, "design-options": { "workflow": 12, "spec-checker": 3 }, "review": { "reviewer": 28 }, "attack": { "attacker": 4, "reviewer": 12 }, "final-verify": { "reviewer": 8, "workflow": 1 } },
+    "workflows": { "prep": { "scout": 6 }, "design-options": { "workflow": 12, "spec-checker": 3 }, "review": { "reviewer": 28 }, "attack": { "attacker": 4, "reviewer": 12 }, "final-verify": { "reviewer": 8, "workflow": 1 }, "ui-screens": { "designer": 32 }, "ui-review": { "ui-reviewer": 30, "spec-checker": 1, "attacker": 1 } },
     "extra": { "attacker": "plus 1 per milestone with new operations", "reviewer": "plus 1 per task with risk high; plus 1 as verifier in a finish round with findings", "test-author": "2 from 8 acceptance criteria in a milestone", "builder": "wave builders are counted apart" }
   },
   "sensitiveTags": ["money", "permissions", "state", "personal-data"],

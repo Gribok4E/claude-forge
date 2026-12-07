@@ -423,13 +423,34 @@ function documentLines(top, docs, hashes) {
   return shown.map((row, i) => (i === 0 ? 'Documents: ' : '           ') + row);
 }
 
+/** The open weakened items of area 09b (diffcheck.weakenedOpen); [] when the module is missing or fails. */
+function openWeakened(ctx) {
+  const diffcheck = optionalLib(ctx, 'diffcheck');
+  if (!ctx.feature || !diffcheck || typeof diffcheck.weakenedOpen !== 'function') return [];
+  try {
+    const items = diffcheck.weakenedOpen(ctx);
+    return (Array.isArray(items) ? items : []).filter((item) => item && typeof item.key === 'string' && item.key !== '');
+  } catch (err) {
+    return [];
+  }
+}
+
+function weakenedLine(item) {
+  const kind = [item.kind, item.rule].filter(Boolean).join(' ');
+  const where = item.file ? ` ${item.file}${item.line ? ':' + item.line : ''}` : '';
+  return `${kind || 'weakened'}${where} (${item.key}; ${item.reason ? oneLine(item.reason) : 'no reason given'})`;
+}
+
 function summaryOf(mod, ctx) {
   const raw = typeof mod.summary === 'function' ? mod.summary(ctx) : null;
   const s = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const list = (value) => (Array.isArray(value) ? value.map(String) : []);
+  const weakened = list(s.weakened);
+  const open = openWeakened(ctx);
+  for (const item of open) if (!weakened.some((line) => line.includes(item.key))) weakened.push(weakenedLine(item));
   return {
-    what: list(s.what), sourcesNotChecked: list(s.sourcesNotChecked), weakened: list(s.weakened),
-    notVerified: list(s.notVerified), veto: list(s.veto), extra: list(s.extra),
+    what: list(s.what), sourcesNotChecked: list(s.sourcesNotChecked), weakened,
+    notVerified: list(s.notVerified), veto: list(s.veto), extra: list(s.extra), weakenedKeys: open.map((item) => item.key),
   };
 }
 
@@ -604,6 +625,7 @@ async function runWith(ctx, argv, deps) {
     copyInto(ctx.repo.top, filesOf(docs), presentedDir(ctx, gate.name));
     const data = { gate: gate.name, hashes, tree: ctx.live.tree(), lintSet: lints.names };
     if (diffLog) data.summary = relLog(ctx, diffLog);
+    if (summary.weakenedKeys.length > 0) data.weakenedKeys = summary.weakenedKeys;
     const result = require('../lib/store').append(ctx, 'gate.proposed', data);
     info.n = result.control.gates[gate.name].proposals;
   }

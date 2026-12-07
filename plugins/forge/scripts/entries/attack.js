@@ -12,7 +12,7 @@ function run(ctx, argv, input) {
   const no = refusal(ctx, argv, input);
   if (no) return lib.stopWith(ctx, no);
   lib.saveDraft(ctx, 'attack', text, input && input.session);
-  ctx.out.line(ctx.feature ? lib.featureLine(ctx) : 'No feature. Paper attack: read only, no file is written.');
+  ctx.out.line(ctx.feature ? lib.featureLine(ctx) : 'No feature. Paper attack (attacker mode paper): read only, no file is written.');
   ctx.out.lines(lib.textLines(text));
   ctx.out.line('First step: run `forgectl targets`, then `forgectl guide attack`');
   return 0;

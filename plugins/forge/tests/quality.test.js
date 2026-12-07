@@ -91,6 +91,16 @@ test('quality: the recipes', () => {
   assert.throws(() => quality.recipe(ROOT, 'cobol'), { code: 'ERECIPE' });
 });
 
+test('quality: the unit test report of a recipe is in the result folder that recipe.md names', () => {
+  for (const [name, folder] of [['dotnet-sqlserver', '.dev/results/test/'], ['ts-node-react', '.dev/results/test/']]) {
+    const step = quality.recipe(ROOT, name).steps.find((item) => item.check === 'unit-tests');
+    const text = fs.readFileSync(path.join(ROOT, 'recipes', name, 'recipe.md'), 'utf8');
+    assert.ok(step.report.startsWith(folder), `${name}: ${step.report}`);
+    assert.ok(text.includes(folder), `${name}: recipe.md names ${folder}`);
+    assert.ok(step.command.join(' ').includes('.dev/results/test'), `${name}: the command writes there`);
+  }
+});
+
 test('quality: the repo tool wins over the recipe row', () => {
   const recipe = quality.recipe(ROOT, 'ts-node-react');
   const rows = quality.defaults(recipe, { tools: [{ check: 'lint', tool: 'biome', config: 'biome.json', command: 'npm run lint', source: 'biome.json' }, { check: 'e2e', tool: 'playwright', command: 'npm run e2e' }] });

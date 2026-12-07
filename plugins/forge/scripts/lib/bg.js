@@ -88,8 +88,8 @@ function stateOf(record) {
 function isEndedChild(pid) {
   if (process.platform === 'win32') return false;
   try {
-    const res = require('node:child_process').spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000, windowsHide: true });
-    return res.status === 0 && /^Z/i.test(String(res.stdout).trim());
+    const res = require('./proc').run('ps', ['-o', 'stat=', '-p', String(pid)], { timeoutMs: 5000 });
+    return res.code === 0 && /^Z/i.test(String(res.stdout).trim());
   } catch (err) {
     return false;
   }

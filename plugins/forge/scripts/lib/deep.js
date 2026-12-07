@@ -14,6 +14,14 @@ const MAX_FANOUT = 12;
 const MAX_ACTORS = 4;
 const MAX_GROUPS = 8;
 const MAX_ROUNDS = 5;
+const MAX_UI_JOBS = 29;
+const MAX_WALKS = 4;
+const MAX_BRIEF_PATH = 290;
+const NONSCREEN_KINDS = ['email', 'print', 'export', 'system'];
+const RESERVED_CLUSTERS = ['nonscreen', 'kit-add'];
+const CLUSTER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$/;
+const SEVERITIES = ['blocker', 'major', 'minor'];
+const VERDICTS = ['confirmed', 'refuted', 'unverified'];
 const LENSES = ['correctness', 'security', 'tests', 'design', 'maintainability'];
 const PREP_GATES = /^(spec|design|m[1-9]\d*)$/;
 const DEFAULT_ACTORS = ['user', 'careless-user', 'insider', 'competitor'];
@@ -26,6 +34,8 @@ const ACTOR_GOALS = {
 
 const TEXT = 'text';
 const IDS = 'ids';
+
+const UI_ANSWER = { $error: ['id'], id: 'string', status: ['DONE', 'NEEDS_KIT_CHANGE', 'NOT_DONE'], files: IDS, requests: 'int', note: TEXT };
 
 const SHAPES = {
   prep: {
@@ -44,7 +54,7 @@ const SHAPES = {
   review: {
     round: 'int',
     findings: [{
-      lens: 'string', severity: ['blocker', 'major', 'minor'], file: 'string', line: 'int', ids: IDS,
+      lens: 'string', severity: SEVERITIES, file: 'string', line: 'int', ids: IDS,
       claim: TEXT, evidence: TEXT, verdict: ['confirmed', 'refuted', 'unverified'], note: TEXT,
     }],
     counts: 'map',
@@ -61,6 +71,23 @@ const SHAPES = {
     acs: [{ id: 'string', verdict: ['proven', 'weak', 'missing'], note: TEXT, ref: 'string?' }],
     walk: [{ step: TEXT, result: ['ok', 'failed', 'skipped'], note: TEXT }],
   },
+  'ui-screens': {
+    round: 'int',
+    clusters: [UI_ANSWER],
+    nonscreen: { $maybe: UI_ANSWER },
+    kitAdd: { $maybe: UI_ANSWER },
+    counts: 'map',
+  },
+  'ui-review': {
+    round: 'int',
+    agents: [{ $error: ['id', 'mode'], id: 'string', mode: 'string', rows: 'int', file: TEXT }],
+    findings: [{
+      n: 'int', packet: 'string', mode: 'string', severity: SEVERITIES, cell: TEXT, anchor: TEXT, rule: TEXT, claim: TEXT,
+      seen: 'int', verdict: VERDICTS, note: TEXT,
+    }],
+    trace: [{ $error: ['source'], source: 'string', severity: SEVERITIES, ids: IDS, claim: TEXT }],
+    counts: 'map',
+  },
 };
 
 const WORKFLOWS = {
@@ -69,6 +96,8 @@ const WORKFLOWS = {
   review: { modes: [], shape: SHAPES.review },
   attack: { modes: ['spec', 'design', 'final'], shape: SHAPES.attack },
   'final-verify': { modes: [], shape: SHAPES['final-verify'] },
+  'ui-screens': { modes: [], shape: SHAPES['ui-screens'] },
+  'ui-review': { modes: [], shape: SHAPES['ui-review'] },
 };
 
 function fail(code, message) {
@@ -257,18 +286,37 @@ function roundOf(opts) {
   return round;
 }
 
-function reviewArgs(ctx, opts) {
+/** The open branch review round of area 07 (the data of its review.started event), or null. */
+function openRound(ctx) {
+  const pack = optional('./reviewpack');
+  const started = pack && typeof pack.current === 'function' ? pack.current(ctx) : null;
+  const data = started && isObject(started.data) ? started.data : null;
+  return data && (data.scope === undefined || data.scope === 'branch') ? data : null;
+}
+
+function reviewRange(ctx, open) {
+  const given = open && isObject(open.range) ? open.range : null;
+  if (given && typeof given.from === 'string' && given.from !== '' && typeof given.to === 'string' && given.to !== '') {
+    return { range: `${given.from}..${given.to}`, from: given.from, to: given.to };
+  }
   const control = needFeature(ctx).control;
   const base = control.base && control.base.sha;
   if (!base) throw precondition('the feature has no base commit');
   const head = headOf(ctx);
-  const range = `${base}..${head}`;
-  const files = changedFiles(ctx, range);
-  if (files.length === 0) throw precondition(`no code change in ${base.slice(0, 7)}..${head.slice(0, 7)}: nothing to review`);
+  return { range: `${base}..${head}`, from: base, to: head };
+}
+
+function reviewArgs(ctx, opts) {
+  const control = needFeature(ctx).control;
+  const open = openRound(ctx);
+  const span = reviewRange(ctx, open);
+  const files = changedFiles(ctx, span.range);
+  if (files.length === 0) throw precondition(`no code change in ${span.from.slice(0, 7)}..${span.to.slice(0, 7)}: nothing to review`);
+  const round = opts.round === undefined && open && Number.isInteger(open.round) ? roundOf({ round: open.round }) : roundOf(opts);
   const ui = control.ui === true;
   const lenses = ui ? LENSES.concat('ui') : LENSES.slice();
   const chunks = chunksOf(files, Math.max(1, Math.floor(MAX_FANOUT / lenses.length)));
-  return Object.assign(baseArgs(ctx), { range, round: roundOf(opts), lenses, chunks, open: openFindings(ctx), ui });
+  return Object.assign(baseArgs(ctx), { range: span.range, round, lenses, chunks, open: openFindings(ctx), ui });
 }
 
 function actorNames(ctx) {
@@ -292,8 +340,13 @@ function attackArgs(ctx, opts) {
   return Object.assign(baseArgs(ctx), {
     mode, actors, abuse,
     baseUrl: final ? opts.baseUrl || null : null,
-    attackDir: final ? opts.attackDir || 'tests/attack' : null,
+    attackDir: final ? opts.attackDir || attackFolder(ctx) || 'tests/attack' : null,
   });
+}
+
+function attackFolder(ctx) {
+  const attack = optional('./attack');
+  return attack && typeof attack.attackFolder === 'function' ? attack.attackFolder(ctx) : null;
 }
 
 function groupsOf(acs) {
@@ -320,11 +373,131 @@ function finalArgs(ctx) {
   return Object.assign(baseArgs(ctx), { head: headOf(ctx), groups: groupsOf(acs), guide: feature.docsRel + '/test-guide.md' });
 }
 
-const BUILDERS = { prep: prepArgs, 'design-options': designArgs, review: reviewArgs, attack: attackArgs, 'final-verify': finalArgs };
+// #endregion
+
+// #region Args of the UI workflows
+
+function uiRecord(ctx) {
+  const extra = needFeature(ctx).control.extra;
+  return isObject(extra) && isObject(extra.ui) ? extra.ui : {};
+}
+
+function uiRound(ctx, opts) {
+  if (opts.round !== undefined) {
+    const given = Number(opts.round);
+    if (!Number.isInteger(given) || given < 1) throw precondition('--round takes a whole number from 1');
+    return given;
+  }
+  const stored = uiRecord(ctx).round;
+  return Number.isInteger(stored) && stored > 0 ? stored : 1;
+}
+
+function uiMap(ctx) {
+  const feature = needFeature(ctx);
+  let map = null;
+  try {
+    map = jsonfile.readJson(path.join(feature.docsAbs, 'ui', 'map.json'));
+  } catch (err) {
+    map = null;
+  }
+  if (!isObject(map) || !Array.isArray(map.screens)) throw precondition(`no readable UI map (${feature.docsRel}/ui/map.json): run the steps of forgectl guide ui-flows first`);
+  return map;
+}
+
+/** Write one brief the way `forgectl brief` does and return its path with forward slashes. */
+function writeBrief(ctx, role, mode, part) {
+  const brief = optional('../commands/brief');
+  if (!brief || typeof brief.compose !== 'function' || typeof brief.writeBrief !== 'function') throw precondition('the brief command is not in this plugin copy');
+  let made;
+  try {
+    made = brief.compose(ctx, { role, task: null, gate: null, range: null, part: part || null, mode: mode || null, round: null, lens: null, refute: null, inline: false });
+  } catch (err) {
+    if (err && Number.isInteger(err.exit)) throw precondition(`the brief of ${role}${mode ? ' in mode ' + mode : ''} cannot be written: ${err.message}`);
+    throw err;
+  }
+  const written = brief.writeBrief(path.join(needFeature(ctx).dir, 'briefs'), made);
+  ctx.append('brief.written', { id: written.id, role: made.role, agent: made.agent, lines: made.lineCount, hash: hash.docHash(written.text), base: made.base });
+  const file = slash(written.file);
+  if (file.length > MAX_BRIEF_PATH) throw precondition(`the brief path is longer than ${MAX_BRIEF_PATH} characters: ${file}`);
+  return file;
+}
+
+function clustersOf(map) {
+  const names = uniq(map.screens.filter((screen) => isObject(screen) && typeof screen.cluster === 'string').map((screen) => screen.cluster.trim()).filter(Boolean));
+  const bad = names.find((name) => !CLUSTER_NAME.test(name) || RESERVED_CLUSTERS.includes(name));
+  if (bad !== undefined) throw precondition(`the cluster name "${bad.slice(0, 60)}" of map.json cannot be used: letters, digits, ".", "_" and "-" only, and not ${RESERVED_CLUSTERS.join(' or ')}`);
+  if (names.length > MAX_LIST) throw precondition(`map.json has ${names.length} clusters: the limit of one run is ${MAX_LIST}`);
+  return names;
+}
+
+function withParallel(ctx, args) {
+  const max = ctx.config ? ctx.config.maxParallel : null;
+  if (Number.isInteger(max) && max > 0) args.maxParallel = max;
+  return args;
+}
+
+function uiScreensArgs(ctx, opts) {
+  const map = uiMap(ctx);
+  const round = uiRound(ctx, opts);
+  const names = clustersOf(map);
+  const clusters = names.length === 0
+    ? [{ id: 'all', brief: writeBrief(ctx, 'designer', 'screens', null) }]
+    : names.map((name) => ({ id: name, brief: writeBrief(ctx, 'designer', 'screens', name) }));
+  const other = map.screens.some((screen) => isObject(screen) && NONSCREEN_KINDS.includes(screen.kind));
+  return withParallel(ctx, Object.assign(baseArgs(ctx), {
+    round, clusters,
+    nonscreen: other ? { brief: writeBrief(ctx, 'designer', 'nonscreen', null) } : null,
+    kitAdd: { brief: writeBrief(ctx, 'designer', 'kit-add', null) },
+  }));
+}
+
+function packetNumbers(ctx, round) {
+  const dir = path.join(needFeature(ctx).docsAbs, 'ui', 'review', 'round-' + round);
+  let names = [];
+  try {
+    names = fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  } catch (err) {
+    names = [];
+  }
+  return names.map((name) => /^packet-([1-9]\d*)$/.exec(name)).filter(Boolean).map((m) => Number(m[1])).sort((a, b) => a - b);
+}
+
+function uiReviewArgs(ctx, opts) {
+  const feature = needFeature(ctx);
+  const map = uiMap(ctx);
+  const round = uiRound(ctx, opts);
+  const numbers = packetNumbers(ctx, round);
+  if (numbers.length === 0) throw precondition(`no reviewer packet of round ${round} (${feature.docsRel}/ui/review/round-${round}/): run forgectl ui shots first`);
+  const roles = (Array.isArray(map.roles) ? map.roles : []).map((role) => (isObject(role) ? role.id : null))
+    .filter((id) => typeof id === 'string' && CLUSTER_NAME.test(id)).slice(0, MAX_WALKS);
+  if (numbers.length + roles.length > MAX_UI_JOBS) throw precondition(`round ${round} has ${numbers.length} packets: one run takes at most ${MAX_UI_JOBS - roles.length}`);
+  let seconds = MAX_UI_JOBS - numbers.length - roles.length;
+  const packets = numbers.map((n) => {
+    const item = { id: 'packet-' + n, brief: writeBrief(ctx, 'ui-reviewer', 'review', String(n)) };
+    if (seconds > 0) {
+      item.second = writeBrief(ctx, 'ui-reviewer', 'review', String(n));
+      seconds -= 1;
+    }
+    return item;
+  });
+  const walks = roles.map((role) => ({ id: 'walk-' + role, role, device: 'desktop', brief: writeBrief(ctx, 'ui-reviewer', 'walk', String(numbers[0])) }));
+  const traced = fs.existsSync(path.join(feature.docsAbs, 'ui', 'handoff', 'trace.md'));
+  return withParallel(ctx, Object.assign(baseArgs(ctx), {
+    round, packets, walks, rtl: null,
+    trace: traced ? { specChecker: writeBrief(ctx, 'spec-checker', null, 'ui-trace'), attacker: writeBrief(ctx, 'attacker', null, 'ui-trace') } : null,
+    refute: { brief: writeBrief(ctx, 'ui-reviewer', 'refute', String(numbers[0])) },
+  }));
+}
+
+const BUILDERS = {
+  prep: prepArgs, 'design-options': designArgs, review: reviewArgs, attack: attackArgs, 'final-verify': finalArgs,
+  'ui-screens': uiScreensArgs, 'ui-review': uiReviewArgs,
+};
 
 /**
  * The args of one workflow call: a plain JSON object with ids and paths, never document text.
  * opts: { gate, mode, round, baseUrl, attackDir }. Throws EDEEP_UNKNOWN and EDEEP_PRECONDITION.
+ * @remarks review takes its round and range from the open review round. ui-screens and ui-review write the brief files of their agents and append brief.written.
  */
 function buildArgs(ctx, name, opts) {
   needWorkflow(name);
@@ -371,13 +544,24 @@ function checkList(value, where, errors) {
   return true;
 }
 
+function isErrorItem(item, shape) {
+  if (!isObject(item) || typeof item.error !== 'string') return false;
+  const beside = Array.isArray(shape.$error) ? shape.$error : [];
+  return Object.keys(item).every((key) => key === 'error' || (beside.includes(key) && typeof item[key] === 'string'));
+}
+
 function checkValue(value, rule, where, errors) {
   if (Array.isArray(rule) && isObject(rule[0])) {
     if (!checkList(value, where, errors)) return;
     value.forEach((item, i) => {
-      if (isObject(item) && typeof item.error === 'string' && Object.keys(item).length === 1) return;
+      if (isErrorItem(item, rule[0])) return;
       checkObject(item, rule[0], `${where}[${i}]`, errors);
     });
+    return;
+  }
+  if (isObject(rule)) {
+    if (value === null || isErrorItem(value, rule.$maybe)) return;
+    checkObject(value, rule.$maybe, where, errors);
     return;
   }
   if (Array.isArray(rule)) {
@@ -403,7 +587,7 @@ function checkObject(value, shape, where, errors) {
     errors.push(`${where}: object expected`);
     return;
   }
-  for (const key of Object.keys(shape)) {
+  for (const key of Object.keys(shape).filter((name) => !name.startsWith('$'))) {
     const rule = shape[key];
     const at = where === '' ? key : `${where}.${key}`;
     if (value[key] === undefined && rule !== 'string?') errors.push(`${at}: missing`);
@@ -436,13 +620,20 @@ function countsOf(name, json) {
   if (name === 'final-verify') {
     return Object.assign(tally(json.acs, 'verdict', ['proven', 'weak', 'missing']), { walkFailed: json.walk.filter((step) => step && step.result === 'failed').length });
   }
-  return tally(json.findings, 'verdict', ['confirmed', 'refuted', 'unverified']);
+  if (name === 'ui-screens') {
+    const rows = json.clusters.concat([json.nonscreen, json.kitAdd]).filter(isObject);
+    const failed = rows.filter((row) => typeof row.error === 'string').length;
+    const done = rows.filter((row) => row.status === 'DONE').length;
+    return { done, notDone: rows.length - done - failed, failed };
+  }
+  return tally(json.findings, 'verdict', VERDICTS);
 }
 
 /** True when the run lost an agent: the flag of the script, or an { error } item in a list. */
 function isIncomplete(json) {
   if (json.incomplete === true) return true;
-  return Object.values(json).some((value) => Array.isArray(value) && value.some((item) => isObject(item) && typeof item.error === 'string'));
+  const failed = (item) => isObject(item) && typeof item.error === 'string';
+  return Object.values(json).some((value) => failed(value) || (Array.isArray(value) && value.some(failed)));
 }
 
 // #endregion
@@ -537,4 +728,5 @@ function scriptPath(ctx, name) {
 module.exports = {
   WORKFLOWS, LENSES, MAX_LIST, MAX_TEXT, MAX_ARGS_BYTES, MAX_ROUNDS,
   known, buildArgs, argsHash, checkResult, countsOf, isIncomplete, storeResult, fileRel, prepState, writeArgs, copyScript, scriptPath, chunksOf, optionNames,
+  openRound,
 };

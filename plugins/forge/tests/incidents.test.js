@@ -51,6 +51,41 @@ test('incidents: a major confirmed review finding counts once; source and severi
   ]);
 });
 
+test('finding-closed: a human, ci or bug finding that is fixed with no verdict is one incident with the cause of the close', () => {
+  fresh();
+  const events = [
+    ev('finding.added', { id: 'FD-1', source: 'human', severity: 'major' }),
+    ev('finding.closed', { id: 'FD-1', end: 'fixed', commit: 'abc1234', missedBy: 'review', cause: 'test.missing' }),
+    ev('finding.added', { id: 'FD-2', source: 'ci', severity: 'minor' }),
+    ev('finding.closed', { id: 'FD-2', end: 'fixed', commit: 'abc1234', missedBy: 'verify', cause: 'no.such-code' }),
+    ev('finding.added', { id: 'FD-3', source: 'review', severity: 'major' }),
+    ev('finding.closed', { id: 'FD-3', end: 'fixed', commit: 'abc1234', missedBy: 'review', cause: 'test.missing' }),
+    ev('finding.added', { id: 'FD-4', source: 'bug', severity: 'major' }),
+    ev('finding.closed', { id: 'FD-4', end: 'refuted', reason: 'not a defect' }),
+  ];
+  const list = I.build(events, events);
+  assert.deepStrictEqual(list.map((i) => [i.rule, i.kind, i.cause, i.missed_by, i.explained, i.count]), [
+    ['finding-human-closed', 'human', 'test.missing', 'review', true, 1],
+    ['finding-escape-closed', 'escape', 'review.missed', 'verify', false, 1],
+  ]);
+});
+
+test('finding-closed: the close of a finding with a confirmed verdict adds to that incident and never counts twice', () => {
+  fresh();
+  const events = [
+    ev('finding.added', { id: 'FD-1', source: 'human', severity: 'major' }),
+    ev('finding.judged', { id: 'FD-1', verdict: 'confirmed' }),
+    ev('finding.closed', { id: 'FD-1', end: 'fixed', commit: 'abc1234', missedBy: 'attack', cause: 'spec.missing-case' }),
+  ];
+  const list = I.build(events, events);
+  assert.deepStrictEqual(list.map((i) => [i.rule, i.cause, i.missed_by, i.explained, i.count, i.seqs]), [
+    ['finding-human', 'spec.missing-case', 'attack', true, 1, [2, 3]],
+  ]);
+  assert.deepStrictEqual(I.build(events.slice(2), events), [], 'the verdict was counted in an earlier window');
+  const told = events.concat([ev('incident.recorded', { cause: 'spec.ambiguous', text: 'the criterion had two readings', ref: 3 })]);
+  assert.strictEqual(I.build(told, told)[0].cause, 'spec.ambiguous', 'an incident with --ref wins over the cause of the close');
+});
+
 test('incidents: an incident with --ref explains its machine incident, also when it was written after the window', () => {
   const list = I.build(m1, m1);
   const second = list.find((incident) => incident.rule === 'task-second-red');
@@ -133,6 +168,10 @@ test('idle-step: one step with zero yield, agents first; null when every step ha
   ];
   assert.deepStrictEqual(I.idleSteps(quiet).map((item) => item.step), ['agent:builder@build', 'check:coldstart', 'check:trace']);
   assert.strictEqual(I.idleSteps(quiet)[1].note, '2 runs, 0 red');
+  fresh();
+  const level = [ev('coldstart.run', { ok: false, mode: 'level' }), ev('coldstart.run', { ok: true, mode: 'full' })];
+  assert.deepStrictEqual(I.idleSteps(level), [{ step: 'check:coldstart', starts: 1, note: '1 run, 0 red' }], 'a level measurement is no check run');
+  assert.deepStrictEqual(I.build(level, level), []);
 });
 
 test('window: starts after the last retro.done; the print mark is the cmd.run of "forgectl retro"', () => {

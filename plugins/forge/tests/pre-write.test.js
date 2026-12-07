@@ -45,7 +45,7 @@ function runPhase(phase) {
       assert.strictEqual(result.stderr, '', label);
     } else {
       assert.strictEqual(result.status, 2, label);
-      assert.ok(result.stderr.startsWith(STARTS[item.expect]), label);
+      assert.ok(result.stderr.startsWith(item.starts || STARTS[item.expect]), label);
       assert.strictEqual(result.stderr.trim().split('\n').length, 1, label);
     }
   }

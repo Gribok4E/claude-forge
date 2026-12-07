@@ -280,6 +280,33 @@ test('lessons-queue: a refused candidate names the rule and writes nothing', () 
   assert.match(forgectl(repo, ['lessons', 'list']).out, /1 /);
 });
 
+test('lessons-queue: a taste scope outside the list is refused on the command line', () => {
+  const { repo } = world(true);
+  const bad = forgectl(repo, ['lessons', 'queue', '--kind', 'taste', '--scope', 'moon', '--text', '[density] when a list is long, prefer pages']);
+  assert.strictEqual(bad.code, 1, bad.out);
+  assert.match(bad.err, /^lessons: not queued\. M1: unknown scope "moon"\. Scopes: all back-office public mobile/);
+  const good = forgectl(repo, ['lessons', 'queue', '--kind', 'taste', '--scope', 'public', '--text', '[density] when a list is long, prefer pages']);
+  assert.strictEqual(good.code, 0, good.err);
+  assert.strictEqual(good.lines[1], 'tags: scope=public');
+});
+
+test('lessons-check: a hit of a require check names the text that the file lacks', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forge checks '));
+  try {
+    fs.mkdirSync(path.join(dir, 'scripts', 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'scripts', 'lib', 'lesson-checks.js'), "'use strict';\nmodule.exports = { run() { return { ran: 2, broken: [], blocked: false, hits: ["
+      + "{ id: 'L-aaaaaa', level: 'warn', file: 'src/a.cs', line: 0, text: '', missing: 'CancellationToken', lesson: 'pass the token' },"
+      + "{ id: 'L-bbbbbb', level: 'warn', file: 'src/b.cs', line: 4, text: 'Thread.Sleep(', lesson: 'do not sleep' }] }; } };\n");
+    const lines = [];
+    const ctx = { pluginRoot: dir, feature: { control: { state: 'armed' } }, out: { line: (text) => lines.push(text) } };
+    assert.strictEqual(require('../scripts/commands/lessons').run(ctx, ['check']), 0);
+    assert.deepStrictEqual(lines.filter((line) => /^L-/.test(line)), ['L-aaaaaa (warn) src/a.cs lacks "CancellationToken"', 'L-bbbbbb (warn) src/b.cs:4 has "Thread.Sleep("']);
+    assert.strictEqual(lines[0], 'lesson checks: 2 ran, 2 hits, 0 broken');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('lessons-check: without the checks module the result is "not verified"', () => {
   const { repo } = world(true);
   const result = forgectl(repo, ['lessons', 'check']);

@@ -4,7 +4,9 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isolateGit } = require('./helpers/store');
-const canary = require('../scripts/lib/canary');
+const { lib } = require('./fixtures/09b/g2-helper');
+
+const canary = lib('canary');
 const created = require('../scripts/lib/created');
 const store = require('../scripts/lib/store');
 const { makeWorld } = require('./fixtures/09b-g3/world');
@@ -59,6 +61,23 @@ test('canary: every step goes red on its planted file; a red exit with no name s
   assert.ok(lines.some((line) => /^ {2}lint {4}ForgeCanaryLint\.js +red \(exit 2, named in output\)$/.test(line)));
   assert.ok(lines.some((line) => /^ {2}format .*red \(exit 3, step not identified\)$/.test(line)));
   assert.ok(lines.some((line) => /^ {2}secret .*red \(diffcheck: secret\)$/.test(line)));
+});
+
+test('canary: the recipe step name unit-tests is planted at standard depth', async () => {
+  const canaries = CANARIES.map((c) => (c.step === 'test' ? Object.assign({}, c, { step: 'unit-tests' }) : c));
+  const w = world({ recipe: { steps: [], canaries, worktreeLinks: [], worktreePrepare: [] } });
+  const result = await canary.run(w.ctx, { depth: 'standard' });
+  assert.deepStrictEqual(states(result), { format: 'red-unnamed', lint: 'red', 'unit-tests': 'red', secret: 'red' });
+  assert.strictEqual(result.ok, true);
+});
+
+test('canary: the real recipes name only steps that the standard run plants', () => {
+  const root = path.join(__dirname, '..', 'recipes');
+  for (const stack of ['dotnet-sqlserver', 'ts-node-react']) {
+    const steps = JSON.parse(fs.readFileSync(path.join(root, stack, 'quality.json'), 'utf8')).canaries.map((c) => c.step);
+    assert.deepStrictEqual(steps, ['format', 'lint', 'unit-tests'], stack);
+  }
+  assert.deepStrictEqual(canary.STANDARD_STEPS, ['format', 'lint', 'test']);
 });
 
 test('canary: deep depth plants a canary for every step', async () => {

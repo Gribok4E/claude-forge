@@ -81,8 +81,8 @@ test('briefs-ui: every mode of the reviewer', (t) => {
   const w = makeWorld(t);
   w.repo.write('docs/inv/decisions.md', '| D-001 | ui | the user picked look b because it is calm |\n');
   assert.strictEqual(reviewer.role, 'ui-reviewer');
-  assert.deepStrictEqual(reviewer.MODES, ['review', 'rank', 'walk', 'refute', 'compare']);
-  for (const mode of reviewer.MODES) {
+  assert.deepStrictEqual(reviewer.MODES, ['review', 'rank', 'walk', 'refute', 'compare', 'final']);
+  for (const mode of reviewer.MODES.filter((name) => name !== 'final')) {
     const brief = reviewer.build(w.ctx, { mode, part: '2' });
     checkShape(brief, mode);
     const text = linesOf(brief).join('\n');
@@ -94,9 +94,34 @@ test('briefs-ui: every mode of the reviewer', (t) => {
     assert.ok(!text.includes('docs/inv/ui/map.json') && !text.includes('docs/inv/ui/screens/'), `${mode}: names the packet only`);
   }
   assert.ok(linesOf(reviewer.build(w.ctx, { mode: 'rank' })).join('\n').includes('RANK: <X|Y|Z> > <X|Y|Z> > <X|Y|Z>'));
-  assert.ok(linesOf(reviewer.build(w.ctx, { mode: 'refute' })).join('\n').includes('REFUTED: or STANDS:'));
+  const refute = linesOf(reviewer.build(w.ctx, { mode: 'refute', part: '2' })).join('\n');
+  assert.ok(refute.includes('REFUTED: or STANDS:'));
+  assert.ok(refute.includes('The rows to check: docs/inv/ui/review/round-1/findings.json') && refute.includes('"packet": 2'), 'refute names the rows it checks');
+  assert.ok(refute.includes('cell, anchor, rule (the ID of the row, or none), verdict (refuted or confirmed) and note'), 'refute fits the answer form of the ui-review workflow');
+  assert.ok(!linesOf(reviewer.build(w.ctx, { mode: 'review' })).join('\n').includes('findings.json'));
   assert.ok(linesOf(reviewer.build(w.ctx, { mode: 'review', part: 'packet-3' })).join('\n').includes('packet-3/'));
   assert.ok(linesOf(reviewer.build(w.ctx, {})).join('\n').includes('findings-review-1.txt'), 'default: mode review, packet 1');
+});
+
+test('briefs-ui: the UI lens of a review round answers with a lens file for review-check', (t) => {
+  const w = makeWorld(t);
+  const plain = reviewer.build(w.ctx, { mode: 'final' });
+  checkShape(plain, 'final');
+  assert.ok(linesOf(plain).join('\n').includes('forgectl review-check add <file> --source ui'));
+  const dir = path.join(w.repo.top, 'tmp-review');
+  w.ctx.append('review.started', { round: 2, scope: 'branch', milestone: null, fix: null, range: 'a..b', tree: null, lenses: ['correctness', 'ui'], max: 3, dir });
+  const brief = reviewer.build(w.ctx, {});
+  checkShape(brief, 'final');
+  const text = linesOf(brief).join('\n');
+  const file = path.join(dir, 'r2', 'ui.json');
+  assert.ok(text.includes('{"lens":"ui","findings":['), 'the lens file carries "lens": "ui"');
+  assert.ok(text.includes(`The main thread writes your JSON to: ${file}`));
+  assert.ok(text.includes(`forgectl review-check add "${file}" --source ui`));
+  assert.ok(text.includes('docs/inv/ui/review/built/') && text.includes('Write no file.'));
+  assert.ok(!/designer/i.test(text));
+  assert.strictEqual(reviewer.build(w.ctx, { mode: 'walk' }).mode, 'walk', 'a given mode wins');
+  w.ctx.append('review.started', { round: 3, scope: 'branch', milestone: null, fix: null, range: 'a..b', tree: null, lenses: ['correctness'], max: 3, dir });
+  assert.strictEqual(reviewer.build(w.ctx, {}).mode, 'review', 'a round without the lens ui keeps the default');
 });
 
 test('briefs-ui: the brief command builds both roles', (t) => {

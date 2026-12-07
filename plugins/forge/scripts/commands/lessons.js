@@ -88,6 +88,10 @@ function tagLine(record) {
 function queue(ctx, opts) {
   if (opts.kind === undefined || (opts.kind !== 'check' && opts.text === undefined)) throw refusal(2, 'lessons: queue needs --kind and --text. Run: forgectl help lessons');
   if (opts.slot !== undefined && !/^[1-9]$/.test(opts.slot)) throw refusal(2, 'lessons: --slot is a number from 1 to 3');
+  const scopes = causes.load(ctx.pluginRoot).tasteScopes;
+  if (opts.kind === 'taste' && opts.scope !== undefined && !scopes.includes(opts.scope)) {
+    throw refusal(1, `lessons: not queued. M1: unknown scope "${opts.scope.slice(0, 40)}". Scopes: ${scopes.join(' ')}`);
+  }
   let result;
   try {
     result = write.queue(ctx, Object.assign({}, opts, { slot: opts.slot === undefined ? undefined : Number(opts.slot) }));
@@ -128,7 +132,7 @@ function check(ctx, opts) {
   const broken = result.broken || [];
   ctx.out.line(`lesson checks: ${result.ran} ran, ${hits.length} hit${hits.length === 1 ? '' : 's'}, ${broken.length} broken`);
   for (const hit of hits) {
-    ctx.out.line(`${hit.id} (${hit.level}) ${hit.file}${hit.line ? ':' + hit.line : ''}${hit.text ? ` has "${hit.text}"` : ''}`);
+    ctx.out.line(`${hit.id} (${hit.level}) ${hit.file}${hit.line ? ':' + hit.line : ''}${hit.text ? ` has "${hit.text}"` : ''}${hit.missing ? ` lacks "${hit.missing}"` : ''}`);
     ctx.out.line(`  lesson: ${hit.lesson}`);
     ctx.out.line(`  wrong alarm? /forge:lessons retire ${hit.id}`);
   }

@@ -323,12 +323,34 @@ function generate(ctx, options) {
   const copy = copyDoc(ctx, map);
   const cells = cellsDoc(ctx, map);
   files.push({ rel: 'flows.md', text: flowsDoc(map) }, { rel: 'screens.md', text: screensDoc(ctx, map) }, { rel: 'copy.json', text: json(copy.doc) }, { rel: 'cells.json', text: json(cells) });
+  const render = packet.dep(ctx, 'ui-render');
+  if (render && typeof render.dataScript === 'function') {
+    files.push({ rel: 'kit/runtime/data.js', text: render.dataScript({ map, formats: packet.readJson(path.join(d.ui, 'formats.json')) || {}, copy: copy.doc }) });
+  } else {
+    notRun.push('kit/runtime/data.js (the render module is not in this plugin copy)');
+  }
   return Object.assign(settle(d, files, opts.check === true), { cells: cells.cells.length, kitCells: gallery.cells, tokens, notRun, clash: copy.clash, map });
 }
 
 // #endregion
 
 // #region Stubs
+
+/** The body regions of the page template of a screen, in order (L18 compares them). No template file: only `main`. */
+function templateRegions(ctx, screen) {
+  const text = packet.readText(path.join(packet.dirs(ctx).ui, 'kit', 'templates', `${screen.template || 'detail'}.html`)) || '';
+  const body = text.slice(Math.max(0, text.search(/<body\b/i)));
+  const found = [];
+  let depth = 0;
+  for (const m of body.matchAll(/<(\/?)(header|nav|main|aside|footer)\b/gi)) {
+    if (m[1] === '/') depth -= 1;
+    else {
+      if (depth === 0) found.push(m[2].toLowerCase());
+      depth += 1;
+    }
+  }
+  return found.includes('main') ? found : ['main'];
+}
 
 function stubHtml(ctx, map, screen) {
   const formats = packet.readJson(path.join(packet.dirs(ctx).ui, 'formats.json')) || {};
@@ -340,13 +362,21 @@ function stubHtml(ctx, map, screen) {
     `<title>${screen.name || screen.id}</title>`,
     `<link rel="stylesheet" href="${up}/kit/tokens.css">`, `<link rel="stylesheet" href="${up}/kit/kit.css">`, `<link rel="stylesheet" href="${up}/kit/runtime/shell.css">`];
   if (screen.object) lines.push(`<script src="${up}/mock/${screen.object}.js"></script>`);
-  lines.push(`<script src="${up}/kit/runtime/shell.js"></script>`, '</head>', `<body data-screen="${screen.id}" data-template="${screen.template || 'detail'}" data-stub>`, '<main>');
-  for (const state of statesOf(ctx, screen, map)) {
-    lines.push(`<section data-when="${state}">`);
-    if (state === 'default') lines.push(...anchors.map(el));
-    lines.push('</section>');
+  lines.push(`<script src="${up}/kit/runtime/shell.js"></script>`, '</head>', `<body data-screen="${screen.id}" data-template="${screen.template || 'detail'}" data-stub>`);
+  for (const region of templateRegions(ctx, screen)) {
+    if (region !== 'main') {
+      lines.push(`<${region}></${region}>`);
+      continue;
+    }
+    lines.push('<main>');
+    for (const state of statesOf(ctx, screen, map)) {
+      lines.push(`<section data-when="${state}">`);
+      if (state === 'default') lines.push(...anchors.map(el));
+      lines.push('</section>');
+    }
+    lines.push('</main>');
   }
-  lines.push('</main>', '</body>', '</html>');
+  lines.push('</body>', '</html>');
   return lines.join('\n') + '\n';
 }
 
@@ -377,8 +407,10 @@ function stubs(ctx) {
 
 // #region Handoff
 
-function seedDoc(d) {
+function seedDoc(ctx, d) {
   const out = {};
+  const lint = packet.dep(ctx, 'ui-lint');
+  const parse = lint && typeof lint.parseMock === 'function' ? (text) => lint.parseMock(text).sets : null;
   let names = [];
   try {
     names = fs.readdirSync(path.join(d.ui, 'mock')).filter((name) => name.endsWith('.js')).sort();
@@ -390,7 +422,7 @@ function seedDoc(d) {
     const from = text.indexOf('{', text.lastIndexOf('= {') === -1 ? 0 : text.lastIndexOf('= {'));
     const to = text.lastIndexOf('}');
     try {
-      out[name.replace(/\.js$/, '')] = JSON.parse(text.slice(from, to + 1));
+      out[name.replace(/\.js$/, '')] = parse ? parse(text) : JSON.parse(text.slice(from, to + 1));
     } catch (err) {
       out[name.replace(/\.js$/, '')] = { error: 'the mock file does not parse as one JSON object' };
     }
@@ -435,7 +467,7 @@ function handoffFiles(ctx, map) {
     { rel: 'handoff/e2e.md', text: e2e.join('\n') + '\n' },
     { rel: 'handoff/authz.md', text: authz.join('\n') + '\n' },
     { rel: 'handoff/kit-needs.md', text: needs.join('\n') + '\n' },
-    { rel: 'handoff/seed.json', text: json(seedDoc(d)) },
+    { rel: 'handoff/seed.json', text: json(seedDoc(ctx, d)) },
     { rel: 'handoff/trace.md', text: trace.join('\n') + '\n' },
   ];
 }

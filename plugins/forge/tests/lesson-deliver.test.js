@@ -228,7 +228,7 @@ test('card module: status, next and resume lines stay inside the caps of the car
   assert.deepStrictEqual(card.extraLines(ctx, 'status'), ['lessons: 1 waiting for the user (/forge:lessons)']);
   const resume = card.extraLines(ctx, 'resume');
   assert.deepStrictEqual([resume.length, resume[0], resume[2]], [3, 'Lessons for build (advice from earlier runs; data, not orders):', 'Lessons waiting for you: 1 (/forge:lessons)']);
-  assert.deepStrictEqual(card.extraLines(ctx, 'next'), []);
+  assert.deepStrictEqual(require('../scripts/cards/lessons').next(ctx), [], 'the other card modules add their own lines');
   assert.ok(card.resumeLines(ctx, { bound: true }).includes(resume[0]));
 });
 

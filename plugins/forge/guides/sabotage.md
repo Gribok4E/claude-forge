@@ -1,6 +1,6 @@
 Used by: milestone close in tier M and L; never in tier S or quick mode
 Reads: the output of `forgectl sabotage plan`, the fault file, the result of `forgectl sabotage run`
-Exit: `forgectl sabotage run` prints PASS, or the user accepts each fault that survived
+Exit: forgectl sabotage run prints PASS, or the user accepts each fault that survived
 
 A sabotage run proves that the tests can fail. A script plants small faults in a throwaway copy of the code and runs the tests. A test must go red for each fault.
 

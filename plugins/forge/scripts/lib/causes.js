@@ -6,6 +6,7 @@ const FILE = path.join('rules', 'causes.json');
 const DEFAULT_ROOT = path.resolve(__dirname, '..', '..');
 const SORTS = ['lesson', 'fact', 'one-off', 'taste'];
 const LISTS = ['kinds', 'phases', 'roles', 'taste_axes', 'taste_scopes'];
+const ANY = '*';
 const cache = new Map();
 
 function fail(message) {
@@ -142,12 +143,13 @@ function field(event, name) {
 }
 
 function fits(want, got) {
+  if (want === ANY) return got !== undefined && got !== null && got !== '';
   if (typeof want === 'string' && want.startsWith('>=')) return typeof got === 'number' && got >= Number(want.slice(2));
   if (Array.isArray(want)) return want.includes(got);
   return got === want;
 }
 
-/** True when every field of rule.match fits the event. Forms: a value, a list of values, ">=n". */
+/** True when every field of rule.match fits the event. Forms: a value, a list of values, ">=n", "*" (any value that is not empty). */
 function matchRule(rule, event) {
   if (!rule || !isObject(rule.match) || !event) return false;
   return Object.keys(rule.match).every((name) => fits(rule.match[name], field(event, name)));

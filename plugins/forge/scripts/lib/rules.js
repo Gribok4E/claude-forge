@@ -481,8 +481,10 @@ function noTableIds(sec) {
 /**
  * Lint the rule tables, state tables and abuse register of a spec text.
  * Returns { errors: [{ id, line, msg }], rules, touched, tags, selected, abuse: { rows, na, generatedNa, risks } }.
+ * @remarks lint(ctx, gate) is the call of the gate modules: it returns the result of gateLint.
  */
 function lint(specText, options) {
+  if (specText !== null && typeof specText === 'object') return gateLint(specText, options);
   const { domainTags = {}, answered = new Set(), draft = false } = options || {};
   const errors = [];
   const rules = [];
@@ -629,6 +631,30 @@ function lintFeature(ctx, options) {
   if (given.specText === null) return null;
   const result = lint(given.specText, { domainTags: given.domainTags, answered: given.answered, draft: Boolean(options && options.draft) });
   return Object.assign(result, { specText: given.specText, specHash: require('./hash').docHash(given.specText), domainRel: given.domainRel, domainMissing: given.domainMissing });
+}
+
+function problemText(error) {
+  return `${error.id}${error.line > 0 ? ` line ${error.line}` : ''}: ${error.msg}`;
+}
+
+/**
+ * The lint of a gate module: gateLint(ctx, 'spec' | 'design') -> { ok, problems: [string], errors }.
+ * Gate design adds the "Security" tables of design.md. It reads the working documents and appends no event.
+ */
+function gateLint(ctx, gate) {
+  const name = gate === 'design' ? 'design' : 'spec';
+  const docs = ctx.feature.docsRel;
+  if (name === 'design' && ctx.feature.control.tier === 'S') return { ok: true, problems: [], errors: [] };
+  const result = lintFeature(ctx, {});
+  if (result === null) return { ok: false, problems: [`${docs}/spec.md does not exist`], errors: [] };
+  const errors = result.errors.slice();
+  if (result.domainMissing && result.touched.length > 0) errors.push({ id: result.domainRel, line: 0, msg: 'is missing. Every BR- needs a line there with its tags' });
+  if (name === 'design') {
+    const text = readOrNull(path.join(ctx.feature.docsAbs, 'design.md'));
+    if (text === null) return { ok: false, problems: [`${docs}/design.md does not exist`], errors };
+    for (const item of require('./threat').lintSecurity(text, { specLint: result, tier: ctx.feature.control.tier })) errors.push({ id: item.table, line: item.line, msg: item.msg });
+  }
+  return { ok: errors.length === 0, problems: errors.map(problemText), errors };
 }
 
 function bestLint(ctx) {
@@ -927,6 +953,6 @@ function routesCheck(ctx) {
 // #endregion
 
 module.exports = {
-  lint, exportRules, requiredIds, requiredRows, gateSummary, sensitive, lintFeature, exportRun, exportCheck, routesRun, routesCheck,
+  lint, gateLint, exportRules, requiredIds, requiredRows, gateSummary, sensitive, lintFeature, exportRun, exportCheck, routesRun, routesCheck,
   section, tables, linesOf, CATEGORIES, ACTORS, MAX_ROWS, MAX_CASES,
 };

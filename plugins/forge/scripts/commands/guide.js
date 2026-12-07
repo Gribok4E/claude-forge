@@ -1,13 +1,29 @@
 'use strict';
 const guides = require('../lib/guides');
 
+const LIST_WIDTH = 200;
+
+function listLines(label, names) {
+  const lines = [];
+  let line = label + ':';
+  names.forEach((name, i) => {
+    const part = ' ' + name + (i < names.length - 1 ? ',' : '');
+    if (line.length + part.length > LIST_WIDTH) {
+      lines.push(line);
+      line = ' ';
+    }
+    line += part;
+  });
+  return lines.concat(line);
+}
+
 function refusal(exit, text) {
   return Object.assign(new Error(text), { exit });
 }
 
 module.exports = {
   name: 'guide',
-  summary: 'Print one guide after the tier and depth filter; without a name, the list of guides',
+  summary: 'Print one guide or stack recipe after the tier and depth filter; without a name, the list of guides',
   usage: 'forgectl guide [<name>]',
   needs: { repo: false, feature: false, alive: 'armed' },
   maxLines: 150,
@@ -15,8 +31,10 @@ module.exports = {
     const name = argv[0];
     if (argv.length === 0) {
       const names = guides.list(ctx);
-      ctx.out.line(names.length > 0 ? 'guides: ' + names.join(', ') : 'guides: none in this plugin version');
-      if (names.length > 0) ctx.out.line('Print one with: forgectl guide <name>');
+      ctx.out.lines(names.length > 0 ? listLines('guides', names) : ['guides: none in this plugin version']);
+      const recipes = guides.recipes(ctx);
+      if (recipes.length > 0) ctx.out.lines(listLines('recipes', recipes));
+      if (names.length + recipes.length > 0) ctx.out.line('Print one with: forgectl guide <name>');
       return 0;
     }
     if (argv.length !== 1 || !guides.NAME.test(name)) throw refusal(2, 'forgectl guide: usage: forgectl guide <name>');
@@ -24,7 +42,10 @@ module.exports = {
     try {
       guide = guides.read(ctx, name);
     } catch (err) {
-      if (err.code === 'ENOGUIDE') throw refusal(1, `forgectl guide: no guide "${name}". Guides: ${guides.list(ctx).join(', ') || 'none'}`);
+      if (err.code === 'ENOGUIDE') {
+        const recipes = guides.recipes(ctx);
+        throw refusal(1, `forgectl guide: no guide "${name}". Guides: ${guides.list(ctx).join(', ') || 'none'}${recipes.length > 0 ? '. Recipes: ' + recipes.join(', ') : ''}`);
+      }
       if (err.code === 'EGUIDE') throw refusal(1, `forgectl guide: the guide "${name}" has a broken filter block (${err.message})`);
       throw err;
     }

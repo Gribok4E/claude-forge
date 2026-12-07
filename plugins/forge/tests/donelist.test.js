@@ -4,7 +4,9 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const donelist = require('../scripts/lib/donelist');
+const { lib } = require('./fixtures/09b/g2-helper');
+
+const donelist = lib('donelist');
 const { EVENTS } = require('../scripts/lib/events');
 
 const PLUGIN = path.join(__dirname, '..');
@@ -161,8 +163,19 @@ test('donelist: proofState: not verified', () => {
   assert.strictEqual(donelist.proofState(item, [], Object.assign({ stage: 1 }, base)), 'not-verified');
   assert.strictEqual(donelist.proofState(item, [cov, sab], Object.assign({ facts: { 'coverage-mode-none': true } }, base)), 'not-verified');
   assert.strictEqual(donelist.proofState(item, [ev('coverage.run', { ok: true, tree: TREE, mode: 'none' }), sab], base), 'not-verified');
-  assert.strictEqual(donelist.proofState(byKey('cold-start'), [ev('coldstart.run', { ok: false, result: 'skipped', tree: TREE })], base), 'not-verified');
+  assert.strictEqual(donelist.proofState(byKey('cold-start'), [ev('coldstart.run', { ok: false, result: 'skipped', mode: 'full', tree: TREE })], base), 'not-verified');
+  assert.strictEqual(donelist.proofState(item, [sab], base), 'not-verified', 'coverage writes no event when it cannot measure');
+  assert.strictEqual(donelist.proofState(item, [], base), 'open', 'the missing sabotage run stays open');
+  assert.strictEqual(donelist.proofState(item, [ev('coverage.run', { ok: false, tree: TREE, mode: 'gate' }), sab], base), 'open', 'a red coverage run is never not verified');
   assert.strictEqual(donelist.proofState(item, [ev('coverage.run', { ok: true, tree: TREE, mode: 'none' })], base), 'open', 'open wins over not verified');
+
+  const cold = byKey('cold-start');
+  const full = ev('coldstart.run', { ok: true, result: 'green', mode: 'full', tree: TREE });
+  const level = ev('coldstart.run', { ok: true, result: 'green', mode: 'level', tree: TREE });
+  assert.strictEqual(donelist.proofState(cold, [full], base), 'proven');
+  assert.strictEqual(donelist.proofState(cold, [level], base), 'open', 'a level measurement is no proof');
+  assert.strictEqual(donelist.proofState(cold, [full, level], base), 'proven', 'a later level run does not hide the full run');
+  withList((d) => { d.items[4].proof[0].missing = 'green'; }, (root) => assert.throws(() => donelist.load(root), { code: 'EDONELIST' }));
 
   const mixed = byKey('red-before-green');
   const green = ev('task.green', { ok: true, verdict: 'pass', tree: 'older' });

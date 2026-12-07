@@ -71,6 +71,25 @@ test('ui-packet: pictures come from the probe and count 1,600 tokens each', asyn
   assert.strictEqual(packets[0].tokens - text[0].tokens, 4 * 1600);
 });
 
+test('ui-packet: one browser serves all pictures; no browser means no picture', async (t) => {
+  const w = world(t);
+  const calls = { acquire: 0, release: 0, shared: 0 };
+  const cdp = { id: 'one' };
+  w.ctx.uiDeps['ui-probe'] = {
+    async acquire() { calls.acquire += 1; return { cdp, label: 'Chrome 158', release: async () => { calls.release += 1; } }; },
+    async shoot(ctx, view, file, opts) { if (opts.cdp === cdp) calls.shared += 1; fs.writeFileSync(file, 'png'); return { ok: true, file }; },
+  };
+  const packets = await packet.build(w.ctx, { round: 1, canary: false });
+  assert.deepStrictEqual(calls, { acquire: 1, release: 1, shared: packets[0].pictures });
+  assert.strictEqual(packets[0].pictures, 4);
+  const listed = JSON.parse(fs.readFileSync(path.join(packets[0].dir, 'packet.json'), 'utf8')).cells;
+  for (const cell of listed) assert.ok(cell.source.startsWith('docs/inv/ui/') && fs.existsSync(path.join(w.repo.top, ...cell.source.split('/'))), 'packet.json names the source file of each cell');
+  w.ctx.uiDeps['ui-probe'] = { async acquire() { return { notRun: 'no Chrome-family browser found' }; }, async shoot() { throw new Error('must not be called'); } };
+  assert.strictEqual((await packet.build(w.ctx, { round: 1, canary: false }))[0].pictures, 0);
+  w.ctx.uiDeps['ui-probe'] = { async shoot(ctx, view, file) { fs.writeFileSync(file, 'png'); return { ok: false, notRun: 'the page did not load' }; } };
+  assert.strictEqual((await packet.build(w.ctx, { round: 1, canary: false }))[0].pictures, 0, 'a "not run" answer is no picture');
+});
+
 test('ui-packet: canary planted in the packet, recorded only in the control folder', async (t) => {
   const w = world(t);
   const packets = await packet.build(w.ctx, { round: 1 });

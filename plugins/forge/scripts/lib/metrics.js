@@ -61,12 +61,16 @@ function gateCounts(events) {
 
 function findingCounts(events) {
   const source = {};
+  const counted = new Set();
   const out = { review: 0, attack: 0, human: 0, escape: 0 };
   for (const event of events) {
     const d = dataOf(event);
     if (event.type === 'finding.added') source[d.id] = d.source;
-    if (event.type !== 'finding.judged' || d.verdict !== 'confirmed') continue;
     const from = source[d.id];
+    const judged = event.type === 'finding.judged' && d.verdict === 'confirmed';
+    const missed = event.type === 'finding.closed' && Boolean(d.missedBy) && ['human', 'bug', 'ci'].includes(from);
+    if ((!judged && !missed) || counted.has(d.id)) continue;
+    counted.add(d.id);
     if (from === 'bug' || from === 'ci') out.escape += 1;
     else if (Object.prototype.hasOwnProperty.call(out, from)) out[from] += 1;
   }

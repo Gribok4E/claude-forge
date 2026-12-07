@@ -112,7 +112,9 @@ test('queue: lint refusals name the rule; a project term offers a fact; tags are
   assert.deepStrictEqual([filled.record.stack, filled.record.role, filled.record.cause], ['efcore', 'main', 'none']);
   const taste = W.queue(ctx, { kind: 'taste', text: '[density] when a screen shows a data table, prefer compact rows', scope: 'back-office' });
   assert.deepStrictEqual([taste.record.kind, taste.record.scope, taste.record.origin], ['taste', 'back-office', 'ui']);
-  assert.strictEqual(W.queue(ctx, { kind: 'taste', text: '[density] when a list is long, prefer pages', scope: 'moon' }).errors[0].rule, 'M1');
+  const part = W.queue(ctx, { kind: 'taste', text: '[density] when a table is shown, prefer the compact row height', scope: 'table' });
+  assert.deepStrictEqual([part.ok, part.record.scope], [true, 'all'], 'a UI part name of area 10 is stored as scope all');
+  assert.strictEqual(W.queue(ctx, { kind: 'taste', text: '[colour] when any screen, prefer hue teal' }).ok, true);
   assert.deepStrictEqual(W.queue(ctx, { kind: 'fact', text: 'Run ./dev up first.' }), { ok: false, errors: [], refusal: 'lessons: a project fact needs a repo', code: 1 });
 
   const rctx = armed();
@@ -233,7 +235,9 @@ test('recurred-twice-needs-check: a lesson text for that cause is refused; a che
   assert.deepStrictEqual(W.setLevel(ctx, id, 'block'), { ok: true, lines: [`${id} is now level block`], errors: [] });
   assert.strictEqual(L.readAll(ctx).personal.find((item) => item.id === id).level, 'block');
 
-  const plain = bare();
+  const noChecks = pluginWithChecks();
+  fs.rmSync(path.join(noChecks, 'scripts', 'lib', 'lesson-checks.js'));
+  const plain = bare({ pluginRoot: noChecks });
   const [other] = seedLessons(plain, 1);
   assert.strictEqual(W.queue(plain, Object.assign({}, check, { from: other })).refusal, 'lessons: checks are not part of this plugin version yet (forge stage 2)');
   assert.deepStrictEqual(W.setLevel(plain, other, 'block').errors, [`lessons: ${other} is not a check`]);

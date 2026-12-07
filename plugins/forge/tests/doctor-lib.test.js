@@ -108,3 +108,22 @@ test('the command never answers from the cache', async () => {
   assert.strictEqual(await command.run(ctx, [], { dir, cached: true }), 0);
   assert.strictEqual(ran().length, 4);
 });
+
+test('loadChecks: every check file of this plugin loads; the name equals the file name', () => {
+  const files = fs.readdirSync(path.join(__dirname, '..', 'scripts', 'doctor')).filter((name) => name.endsWith('.js')).sort();
+  const checks = doctor.loadChecks();
+  assert.deepStrictEqual(checks.filter((check) => check.error).map((check) => check.name + ': ' + check.error), []);
+  assert.deepStrictEqual(checks.map((check) => check.name + '.js'), files);
+  for (const name of ['auto-memory', 'hooks-alive', 'parallel', 'ports', 'quality-tools', 'ui-browser', 'ui-port']) {
+    assert.ok(checks.some((check) => check.name === name && typeof check.run === 'function'), name);
+  }
+});
+
+test('loadChecks: a file that does not load or has no run function is an error row, not a throw', () => {
+  const { dir } = setup();
+  fs.writeFileSync(path.join(dir, 'c-broken.js'), 'module.exports = {');
+  fs.writeFileSync(path.join(dir, 'd-empty.js'), 'module.exports = { name: "d-empty" };');
+  const rows = doctor.loadChecks(dir);
+  assert.deepStrictEqual(rows.map((row) => [row.name, Boolean(row.error), row.quick === true]),
+    [['a-quick', false, true], ['b-slow', false, false], ['c-broken', true, false], ['d-empty', true, false]]);
+});

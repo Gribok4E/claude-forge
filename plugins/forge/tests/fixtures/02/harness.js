@@ -27,7 +27,7 @@ function hookEnv(personal, extra) {
     if (!/^(GIT_|CLAUDE_|FORGE_)/i.test(key)) env[key] = process.env[key];
   }
   const home = path.dirname(personal);
-  return Object.assign(env, { FORGE_HOME: personal, HOME: home, USERPROFILE: home }, extra);
+  return Object.assign(env, { FORGE_HOME: personal, HOME: home, USERPROFILE: home, FORGE_BG: 'off' }, extra);
 }
 
 /** Run hook-entry.js with a JSON input on stdin: { status, stdout, stderr, ms }. */

@@ -44,7 +44,7 @@ Scopes: `--task T-nnn` (HEAD to the working tree), `--milestone` (the open miles
 
 `forgectl coverage` counts only the added lines of code files. A changed file that is in no report counts as 0%. A file with declarations only is not counted. A report older than the code is refused: run the check step again. The threshold lives in the approved `design.md`. No flag lowers it.
 
-A false hit of the secret scan: use a placeholder (`<password>`, `${DB_PASSWORD}`, `changeme`). Only when that is not possible, put `forge:allow-secret` on the line. It is listed as weakened.
+A false hit of the secret scan: use a placeholder (`<password>`, `${DB_PASSWORD}`, `changeme`). Only when that is not possible, put the allow marker on the line: the word `allow-secret` right after `forge:`, with no space. It is listed as weakened.
 
 Differences:
 

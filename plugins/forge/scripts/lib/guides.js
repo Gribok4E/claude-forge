@@ -61,6 +61,10 @@ function guidesDir(ctx) {
   return path.join(ctx.pluginRoot, 'guides');
 }
 
+function recipeFile(ctx, name) {
+  return path.join(ctx.pluginRoot, 'recipes', name, 'recipe.md');
+}
+
 /** Filter values of the feature of a ctx: { tier, depth, repo, ui }. Empty without a feature. */
 function varsOf(ctx) {
   const c = ctx && ctx.feature ? ctx.feature.control : null;
@@ -84,12 +88,26 @@ function list(ctx) {
   return names.filter((name) => name.endsWith('.md') && NAME.test(name.slice(0, -3))).map((name) => name.slice(0, -3)).sort();
 }
 
-/** Read guides/<name>.md after the filter: { lines, cut }. At most 150 lines; cut is true when lines were dropped. Throws ENOGUIDE. */
+/** Names of the stack recipes of this plugin copy (recipes/<name>/recipe.md), sorted. */
+function recipes(ctx) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(path.join(ctx.pluginRoot, 'recipes'), { withFileTypes: true });
+  } catch (err) {
+    return [];
+  }
+  return entries.filter((entry) => entry.isDirectory() && NAME.test(entry.name) && fs.existsSync(recipeFile(ctx, entry.name)))
+    .map((entry) => entry.name).sort();
+}
+
+/** Read guides/<name>.md, or recipes/<name>/recipe.md when no guide has the name, after the filter: { lines, cut }. At most 150 lines; cut is true when lines were dropped. Throws ENOGUIDE. */
 function read(ctx, name, vars) {
-  if (typeof name !== 'string' || !NAME.test(name) || !list(ctx).includes(name)) throw fail('ENOGUIDE', `no guide "${name}"`);
-  const text = fs.readFileSync(path.join(guidesDir(ctx), name + '.md'), 'utf8');
+  if (typeof name !== 'string' || !NAME.test(name)) throw fail('ENOGUIDE', `no guide "${name}"`);
+  const isGuide = list(ctx).includes(name);
+  if (!isGuide && !recipes(ctx).includes(name)) throw fail('ENOGUIDE', `no guide "${name}"`);
+  const text = fs.readFileSync(isGuide ? path.join(guidesDir(ctx), name + '.md') : recipeFile(ctx, name), 'utf8');
   const lines = filter(text, vars || varsOf(ctx));
   return { lines: lines.slice(0, MAX_LINES), cut: lines.length > MAX_LINES };
 }
 
-module.exports = { read, list, filter, varsOf, MAX_LINES, NAME };
+module.exports = { read, list, recipes, filter, varsOf, MAX_LINES, NAME };

@@ -118,9 +118,6 @@ function makeWorld(options) {
   const out = [];
   const stream = { write: (text) => { out.push(String(text)); return true; } };
   const ctx = armFixture(repo, { tier: opts.tier, depth: opts.depth, ctx: { pluginRoot: plugin, stream } });
-  repo.write('src/calc.js', CALC_V1);
-  repo.write('src/audit.js', AUDIT_V1);
-  repo.commit('milestone 1 code');
   approveFixture(ctx, 'spec', ['docs/feat/spec.md']);
   if (opts.tier !== 'S') {
     approveFixture(ctx, 'design', ['docs/feat/design.md']);
@@ -131,6 +128,9 @@ function makeWorld(options) {
   const copy = path.join(ctx.feature.paths.approved, gate, 'docs', 'feat', source);
   fs.mkdirSync(path.dirname(copy), { recursive: true });
   fs.writeFileSync(copy, opts.tier === 'S' ? planText(opts.task) : repo.read('docs/feat/plan.md'));
+  repo.write('src/calc.js', CALC_V1);
+  repo.write('src/audit.js', AUDIT_V1);
+  repo.commit('milestone 1 code');
   ctx.reload();
   const tempRoot = ctx.tempRoot;
   function cleanup() {

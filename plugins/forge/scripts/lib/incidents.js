@@ -10,6 +10,7 @@ const CHECK_EVENTS = {
   'signals.linted': 'signals', 'sabotage.run': 'sabotage', 'coverage.run': 'coverage', 'trace.run': 'trace', 'cites.checked': 'cite',
 };
 const RETRO_COMMAND = 'retro';
+const FINDING_EVENTS = ['finding.judged', 'finding.closed'];
 
 function dataOf(event) {
   return event && event.data && typeof event.data === 'object' ? event.data : {};
@@ -48,10 +49,10 @@ function findingFacts(all) {
   return facts;
 }
 
-/** A copy of the event with the facts a machine rule needs: the round of a proposal, the source and severity of a judged finding. */
+/** A copy of the event with the facts a machine rule needs: the round of a proposal, the source and severity of a judged or closed finding. */
 function enrich(event, rounds, facts) {
   if (event.type === 'gate.proposed') return Object.assign({}, event, { data: Object.assign({}, dataOf(event), { round: rounds.get(event.seq) || 1 }) });
-  if (event.type === 'finding.judged') return Object.assign({}, event, { data: Object.assign({}, facts.get(dataOf(event).id), dataOf(event)) });
+  if (FINDING_EVENTS.includes(event.type)) return Object.assign({}, event, { data: Object.assign({}, facts.get(dataOf(event).id), dataOf(event)) });
   return event;
 }
 
@@ -90,10 +91,31 @@ function explain(incident, event) {
   if (d.src) incident.src = d.src;
 }
 
+/** The finding ids with a confirmed verdict: id -> seq of the first one. */
+function confirmedFindings(all) {
+  const seen = new Map();
+  for (const event of all) {
+    const d = dataOf(event);
+    if (event.type === 'finding.judged' && d.verdict === 'confirmed' && !seen.has(d.id)) seen.set(d.id, event.seq);
+  }
+  return seen;
+}
+
+/** Put what the close of a finding says on its incident: the check that missed it, and the cause when it is a known code. */
+function closeFinding(incident, event, vocab) {
+  const d = dataOf(event);
+  incident.missed_by = d.missedBy;
+  if (!incident.explained && causes.cause(d.cause, vocab)) {
+    incident.cause = d.cause;
+    incident.explained = true;
+  }
+}
+
 /**
  * The incidents of a window of ledger events. allEvents = every event of the feature (default: the window).
  * Events of one machine rule with the same key are one incident with a count. An incident.recorded event with a ref
  * explains its machine incident, also when it was written after the window.
+ * @remarks A finding is one incident: finding.closed with missedBy adds to the incident of its confirmed verdict, and makes one when there was no verdict.
  */
 function build(events, allEvents) {
   const all = Array.isArray(allEvents) && allEvents.length > 0 ? allEvents : events;
@@ -103,26 +125,33 @@ function build(events, allEvents) {
   const list = [];
   const bySeq = new Map();
   const bursts = new Map();
+  const confirmed = confirmedFindings(all);
+  const first = events.length > 0 ? events[0].seq : 0;
   for (const event of events) {
     if (isModelIncident(event)) continue;
     const full = enrich(event, rounds, facts);
     const rule = causes.findRule(full, vocab);
     if (!rule) continue;
     if (rule.rule === 'gate-rejected' && toldByModel(all, event)) continue;
-    const key = rule.rule + '|' + rule.key.map((name) => String(causes.field(full, name))).join('|');
+    const closed = event.type === 'finding.closed';
+    if (closed && confirmed.has(dataOf(event).id) && confirmed.get(dataOf(event).id) < first) continue;
+    const key = FINDING_EVENTS.includes(event.type)
+      ? 'finding|' + String(dataOf(event).id)
+      : rule.rule + '|' + rule.key.map((name) => String(causes.field(full, name))).join('|');
     if (bursts.has(key)) {
       const known = bursts.get(key);
-      known.count += 1;
+      if (closed) closeFinding(known, full, vocab);
+      else known.count += 1;
       known.seqs.push(event.seq);
       bySeq.set(event.seq, known);
       continue;
     }
     const incident = machineIncident(full, rule);
+    if (closed) closeFinding(incident, full, vocab);
     bursts.set(key, incident);
     bySeq.set(event.seq, incident);
     list.push(incident);
   }
-  const first = events.length > 0 ? events[0].seq : 0;
   for (const event of all) {
     if (!isModelIncident(event) || !hasRef(event) || !bySeq.has(dataOf(event).ref)) continue;
     explain(bySeq.get(dataOf(event).ref), event);
@@ -211,7 +240,7 @@ function stepList(events) {
       confirmed[source] = (confirmed[source] || 0) + 1;
     } else if (event.type === 'task.green' && d.verdict === 'pass') {
       green += 1;
-    } else if (CHECK_EVENTS[event.type]) {
+    } else if (CHECK_EVENTS[event.type] && !(event.type === 'coldstart.run' && d.mode === 'level')) {
       const item = step('check:' + CHECK_EVENTS[event.type]);
       item.starts += 1;
       if (d.ok === false || d.survived >= 1) item.yield += 1;

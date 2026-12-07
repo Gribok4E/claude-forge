@@ -313,6 +313,11 @@ test('brief: usage errors with exit 2', () => {
     [['reviewer', '--gate', 'Spec;rm'], /bad value for --gate/],
     [['reviewer', '--part'], /--part needs a text/],
     [['reviewer', '--task', 'T-001', '--gate', 'spec'], /use only one of --task, --gate/],
+    [['reviewer', '--round', '0'], /bad value for --round: "0"/],
+    [['reviewer', '--round'], /--round needs a value/],
+    [['reviewer', '--lens', 'Tests;rm'], /bad value for --lens/],
+    [['reviewer', '--refute', 'FD-7'], /bad value for --refute/],
+    [['reviewer', '--refute', 'FD-007', 'FD-009'], /unknown option "FD-009"/],
   ];
   for (const [argv, pattern] of cases) {
     const result = call(repo, argv);
@@ -320,6 +325,26 @@ test('brief: usage errors with exit 2', () => {
     assert.match(result.error.message, pattern);
   }
   assert.deepStrictEqual(briefFiles(ctx), []);
+});
+
+test('brief: --round, --lens and --refute reach the brief module; a module never gets a key that was not given', () => {
+  const args = brief.parseArgs(['reviewer', '--round', '2', '--lens', 'correctness+tests/1', '--refute', 'FD-007,FD-009', '--range', 'main..HEAD']);
+  assert.strictEqual(args.round, 2);
+  assert.strictEqual(args.lens, 'correctness+tests/1');
+  assert.deepStrictEqual(args.refute, ['FD-007', 'FD-009']);
+  assert.strictEqual(args.range, 'main..HEAD');
+  const plain = brief.parseArgs(['reviewer']);
+  assert.deepStrictEqual([plain.round, plain.lens, plain.refute], [null, null, null]);
+  const echo = `'use strict';
+module.exports = { role: 'reviewer', build(ctx, args) { return { sections: { task: [JSON.stringify(args)], inputs: [], limits: [], output: [] } }; } };
+`;
+  const own = makePlugin('plugin echo', { briefs: { reviewer: echo } });
+  const { repo, ctx } = armed({ pluginRoot: own });
+  const taskLine = (n) => JSON.parse(fs.readFileSync(path.join(ctx.feature.dir, 'briefs', `reviewer-${n}.md`), 'utf8').split('\n')[4]);
+  assert.strictEqual(call(repo, ['reviewer', '--mode', 'refute', '--round', '3', '--lens', 'security', '--refute', 'FD-012'], { pluginRoot: own }).code, 0);
+  assert.deepStrictEqual(taskLine(1), { task: null, gate: null, range: null, part: null, mode: 'refute', inline: false, round: 3, lens: 'security', refute: ['FD-012'] });
+  assert.strictEqual(call(repo, ['reviewer', '--part', 'tests'], { pluginRoot: own }).code, 0);
+  assert.deepStrictEqual(Object.keys(taskLine(2)), ['task', 'gate', 'range', 'part', 'mode', 'inline']);
 });
 
 test('brief: the headings come from templates/brief.md; a broken template falls back to the built-in headings', () => {

@@ -8,7 +8,7 @@ const deep = require('../scripts/lib/deep');
 
 const DIR = path.join(__dirname, '..', 'workflows');
 const OWN = Object.keys(deep.WORKFLOWS);
-const ROLES = ['forge:scout', 'forge:spec-checker', 'forge:reviewer', 'forge:attacker'];
+const ROLES = ['forge:scout', 'forge:spec-checker', 'forge:reviewer', 'forge:attacker', 'forge:designer', 'forge:ui-reviewer'];
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 const LONG = 'x'.repeat(900);
 
@@ -70,11 +70,30 @@ const ARGS = {
     feature: 'feat', top: '/tmp/r', docsRel: 'docs/feat', head: 'abc123', guide: 'docs/feat/test-guide.md',
     groups: Array.from({ length: 9 }, (_, i) => ({ id: 'g' + (i + 1), acs: [`AC-00${i + 1}.1`, `AC-00${i + 1}.2`], tests: [], paths: [] })),
   },
+  'ui-screens': {
+    feature: 'feat', top: '/tmp/r', docsRel: 'docs/feat', round: 2, maxParallel: 20,
+    clusters: Array.from({ length: 14 }, (_, i) => ({ id: 'c' + (i + 1), brief: `/var/c/briefs/designer-${i + 1}.md` })),
+    nonscreen: { brief: '/var/c/briefs/designer-20.md' }, kitAdd: { brief: '/var/c/briefs/designer-21.md' },
+  },
+  'ui-review': {
+    feature: 'feat', top: '/tmp/r', docsRel: 'docs/feat', round: 2, maxParallel: 20,
+    packets: Array.from({ length: 13 }, (_, i) => ({ id: 'packet-' + (i + 1), brief: `/var/c/briefs/ui-reviewer-${i + 1}.md`, second: `/var/c/briefs/ui-reviewer-${i + 21}.md` })),
+    walks: [{ id: 'walk-clerk', role: 'clerk', device: 'desktop', brief: '/var/c/briefs/ui-reviewer-40.md' }],
+    rtl: null, trace: { specChecker: '/var/c/briefs/spec-checker-1.md', attacker: '/var/c/briefs/attacker-1.md' },
+    refute: { brief: '/var/c/briefs/ui-reviewer-41.md' },
+  },
 };
 
 /** A stub answer that fits every schema and is far over every size limit. */
 function flood(prompt, opts) {
   const props = opts.schema.properties;
+  if (props.status) return { status: 'DONE', files: Array.from({ length: 40 }, () => LONG), requests: 2, note: LONG };
+  if (props.rows) {
+    const item = props.rows.items.properties;
+    if (item.verdict) return { rows: Array.from({ length: 30 }, (_, i) => ({ cell: 'cell ' + i, anchor: 'a', rule: 'L01', verdict: i % 2 ? 'refuted' : 'confirmed', note: LONG })) };
+    if (item.ids) return { rows: Array.from({ length: 20 }, () => ({ severity: 'major', ids: Array.from({ length: 20 }, () => LONG), claim: LONG })) };
+    return { file: LONG, rows: Array.from({ length: 20 }, (_, i) => ({ severity: i % 2 ? 'major' : 'blocker', cell: `cell ${i} of ${opts.label}`, anchor: 'a', rule: 'L01', claim: LONG })) };
+  }
   if (props.summary && props.refs) return { summary: LONG, refs: Array.from({ length: 40 }, (_, i) => `src/a.js:${i}`) };
   if (props.summary) return { summary: LONG, cost: LONG, risks: Array.from({ length: 40 }, () => LONG) };
   if (props.options) return { options: ['one', 'two', 'three'].map((name) => ({ name, violates: ['R-001'] })) };
@@ -91,7 +110,7 @@ function flood(prompt, opts) {
   };
 }
 
-test('workflows: the folder holds the five scripts of the workflow table', () => {
+test('workflows: the folder holds every script of the workflow table', () => {
   const files = fs.readdirSync(DIR).filter((file) => file.endsWith('.js')).map((file) => file.slice(0, -3));
   for (const name of OWN) assert.ok(files.includes(name), `workflows/${name}.js exists`);
 });
@@ -150,7 +169,7 @@ for (const name of OWN) {
 }
 
 test('workflows: agent starts stay under the limits of the start table', async () => {
-  const limits = { prep: 6, 'design-options': 15, review: 28, attack: 16, 'final-verify': 9 };
+  const limits = { prep: 6, 'design-options': 15, review: 28, attack: 16, 'final-verify': 9, 'ui-screens': 32, 'ui-review': 32 };
   for (const name of OWN) {
     const run = await runScript(name, ARGS[name], flood);
     assert.ok(run.calls.length <= limits[name], `${name}: ${run.calls.length} starts, limit ${limits[name]}`);

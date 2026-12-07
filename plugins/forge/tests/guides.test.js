@@ -156,3 +156,41 @@ test('the guide check finds a nested block and a card over 150 lines', () => {
 test('every guide of this plugin passes the filter and has at most 150 lines for each tier, depth, repo type and ui value', () => {
   assert.deepStrictEqual(problemsOf({ pluginRoot: path.join(__dirname, '..') }), []);
 });
+
+function withRecipes(plugin, files) {
+  for (const rel of Object.keys(files)) {
+    const file = path.join(plugin, 'recipes', ...rel.split('/'));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, files[rel]);
+  }
+  return plugin;
+}
+
+test('recipes: the folders of recipes/ that hold a recipe.md, sorted', () => {
+  const plugin = withRecipes(pluginWith({ 'spec.md': 'x\n' }), {
+    'generic/recipe.md': '# Generic\n', 'dotnet-sqlserver/recipe.md': '# Dotnet\n', 'empty/quality.json': '{}\n', 'Bad Name/recipe.md': 'x\n', 'notes.md': 'x\n',
+  });
+  assert.deepStrictEqual(guides.recipes(ctxOf(plugin)), ['dotnet-sqlserver', 'generic']);
+  assert.deepStrictEqual(guides.list(ctxOf(plugin)), ['spec']);
+  assert.deepStrictEqual(guides.recipes(ctxOf(pluginWith({}))), []);
+});
+
+test('read: a recipe name prints recipes/<name>/recipe.md after the filter; a guide of the same name wins', () => {
+  const plugin = withRecipes(pluginWith({ 'generic.md': '# The guide\n' }), {
+    'generic/recipe.md': '# The recipe\n', 'dotnet-sqlserver/recipe.md': FIXTURE, 'empty/quality.json': '{}\n',
+  });
+  assert.deepStrictEqual(guides.read(ctxOf(plugin), 'generic').lines, ['# The guide']);
+  assert.deepStrictEqual(guides.read(ctxOf(plugin, { tier: 'S' }), 'dotnet-sqlserver').lines, guides.filter(FIXTURE, { tier: 'S' }));
+  for (const name of ['empty', 'recipe', 'dotnet-sqlserver/recipe', 'Generic']) {
+    assert.throws(() => guides.read(ctxOf(plugin), name), { code: 'ENOGUIDE' }, name);
+  }
+});
+
+test('every recipe of this plugin can be read as a guide and has at most 150 lines', () => {
+  const ctx = { pluginRoot: path.join(__dirname, '..'), feature: null };
+  for (const name of guides.recipes(ctx)) {
+    const got = guides.read(ctx, name);
+    assert.strictEqual(got.cut, false, name);
+    assert.ok(got.lines.length > 0, name);
+  }
+});

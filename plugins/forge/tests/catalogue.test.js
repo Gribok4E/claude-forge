@@ -129,7 +129,10 @@ test('startsFor: the report numbers per tier and depth; UI adds the designers', 
   assert.deepStrictEqual(catalogue.startsFor(cat, 'M', 'standard', { ui: true }).beforeCode, { scout: 2, 'spec-checker': 3, attacker: 2, designer: 6, 'ui-reviewer': 3 });
   assert.strictEqual(catalogue.startsFor(cat, 'M', 'standard', { ui: 'existing-kit' }).beforeCode.designer, 3);
   assert.strictEqual(codeOf(() => catalogue.startsFor(cat, 'XL', 'standard')), 'EUNKNOWN');
-  assert.deepStrictEqual(Object.keys(cat.starts.workflows), ['prep', 'design-options', 'review', 'attack', 'final-verify']);
+  assert.deepStrictEqual(Object.keys(cat.starts.workflows), ['prep', 'design-options', 'review', 'attack', 'final-verify', 'ui-screens', 'ui-review']);
+  assert.deepStrictEqual(cat.starts.workflows['ui-screens'], { designer: 32 });
+  assert.deepStrictEqual(cat.starts.workflows['ui-review'], { 'ui-reviewer': 30, 'spec-checker': 1, attacker: 1 });
+  for (const name of Object.keys(cat.starts.workflows)) assert.ok(fs.existsSync(path.join(REAL_ROOT, 'workflows', name + '.js')), `workflows/${name}.js`);
   const names = new Set(cat.agents.map((row) => row.name).concat(['workflow']));
   const walk = (value) => (typeof value === 'number' ? [] : Object.keys(value).flatMap((key) => (typeof value[key] === 'number' ? [key] : walk(value[key]))));
   for (const tier of ['quick', 'S', 'M', 'L', 'ui', 'workflows']) {

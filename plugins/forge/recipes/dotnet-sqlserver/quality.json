@@ -78,11 +78,13 @@
         "--no-build",
         "--logger",
         "trx",
+        "--results-directory",
+        ".dev/results/test",
         "--collect",
         "XPlat Code Coverage"
       ],
       "verb": "check",
-      "report": "**/TestResults/*.trx",
+      "report": ".dev/results/test/*.trx",
       "mode": "gate"
     },
     {

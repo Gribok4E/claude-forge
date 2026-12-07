@@ -423,7 +423,7 @@ test('arm --item: needs the program module, a program on the branch and a start 
   const repo = repoWith();
   const itemBase = { '--slug': '20261206-invoices', '--title': 'Invoices', '--tier': 'M', '--depth': 'standard', '--shape': SHAPE_M, '--item': 'F-02' };
   const item = armArgs([], itemBase);
-  assert.strictEqual(run(repo, item).err, 'intake arm --item works on the branch of a program (tier L). This branch has none.');
+  assert.strictEqual(run(repo, item).err, 'intake arm --item works on the branch of a program (tier L) or, for a stacked start, on the branch of a feature of that program. This branch has neither.');
   assert.strictEqual(run(repo, ['arm', '--slug', '20261206-billing', '--title', 'Billing', '--tier', 'L', '--depth', 'standard', '--shape', SHAPE_L, '--stay']).code, 0);
   assert.strictEqual(run(repo, item.concat('--stay')).code, 2);
   assert.strictEqual(run(repo, armArgs(['--item', 'f2'], itemBase)).code, 2);
@@ -447,6 +447,81 @@ test('arm --item: needs the program module, a program on the branch and a start 
   const c = control(repo);
   assert.deepStrictEqual([c.feature, c.kind, c.program, c.extra.roadmapItem, c.branch], ['20261206-invoices', 'feature', '20261206-billing', 'F-02', 'feature/20261206-invoices']);
   assert.deepStrictEqual(c.base, { ref: 'develop', sha: head });
+});
+
+test('arm --item: the slug must end with the item slug and the branch is feature/<item slug>', () => {
+  const repo = repoWith();
+  assert.strictEqual(run(repo, ['arm', '--slug', '20261206-billing', '--title', 'Billing', '--tier', 'L', '--depth', 'standard', '--shape', SHAPE_L, '--stay']).code, 0);
+  const itemBase = { '--slug': '20261206-export', '--title': 'Invoices', '--tier': 'M', '--depth': 'standard', '--shape': SHAPE_M, '--item': 'F-02' };
+  const seen = [];
+  intake.deps.program = {
+    checkStart: () => ({ ok: true, missing: [], msg: '' }),
+    programOf: (ctx) => { seen.push(ctx.feature.name); return { name: ctx.feature.name }; },
+    roadmapOf: () => ({ items: [{ id: 'F-01', slug: 'platform' }, { id: 'F-02', slug: 'invoices' }] }),
+  };
+  try {
+    const wrong = run(repo, armArgs([], itemBase));
+    assert.strictEqual(wrong.code, 1);
+    assert.match(wrong.err, /^The slug of the roadmap item F-02 must end with "invoices", for example \d{8}-invoices\. Forge finds a finished item by that name\.$/);
+    assert.strictEqual(repo.git(['branch', '--show-current']), 'develop', 'nothing was changed');
+    const ok = run(repo, armArgs(['--slug', 'fin-12-invoices', '--ticket', 'FIN-12'], Object.assign({ '--ticket': null }, itemBase)));
+    assert.strictEqual(ok.code, 0, ok.err);
+  } finally {
+    intake.deps.program = undefined;
+  }
+  assert.deepStrictEqual(seen, ['20261206-billing', '20261206-billing']);
+  const c = control(repo);
+  assert.deepStrictEqual([c.feature, c.branch, c.extra.roadmapItem, c.extra.stackedOn], ['fin-12-invoices', 'feature/invoices', 'F-02', undefined]);
+});
+
+test('arm --item on the branch of a feature of the program: a stacked start stores the branch and its tip', () => {
+  const repo = repoWith();
+  assert.strictEqual(run(repo, ['arm', '--slug', '20261206-billing', '--title', 'Billing', '--tier', 'L', '--depth', 'standard', '--shape', SHAPE_L, '--stay', '--docs', 'specs']).code, 0);
+  const itemBase = { '--title': 'Invoices', '--tier': 'M', '--depth': 'standard', '--shape': SHAPE_M };
+  const calls = [];
+  intake.deps.program = { checkStart: (ctx, id, sha) => { calls.push([ctx.feature.name, id, sha]); return { ok: true, missing: [], msg: '' }; } };
+  let second;
+  let tip;
+  try {
+    assert.strictEqual(run(repo, armArgs([], Object.assign({ '--slug': '20261206-invoices', '--item': 'F-01' }, itemBase))).code, 0);
+    repo.write('src/Invoices.cs', 'class Invoices {}\n');
+    tip = repo.commit('invoices');
+    second = run(repo, armArgs([], Object.assign({ '--slug': '20261206-payments', '--item': 'F-02' }, itemBase)));
+  } finally {
+    intake.deps.program = undefined;
+  }
+  assert.strictEqual(second.code, 0, second.err);
+  assert.deepStrictEqual(calls[1], ['20261206-invoices', 'F-02', tip]);
+  assert.strictEqual(line(second, 'program'), 'program     20261206-billing, roadmap item F-02');
+  assert.strictEqual(line(second, 'stacked'), `stacked     on feature/20261206-invoices at ${tip.slice(0, 7)}. After that branch is merged, forgectl status prints the rebase command for the user.`);
+  const c = control(repo);
+  assert.deepStrictEqual([c.feature, c.program, c.branch, c.docsPath], ['20261206-payments', '20261206-billing', 'feature/20261206-payments', 'specs/20261206-payments']);
+  assert.deepStrictEqual(c.extra.stackedOn, { branch: 'feature/20261206-invoices', tip });
+  assert.strictEqual(registryOf(repo)['feature/20261206-invoices'].feature, '20261206-invoices', 'the record of the dependency stays');
+});
+
+test('a quick record on the branch: check names it, arm replaces it, a new branch leaves it', () => {
+  const quick = require('../scripts/lib/quick');
+  const repo = repoWith();
+  repo.git(['switch', '-q', '-c', 'work']);
+  const started = quick.start(ctxFor(repo, { command: 'quick', origin: 'cli' }), {});
+  assert.strictEqual(registryOf(repo).work.kind, 'quick');
+  const checkedRun = run(repo, ['check', '--shape', SHAPE_S, '--title', 'Invoice export', '--ticket', 'FIN-1234']);
+  assert.strictEqual(checkedRun.code, 0, checkedRun.err);
+  assert.strictEqual(line(checkedRun, 'quick'), `quick       the quick change ${started.feature} is on this branch. A feature that stays on this branch replaces it.`);
+  const result = run(repo, armArgs());
+  assert.strictEqual(result.code, 0, result.err);
+  assert.strictEqual(line(result, 'quick'), `quick       the quick change ${started.feature} is closed: this feature replaces it on the branch`);
+  assert.deepStrictEqual([registryOf(repo).work.feature, registryOf(repo).work.kind], [SLUG, 'feature']);
+  assert.deepStrictEqual([control(repo).feature, control(repo).kind, control(repo).branch], [SLUG, 'feature', 'work']);
+  assert.match(run(repo, armArgs(['--slug', 'fin-1234-other'])).err, /^Branch work already has the feature fin-1234-invoice-export/);
+
+  const other = repoWith();
+  const onBase = quick.start(ctxFor(other, { command: 'quick', origin: 'cli' }), {});
+  const moved = run(other, armArgs());
+  assert.strictEqual(moved.code, 0, moved.err);
+  assert.strictEqual(line(moved, 'quick'), null);
+  assert.deepStrictEqual([registryOf(other).develop.feature, registryOf(other)['feature/' + SLUG].feature], [onBase.feature, SLUG]);
 });
 
 // #endregion
@@ -488,6 +563,12 @@ test('set: sources, tracker, ticket and depth; the refusals', () => {
   assert.strictEqual(line(ticket, 'ticket'), 'ticket      FIN-9');
   assert.strictEqual(control(repo).extra.ticket, 'FIN-9');
   assert.strictEqual(control(repo).ticket, 'FIN-9', 'the fold copies extra.ticket to control.ticket');
+
+  const kind = run(repo, ['set', '--product-kind', 'cli']);
+  assert.deepStrictEqual(kind.lines, ['intake set: OK', 'product     cli']);
+  assert.strictEqual(control(repo).extra.productKind, 'cli');
+  assert.deepStrictEqual(events(repo, 'feature.updated').pop().data, { extra: { productKind: 'cli' } });
+  assert.strictEqual(run(repo, ['set', '--product-kind', 'web']).code, 2);
 
   approveFixture(ctxFor(repo), 'spec', { 'docs/x/spec.md': 'sha256:00' });
   assert.strictEqual(run(repo, ['set', '--source-add', 'pages']).err, 'The spec is approved. Sources and depth change through /forge:change.');

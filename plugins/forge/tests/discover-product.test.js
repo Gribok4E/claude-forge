@@ -160,6 +160,17 @@ test('the limits of size L are those of the catalogue and of the discover guide'
   assert.ok(general.includes(`| Question rounds | 1 | at most 4 | at most ${cat.tiers.L.rounds} |`));
 });
 
+test('the decisions template, the intake guide and the discover guide carry what a program start needs', () => {
+  const template = fs.readFileSync(path.join(ROOT, 'templates', 'decisions.md'), 'utf8');
+  assert.ok(template.includes(`<!-- Size L (a program): replace the 12 lines by these 8: ${cat.coverageLines.L.join(', ')}. Size S: ${cat.coverageLines.S.join(', ')}. -->`));
+  const block = template.split('\n').filter((line) => /^- [a-z-]+:$/.test(line)).map((line) => line.slice(2, -1));
+  assert.deepStrictEqual(block, cat.coverageLines.M, 'the lines of the template stay those of size M');
+  const intake = fs.readFileSync(path.join(ROOT, 'guides', 'intake.md'), 'utf8');
+  assert.ok(intake.includes('Size L: the same steps.') && intake.includes('`forgectl guide discover-product`'));
+  const general = fs.readFileSync(path.join(ROOT, 'guides', 'discover.md'), 'utf8');
+  assert.ok(general.includes('`forgectl intake set --product-kind <service|cli|library>`'));
+});
+
 test('the product documents and the roadmap prefix are named as the catalogue has them', () => {
   for (const name of cat.tiers.L.documents) assert.ok(TEXT.includes('`' + name + '`'), name);
   const prefix = cat.prefixes.find((row) => row.id === 'F');

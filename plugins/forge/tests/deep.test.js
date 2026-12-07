@@ -115,8 +115,8 @@ const REVIEW = {
 
 // #region Library
 
-test('deep: the workflow table names the five workflows and the modes of attack', () => {
-  assert.deepStrictEqual(Object.keys(deep.WORKFLOWS), ['prep', 'design-options', 'review', 'attack', 'final-verify']);
+test('deep: the workflow table names the five workflows of this area, the two UI workflows and the modes of attack', () => {
+  assert.deepStrictEqual(Object.keys(deep.WORKFLOWS), ['prep', 'design-options', 'review', 'attack', 'final-verify', 'ui-screens', 'ui-review']);
   assert.deepStrictEqual(deep.WORKFLOWS.attack.modes, ['spec', 'design', 'final']);
   for (const name of Object.keys(deep.WORKFLOWS)) assert.ok(deep.WORKFLOWS[name].shape && Array.isArray(deep.WORKFLOWS[name].modes));
   assert.throws(() => deep.checkResult('wave', {}), { code: 'EDEEP_UNKNOWN' });
@@ -315,7 +315,7 @@ test('deep start: refuses at depth standard, for an unknown workflow and for bad
   assert.deepStrictEqual(await run(standard, ['start', 'review']), { code: 1, message: 'refused: depth is standard: use the single-agent steps of forgectl next' });
   assert.deepStrictEqual(store.events(standard.ctx, { type: 'deep.started' }), []);
   const w = world(t);
-  assert.deepStrictEqual(await run(w, ['start', 'wave']), { code: 1, message: 'refused: unknown workflow wave. Known: prep design-options review attack final-verify' });
+  assert.deepStrictEqual(await run(w, ['start', 'wave']), { code: 1, message: 'refused: unknown workflow wave. Known: prep design-options review attack final-verify ui-screens ui-review' });
   for (const argv of [[], ['run', 'review'], ['start'], ['start', 'review', '--gate'], ['start', 'review', '--file', 'x'], ['start', 'review', 'attack'], ['start', 'review', '--what'], ['done', 'review'], ['done', 'review', '--copy', '--file', 'x']]) {
     const out = await run(w, argv);
     assert.strictEqual(out.code, 2, argv.join(' '));
@@ -381,10 +381,124 @@ test('deep start: attack final and final-verify need local targets and a running
   assert.strictEqual((await run(w, ['start', 'attack'])).message, 'refused: attack needs --mode spec, --mode design or --mode final');
 });
 
-test('deep: the stack state is unknown when no launcher library exists or it has no isUp', (t) => {
+test('deep: the stack state comes from the launcher file and .dev/run.json', (t) => {
   const w = world(t);
-  const state = command.stackOf(w.ctx);
-  assert.ok(state.up === null || typeof state.up === 'boolean');
+  assert.deepStrictEqual(command.stackOf(w.ctx), { up: null, baseUrl: null });
+  w.repo.write(process.platform === 'win32' ? 'dev.cmd' : 'dev', 'echo dev\n');
+  assert.deepStrictEqual(command.stackOf(w.ctx), { up: false, baseUrl: null });
+  w.repo.write('.dev/run.json', JSON.stringify({ schema: 1, baseUrl: 'http://127.0.0.1:5123', services: {} }));
+  assert.deepStrictEqual(command.stackOf(w.ctx), { up: true, baseUrl: 'http://127.0.0.1:5123' });
+  w.repo.write('.dev/run.json', '{ "schema": ');
+  assert.throws(() => command.stackOf(w.ctx), { exit: 1, message: /^refused: \.dev\/run\.json is not valid JSON/ });
+});
+
+test('deep: review takes the round and the range of the open branch review round; deep done writes the file that the round names', async (t) => {
+  const w = world(t);
+  const base = w.ctx.feature.control.base.sha;
+  change(w);
+  const head = w.repo.git('rev-parse HEAD');
+  const dir = fs.mkdtempSync(path.join(w.repo.root, 'review-'));
+  store.append(w.ctx, 'review.started', { round: 3, scope: 'branch', milestone: null, fix: null, range: { from: base.slice(0, 12), to: head.slice(0, 12) }, tree: null, lenses: ['deep'], max: 5, dir });
+  w.ctx.reload();
+  const args = deep.buildArgs(w.ctx, 'review', {});
+  assert.deepStrictEqual([args.round, args.range], [3, `${base.slice(0, 12)}..${head.slice(0, 12)}`]);
+  assert.strictEqual(deep.buildArgs(w.ctx, 'review', { round: '4' }).round, 4);
+  await run(w, ['start', 'review']);
+  assert.strictEqual(store.lastEvent(w.ctx, 'deep.started').data.round, 3);
+  const result = Object.assign({}, REVIEW, { round: 3 });
+  assert.strictEqual((await run(w, ['done', 'review', '--file', resultFile(w, 'review', result)])).code, 0);
+  const target = path.join(dir, 'r3', 'deep.json');
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(target, 'utf8')), result);
+  assert.strictEqual(w.lines[1], 'file: ' + path.join(w.ctx.feature.dir, 'deep', 'review-1.json'));
+  assert.strictEqual(w.lines[2], `next: forgectl review-check add "${target}" --source review`);
+  store.append(w.ctx, 'review.started', { round: 1, scope: 'milestone', milestone: 1, fix: null, range: { from: head.slice(0, 12), to: head.slice(0, 12) }, tree: null, lenses: ['all'], max: 3, dir });
+  w.ctx.reload();
+  assert.strictEqual(deep.openRound(w.ctx), null);
+  assert.strictEqual(deep.buildArgs(w.ctx, 'review', {}).range, `${base}..${head}`);
+});
+
+const MAP = {
+  roles: [{ id: 'clerk' }, { id: 'admin' }],
+  screens: [
+    { id: 'S01', kind: 'screen', name: 'refund-list', cluster: 'refunds', roles: ['clerk'] },
+    { id: 'S02', kind: 'screen', name: 'refund-edit', cluster: 'refunds', roles: ['clerk'] },
+    { id: 'S03', kind: 'screen', name: 'limits', cluster: 'admin', roles: ['admin'] },
+    { id: 'E01', kind: 'email', roles: [] },
+  ],
+};
+
+function briefText(file) {
+  return fs.readFileSync(file, 'utf8');
+}
+
+test('deep: buildArgs ui-screens writes one designer brief per cluster of map.json, one for the other kinds and one for the kit requests', (t) => {
+  const w = world(t, { ui: true });
+  assert.throws(() => deep.buildArgs(w.ctx, 'ui-screens', {}), { code: 'EDEEP_PRECONDITION', message: /no readable UI map \(docs\/feat\/ui\/map\.json\)/ });
+  w.repo.write('docs/feat/ui/map.json', JSON.stringify(MAP));
+  const args = deep.buildArgs(w.ctx, 'ui-screens', {});
+  assert.deepStrictEqual([args.feature, args.round, args.clusters.map((item) => item.id)], ['feat', 1, ['refunds', 'admin']]);
+  assert.ok(Number.isInteger(args.maxParallel) && args.maxParallel > 0);
+  const files = args.clusters.map((item) => item.brief).concat([args.nonscreen.brief, args.kitAdd.brief]);
+  assert.strictEqual(new Set(files).size, 4);
+  for (const file of files) assert.ok(!file.includes('\\') && file.length <= 290 && fs.existsSync(file), file);
+  assert.ok(briefText(args.clusters[0].brief).includes('Role: designer. Mode: screens.') && briefText(args.clusters[0].brief).includes('cluster "refunds"'));
+  assert.ok(briefText(args.nonscreen.brief).includes('Mode: nonscreen.') && briefText(args.kitAdd.brief).includes('Mode: kit-add.'));
+  assert.strictEqual(store.events(w.ctx, { type: 'brief.written' }).length, 4);
+  assert.ok(!JSON.stringify(args).includes('Design the screens'), 'no brief text in the args');
+
+  const plain = JSON.parse(JSON.stringify(MAP));
+  plain.screens = plain.screens.filter((screen) => screen.kind === 'screen').map((screen) => Object.assign({}, screen, { cluster: undefined }));
+  w.repo.write('docs/feat/ui/map.json', JSON.stringify(plain));
+  const one = deep.buildArgs(w.ctx, 'ui-screens', { round: '3' });
+  assert.deepStrictEqual([one.round, one.clusters.map((item) => item.id), one.nonscreen], [3, ['all'], null]);
+  plain.screens[0].cluster = 'kit-add';
+  w.repo.write('docs/feat/ui/map.json', JSON.stringify(plain));
+  assert.throws(() => deep.buildArgs(w.ctx, 'ui-screens', {}), { code: 'EDEEP_PRECONDITION', message: /cluster name "kit-add"/ });
+});
+
+test('deep: buildArgs ui-review needs the packets of the round and gives two briefs per packet, one walk per role and one refute brief', (t) => {
+  const w = world(t, { ui: true });
+  w.repo.write('docs/feat/ui/map.json', JSON.stringify(MAP));
+  assert.throws(() => deep.buildArgs(w.ctx, 'ui-review', {}), { code: 'EDEEP_PRECONDITION', message: /no reviewer packet of round 1 .*run forgectl ui shots first/ });
+  w.repo.write('docs/feat/ui/review/round-1/packet-2/packet.json', '{}');
+  w.repo.write('docs/feat/ui/review/round-1/packet-1/packet.json', '{}');
+  w.repo.write('docs/feat/ui/review/round-1/findings.json', '{}');
+  const args = deep.buildArgs(w.ctx, 'ui-review', {});
+  assert.deepStrictEqual(args.packets.map((item) => item.id), ['packet-1', 'packet-2']);
+  for (const item of args.packets) assert.ok(item.second && item.second !== item.brief && fs.existsSync(item.second));
+  assert.ok(briefText(args.packets[1].brief).includes('round-1/packet-2/'));
+  assert.deepStrictEqual(args.walks.map((item) => [item.id, item.role, item.device]), [['walk-clerk', 'clerk', 'desktop'], ['walk-admin', 'admin', 'desktop']]);
+  assert.ok(briefText(args.walks[0].brief).includes('Mode: walk.') && briefText(args.refute.brief).includes('Mode: refute.'));
+  assert.deepStrictEqual([args.round, args.rtl, args.trace], [1, null, null]);
+});
+
+test('deep: the UI workflows start and end through the command; the result shapes take { id, error } rows', async (t) => {
+  const w = world(t, { ui: true });
+  w.repo.write('docs/feat/ui/map.json', JSON.stringify(MAP));
+  assert.strictEqual((await run(w, ['start', 'ui-screens'])).code, 0);
+  assert.strictEqual(w.lines[1], '  name: forge:ui-screens');
+  const row = { id: 'refunds', status: 'DONE', files: ['docs/feat/ui/screens/S01-refund-list.html'], requests: 1, note: 'n' };
+  const screens = { round: 1, clusters: [row, { id: 'admin', error: 'boom' }], nonscreen: null, kitAdd: { id: 'kit-add', error: 'boom' }, counts: {}, incomplete: true };
+  assert.deepStrictEqual(deep.checkResult('ui-screens', screens).errors, []);
+  assert.deepStrictEqual(deep.countsOf('ui-screens', screens), { done: 1, notDone: 0, failed: 2 });
+  assert.deepStrictEqual(deep.checkResult('ui-screens', Object.assign({}, screens, { clusters: [{ id: 'a', error: 'x', status: 'DONE' }] })).errors.length > 0, true);
+  assert.deepStrictEqual(deep.checkResult('ui-screens', Object.assign({}, screens, { kitAdd: 'no' })).errors, ['kitAdd: object expected']);
+  assert.strictEqual((await run(w, ['done', 'ui-screens', '--file', resultFile(w, 'ui-screens', screens)])).code, 0);
+  assert.deepStrictEqual([w.lines[0], w.lines[2].slice(0, 11), w.lines[3]], [
+    'deep ui-screens: stored. 1 done, 0 notDone, 2 failed', 'INCOMPLETE:',
+    'next: forgectl ui gen, then forgectl ui check --flows. Run forgectl incident for a failed agent. Go on with forgectl guide ui-flows.',
+  ]);
+  const review = {
+    round: 2, agents: [{ id: 'packet-1', mode: 'review', rows: 1, file: '' }, { id: 'refute', mode: 'refute', error: 'boom' }],
+    findings: [{ n: 1, packet: 'packet-1', mode: 'review', severity: 'major', cell: 'S01.default', anchor: 'save', rule: '', claim: 'c', seen: 1, verdict: 'unverified', note: '' }],
+    trace: [{ source: 'attacker', error: 'boom' }, { source: 'spec-checker', severity: 'minor', ids: ['AC-001.1'], claim: 'c' }], counts: {}, incomplete: true,
+  };
+  assert.deepStrictEqual(deep.checkResult('ui-review', review).errors, []);
+  assert.deepStrictEqual(deep.countsOf('ui-review', review), { confirmed: 0, refuted: 0, unverified: 1 });
+  store.append(w.ctx, 'deep.started', { workflow: 'ui-review', mode: null, gate: null, round: 2, argsHash: 'sha256:00' });
+  w.ctx.reload();
+  assert.strictEqual((await run(w, ['done', 'ui-review', '--file', resultFile(w, 'ui-review', review)])).code, 0);
+  assert.strictEqual(w.lines[w.lines.length - 1], 'next: forgectl ui check --findings 2, then fix the confirmed blocker and major rows (forgectl guide ui-flows)');
 });
 
 test('deep done: stores the result, records deep.done, prints the counts and the next command', async (t) => {
@@ -417,7 +531,7 @@ test('deep done: refuses a result that does not match, a file that is not JSON a
   assert.deepStrictEqual(await run(w, ['done', 'review', '--file', text]), { code: 1, message: 'refused: the result of review does not match its shape: the file is not JSON' });
   const gone = path.join(os.tmpdir(), 'forge-deep-no-such-file.json');
   assert.deepStrictEqual(await run(w, ['done', 'review', '--file', gone]), { code: 1, message: 'refused: the result file cannot be read: ' + gone });
-  assert.deepStrictEqual(await run(w, ['done', 'nope', '--file', bad]), { code: 1, message: 'refused: unknown workflow nope. Known: prep design-options review attack final-verify' });
+  assert.deepStrictEqual(await run(w, ['done', 'nope', '--file', bad]), { code: 1, message: 'refused: unknown workflow nope. Known: prep design-options review attack final-verify ui-screens ui-review' });
   assert.deepStrictEqual(store.events(w.ctx, { type: 'deep.done' }), []);
   assert.ok(!fs.existsSync(path.join(w.ctx.feature.dir, 'deep', 'review-1.json')));
 });
@@ -476,7 +590,7 @@ test('deep: the real CLI runs start and done, and a refusal exits 1', (t) => {
   assert.strictEqual(done.lines[0], 'deep prep: stored. 0 notes');
   const refused = forgectl(w, ['deep', 'start', 'nope']);
   assert.strictEqual(refused.code, 1);
-  assert.ok((refused.err + refused.lines.join('|')).includes('refused: unknown workflow nope. Known: prep design-options review attack final-verify'));
+  assert.ok((refused.err + refused.lines.join('|')).includes('refused: unknown workflow nope. Known: prep design-options review attack final-verify ui-screens ui-review'));
   assert.strictEqual(forgectl(w, ['deep']).code, 2);
   w.ctx.reload();
   assert.deepStrictEqual(store.events(w.ctx, { type: ['deep.started', 'deep.done'] }).map((event) => event.type), ['deep.started', 'deep.done']);
