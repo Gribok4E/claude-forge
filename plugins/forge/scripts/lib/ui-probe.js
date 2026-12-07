@@ -136,6 +136,11 @@ function cellUrl(uiDir, cell, opts) {
   return pathToFileURL(path.join(uiDir, ...cell.file.split('/'))).href + (text ? '?' + text : '');
 }
 
+/** The file name of the picture of one cell at one width. */
+function shotName(cellId, width) {
+  return String(cellId).replace(/[^A-Za-z0-9._-]+/g, '_') + '-' + width + '.png';
+}
+
 function capabilityPath(ctx) {
   try {
     const stored = require('./cache').get(ctx, 'ui-capability');
@@ -466,5 +471,5 @@ async function shoot(ctx, view, file, opts) {
 
 module.exports = {
   probe, replay, shoot, axe, judge, acquire, openSession, tabWalk, uiDirOf, controlUiDir, normCell, cellUrl, axeProblems,
-  optional, readJson, writeJson, AXE_FILE, NOT_BUILT, TARGET_MIN_PX,
+  optional, readJson, writeJson, shotName, AXE_FILE, NOT_BUILT, TARGET_MIN_PX,
 };

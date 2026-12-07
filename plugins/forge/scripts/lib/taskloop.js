@@ -644,6 +644,11 @@ async function red(ctx, id) {
     throw refuse('no test failed: a test must fail before the code exists');
   }
   const wanted = automatedIds(card, contract.coverage);
+  const missing = failingIds(result, wanted);
+  if (missing.length > 0) {
+    closeRun(result, 'red', [`no failing test for ${missing.length} IDs`]);
+    throw refuse(`no failing test for: ${missing.join(', ')}`);
+  }
   const tests = {};
   for (const file of files) tests[file] = fileHash(top, file);
   const known = result.set.failed - failed.length;

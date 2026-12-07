@@ -1,0 +1,20 @@
+axe-core 4.14.1 (Deque Systems), licence MPL-2.0.
+
+This folder is the place for two files that are NOT in the repository yet:
+
+  axe.min.js   the browser build of axe-core 4.14.1
+  LICENSE      the MPL-2.0 licence text of axe-core
+
+Nothing was downloaded when forge was built. The maintainer fetches both files once, by hand:
+
+  1. Get the npm package axe-core, version 4.14.1 (file axe-core-4.14.1.tgz from the npm registry).
+  2. Copy package/axe.min.js to vendor/axe/axe.min.js. Do not change the file.
+  3. Copy package/LICENSE to vendor/axe/LICENSE.
+  4. Check: the first line of axe.min.js holds "axe v4.14.1".
+  5. Run: forgectl doctor. The line "ui-browser" must end with "axe 4.14.1".
+
+Forge works without the file. Then the browser check B04 (accessibility scan) is printed as
+"not run: axe file missing". It is never printed as passed.
+
+Forge only reads the file and runs it inside the page under test (scripts/lib/ui-probe.js).
+Forge does not change it. MPL-2.0 asks that the licence text stays beside the file.

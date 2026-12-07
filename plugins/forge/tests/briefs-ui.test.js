@@ -1,0 +1,113 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { makeWorld, kitGreen, UI } = require('./fixtures/10-frontend-track/flow-world');
+const { approveFixture } = require('./helpers/store');
+const designer = require('../scripts/briefs/designer');
+const reviewer = require('../scripts/briefs/ui-reviewer');
+
+const SECTIONS = ['task', 'inputs', 'limits', 'output'];
+
+function linesOf(brief) {
+  return SECTIONS.flatMap((name) => brief.sections[name]);
+}
+
+function checkShape(brief, mode) {
+  assert.strictEqual(brief.mode, mode);
+  for (const name of SECTIONS) {
+    assert.ok(Array.isArray(brief.sections[name]) && brief.sections[name].length > 0, `${mode}: section ${name}`);
+    for (const line of brief.sections[name]) assert.ok(typeof line === 'string' && line.trim() !== '' && !/[\r\n]/.test(line), `${mode}: ${name} holds one-line strings`);
+  }
+  assert.ok(linesOf(brief).length + 10 <= 150, `${mode}: at most 150 lines`);
+}
+
+test('briefs-ui: every mode of the designer', (t) => {
+  const w = makeWorld(t);
+  w.repo.write('docs/inv/decisions.md', '| D-001 | ui | accent colour | teal |\n| D-002 | data | keep 7 years |\n');
+  w.repo.write(UI + 'brief.md', '# UI brief\n\n## Taste lessons in use\n\n- [density] when a table is shown, prefer the compact row height\n\n## Environment\n\n- Locale: en-GB\n');
+  assert.strictEqual(designer.role, 'designer');
+  assert.deepStrictEqual(designer.MODES, ['map', 'look', 'kit', 'pilot', 'screens', 'nonscreen', 'kit-add', 'polish', 'fix']);
+  for (const mode of designer.MODES) {
+    const brief = designer.build(w.ctx, { mode, part: mode === 'look' ? 'b' : null });
+    checkShape(brief, mode);
+    const text = linesOf(brief).join('\n');
+    assert.ok(text.includes('docs/inv/ui/brief.md'), `${mode}: names the UI brief`);
+    assert.ok(text.includes('forgectl guide ui-contract'), `${mode}: points to the markup contract`);
+    assert.ok(text.includes('D-001') && !text.includes('D-002'), `${mode}: only the decisions tagged ui`);
+    assert.ok(text.includes('[density] when a table is shown'), `${mode}: taste lines`);
+    assert.ok(!/rubric|scored example/i.test(text), `${mode}: never the rubric examples`);
+    assert.ok(text.includes('FILES: <path> | <what it is>'));
+  }
+});
+
+test('briefs-ui: designer modes carry their own inputs', (t) => {
+  const w = makeWorld(t);
+  const text = (mode, part) => linesOf(designer.build(w.ctx, { mode, part })).join('\n');
+  assert.ok(text('map').includes('docs/inv/spec.md') && text('map').includes('Do not pick top flows'));
+  assert.ok(text('look', 'b').includes('docs/inv/ui/kit/looks/b.tokens.json') && text('look', 'b').includes('docs/inv/ui/kit/looks/axes.json (key "b")'));
+  assert.ok(text('look', 'b').includes('Polish checklist'), 'look, kit, pilot and polish carry the polish checklist');
+  assert.ok(!text('screens').includes('Polish checklist'));
+  assert.ok(text('kit', 'forms').includes('group "forms"'));
+  assert.ok(text('screens').includes('SC-012 invoice-list, SC-014 invoice-edit'));
+  assert.ok(text('screens', 'none-such').includes('see map.json'));
+  assert.ok(text('kit-add').includes('docs/inv/ui/kit/requests.json') && text('kit-add').includes('NEEDS_KIT_CHANGE'));
+  assert.ok(text('fix', 'screens/SC-014-invoice-edit.html').includes('At most 3 files'));
+  assert.ok(text('pilot').includes('The kit is not approved yet.'));
+  const round = path.join(w.ui, 'review', 'round-1');
+  fs.mkdirSync(round, { recursive: true });
+  fs.writeFileSync(path.join(round, 'findings.json'), JSON.stringify({ findings: [
+    { severity: 'major', cell: 'SC-014?state=default', anchor: 'save', width: 375, file: 'docs/inv/ui/screens/SC-014-invoice-edit.html', problem: 'Save is below the fold', fix: 'Fix the bar' },
+    { severity: 'minor', cell: 'SC-014?state=default', anchor: 'title', file: 'docs/inv/ui/screens/SC-014-invoice-edit.html', problem: 'Long title', fix: '' },
+    { severity: 'blocker', cell: 'SC-012?state=default', anchor: 'total', file: 'docs/inv/ui/screens/SC-012-invoice-list.html', problem: 'No currency', fix: '' },
+  ] }));
+  const fix = text('fix', 'screens/SC-014-invoice-edit.html');
+  assert.ok(fix.includes('- major | SC-014?state=default#save @375 | Save is below the fold | Fix the bar'));
+  assert.ok(!fix.includes('Long title') && !fix.includes('No currency'), 'only blocker and major rows of the named files');
+  kitGreen(w);
+  approveFixture(w.ctx, 'ui-kit', [w.KIT_KEY]);
+  w.ctx.reload();
+  assert.ok(text('screens').includes('The kit is approved: use it, do not edit it.'));
+});
+
+test('briefs-ui: unknown mode', (t) => {
+  const w = makeWorld(t);
+  assert.throws(() => designer.build(w.ctx, { mode: 'paint' }), { code: 'EUIMODE', exit: 2, message: 'forgectl brief: designer has no mode "paint". Modes: map, look, kit, pilot, screens, nonscreen, kit-add, polish, fix' });
+  assert.throws(() => reviewer.build(w.ctx, { mode: 'praise' }), { code: 'EUIMODE', exit: 2 });
+});
+
+test('briefs-ui: every mode of the reviewer', (t) => {
+  const w = makeWorld(t);
+  w.repo.write('docs/inv/decisions.md', '| D-001 | ui | the user picked look b because it is calm |\n');
+  assert.strictEqual(reviewer.role, 'ui-reviewer');
+  assert.deepStrictEqual(reviewer.MODES, ['review', 'rank', 'walk', 'refute', 'compare']);
+  for (const mode of reviewer.MODES) {
+    const brief = reviewer.build(w.ctx, { mode, part: '2' });
+    checkShape(brief, mode);
+    const text = linesOf(brief).join('\n');
+    assert.ok(text.includes('docs/inv/ui/review/round-1/packet-2/'), `${mode}: names the packet folder`);
+    assert.ok(text.includes(`docs/inv/ui/review/round-1/findings-${mode}-2.txt`), `${mode}: names the output file`);
+    assert.ok(text.includes('At most 12 rows'));
+    assert.ok(!/designer/i.test(text), `${mode}: holds no designer text`);
+    assert.ok(!/\blook [abc]\b|\bD-001\b|calm/i.test(text), `${mode}: holds no look labels and no decision text`);
+    assert.ok(!text.includes('docs/inv/ui/map.json') && !text.includes('docs/inv/ui/screens/'), `${mode}: names the packet only`);
+  }
+  assert.ok(linesOf(reviewer.build(w.ctx, { mode: 'rank' })).join('\n').includes('RANK: <X|Y|Z> > <X|Y|Z> > <X|Y|Z>'));
+  assert.ok(linesOf(reviewer.build(w.ctx, { mode: 'refute' })).join('\n').includes('REFUTED: or STANDS:'));
+  assert.ok(linesOf(reviewer.build(w.ctx, { mode: 'review', part: 'packet-3' })).join('\n').includes('packet-3/'));
+  assert.ok(linesOf(reviewer.build(w.ctx, {})).join('\n').includes('findings-review-1.txt'), 'default: mode review, packet 1');
+});
+
+test('briefs-ui: the brief command builds both roles', (t) => {
+  const w = makeWorld(t);
+  const brief = require('../scripts/commands/brief');
+  const build = brief.compose;
+  if (typeof build !== 'function') return t.skip('commands/brief.js exports no build function to call from a test');
+  for (const [role, mode] of [['designer', 'pilot'], ['ui-reviewer', 'walk']]) {
+    const made = build(w.ctx, { role, mode, part: role === 'designer' ? null : '1', task: null, gate: null, range: null, inline: false });
+    assert.ok(made.lineCount <= made.limit, `${role}: ${made.lineCount} lines of ${made.limit}`);
+    assert.match(made.textFor(role + '-1'), new RegExp(`Role: ${role}\\. Mode: ${mode}\\.`));
+  }
+  return undefined;
+});

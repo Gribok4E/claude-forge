@@ -7,6 +7,7 @@ const path = require('node:path');
 const cdp = require('../scripts/lib/ui-cdp');
 const compare = require('../scripts/lib/ui-compare');
 const { makeRepo } = require('./helpers/repo');
+const { realBrowsers } = require('./helpers/ui-browser');
 const { armFixture, ctxFor, envFor, isolateGit } = require('./helpers/store');
 
 isolateGit();
@@ -167,7 +168,7 @@ const BUILT_OK = APPROVED.replace('<form>', '<form class="mud-form">').replace('
 const BUILT_DRIFT = APPROVED.replace('>Save<', '>Submit<').replace(' required', '').replace('<h1 data-ui="title">', '<h1 data-ui="title" style="color:rgb(200,0,0)">');
 
 test('ui-compare: a real browser compares built pages with approved cells and writes the record', async (t) => {
-  const found = cdp.findBrowsers(process.env);
+  const found = realBrowsers();
   if (found.length === 0) return t.skip('no Chrome-family browser on this machine');
   const { ctx, uiDir, repo } = repoWithUi(t);
   const profileDir = path.join(repo.root, 'check-profile');

@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -66,4 +67,10 @@ function fakeBrowser(dir, rules, name) {
   return file;
 }
 
-module.exports = { fakeBrowser, PNG_1X1 };
+/** Real Chrome-family browsers of this machine, found without reading the home folder of the user. */
+function realBrowsers() {
+  const none = path.join(os.tmpdir(), 'forge-no-home');
+  return require('../../scripts/lib/ui-cdp').findBrowsers(Object.assign({}, process.env, { HOME: none, USERPROFILE: none, LOCALAPPDATA: process.env.LOCALAPPDATA || none, XDG_CACHE_HOME: none, PLAYWRIGHT_BROWSERS_PATH: '' }));
+}
+
+module.exports = { fakeBrowser, realBrowsers, PNG_1X1 };

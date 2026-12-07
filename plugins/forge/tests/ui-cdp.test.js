@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const cdp = require('../scripts/lib/ui-cdp');
-const { fakeBrowser } = require('./helpers/ui-browser');
+const { fakeBrowser, realBrowsers } = require('./helpers/ui-browser');
 
 function tempDir(t) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'forge ui cdp-')));
@@ -104,7 +104,7 @@ test('ui-cdp: probeBrowser reports name and version, or a reason, and never thro
 
 test('ui-cdp: a real browser answers over the pipe', async (t) => {
   const home = tempDir(t);
-  const found = cdp.findBrowsers(process.env);
+  const found = realBrowsers();
   if (found.length === 0) return t.skip('no Chrome-family browser on this machine');
   const profileDir = path.join(home, 'profile');
   fs.mkdirSync(profileDir);

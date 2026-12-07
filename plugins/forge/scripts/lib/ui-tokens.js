@@ -32,7 +32,9 @@ function clone(value) {
 
 function mergeInto(target, source) {
   for (const [key, value] of Object.entries(source || {})) {
-    if (isGroup(value) && isGroup(target[key])) mergeInto(target[key], value);
+    const old = target[key];
+    if (isGroup(value) && isGroup(old)) mergeInto(old, value);
+    else if (old && typeof old === 'object' && '$value' in old && value && typeof value === 'object' && '$value' in value) target[key] = Object.assign({}, old, clone(value));
     else target[key] = clone(value);
   }
   return target;

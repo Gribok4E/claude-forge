@@ -53,14 +53,15 @@ function readAttrs(html, start, tag, file, state) {
 function scan(html, file) {
   const source = String(html === undefined || html === null ? '' : html).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   const name = file || 'html';
-  const state = { errors: [], line: 1 };
+  const state = { errors: [], line: 1, gap: false };
   const root = { tag: '#root', attrs: {}, children: [], parent: null, line: 0 };
   let node = root;
   let i = 0;
   let doctype = false;
   const addText = (value, at) => {
     const clean = decode(value).replace(/\s+/g, ' ').trim();
-    if (clean) node.children.push({ text: clean, parent: node, line: at, lead: /^\s/.test(value), trail: /\s$/.test(value) });
+    if (clean) node.children.push({ text: clean, parent: node, line: at, lead: /^\s/.test(value) || state.gap, trail: /\s$/.test(value) });
+    state.gap = !clean && value.length > 0 && !value.includes('\n') && node.children.length > 0;
   };
 
   while (i < source.length) {
@@ -88,12 +89,14 @@ function scan(html, file) {
       const end = source.indexOf('>', afterName);
       if (node.tag !== tag) state.errors.push(name + ':' + state.line + ' </' + tag + '> does not close <' + node.tag + '> opened at line ' + node.line);
       else node = node.parent;
+      state.gap = false;
       i = end === -1 ? source.length : end + 1;
       continue;
     }
     const startLine = state.line;
     const read = readAttrs(source, afterName, tag, name, state);
-    const element = { tag, attrs: read.attrs, children: [], parent: node, line: startLine, broken: read.broken };
+    const element = { tag, attrs: read.attrs, children: [], parent: node, line: startLine, broken: read.broken, gap: state.gap };
+    state.gap = false;
     node.children.push(element);
     if (RAW.has(tag)) {
       const end = source.toLowerCase().indexOf('</' + tag + '>', read.next);

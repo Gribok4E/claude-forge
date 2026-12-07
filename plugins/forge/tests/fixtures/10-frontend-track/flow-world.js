@@ -12,7 +12,7 @@ const KIT_KEY = UI + '#ui:kit';
 const FLOWS_KEY = UI + '#ui:flows';
 
 const MAP = {
-  v: 1, locales: ['en-GB', 'pseudo'], themes: ['light', 'dark'], widths: [320, 375, 768, 1280],
+  v: 1, now: '2026-03-14T10:30:00Z', locales: ['en-GB', 'pseudo'], themes: ['light', 'dark'], widths: [320, 375, 768, 1280],
   roles: [{ id: 'clerk', start: 'SC-012', phone: false }], entries: [], acSurfaces: {},
   objects: [{ id: 'invoice', statuses: ['draft', 'paid'], actions: ['edit'], attributes: [] }], rules: [],
   screens: [

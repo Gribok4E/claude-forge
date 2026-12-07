@@ -1,6 +1,6 @@
 Used by: phase `ui` until the gate `ui-kit` is approved (steps U2 to U5)
 Reads: `ui/brief.md`, `ui/map.json`, `spec.md`, `docs/domain.md`, `decisions.md`
-Exit: the user types /forge:approve ui-kit
+Exit: forgectl propose ui-kit
 
 Start agents only with `forgectl brief <role> --mode <mode> [--part <x>]` and the prompt `brief: <path>`. Start at most `maxParallel` agents at once (default 4). After a rate-limit error halve the number and run `forgectl incident`.
 

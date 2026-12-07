@@ -132,7 +132,7 @@ function build(ctx, args) {
   if (mode === 'map') inputs.push(`Spec: ${docs}/spec.md. Domain: ${ctx.feature.control.domainPath || 'docs/domain.md'}. Skeleton: ${uiDir}/map.json.`);
   else inputs.push(`Map: ${uiDir}/map.json (screens, states, flows, rules).`);
   if (mode !== 'map' && mode !== 'look') inputs.push(`Kit: ${uiDir}/kit/ (kit.json, components, patterns, templates, icons). ${kitApproved ? 'The kit is approved: use it, do not edit it.' : 'The kit is not approved yet.'}`);
-  if (mode === 'look') inputs.push(`Base tokens: ${uiDir}/kit/tokens/. Axes of your look: ${uiDir}/kit/kit.json and the brief.`);
+  if (mode === 'look') inputs.push(`Base tokens: ${uiDir}/kit/tokens/. Axes of your look: ${uiDir}/kit/looks/axes.json (key "${LOOKS.includes(part) ? part : 'your part'}").`);
   if (['screens', 'nonscreen', 'polish', 'fix', 'kit-add'].includes(mode)) inputs.push(`Pilot and templates: the pilot screens in ${uiDir}/screens/, ${uiDir}/kit/templates/, the stubs of your screens.`);
   if (mode === 'kit-add') inputs.push(`Requests: ${uiDir}/kit/requests.json.`);
   if (ui.look) inputs.push(`Picked look: ${ui.look}.`);

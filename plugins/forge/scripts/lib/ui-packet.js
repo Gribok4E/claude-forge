@@ -160,9 +160,14 @@ function cellHash(ctx, cellId, cells) {
       const found = uiHash.cellHash(d.ui, cellId);
       if (typeof found === 'string') return found;
     } catch (err) {
-      /* fall through to the file hash */
+      return fileHashOfCell(ctx, cellId, cells);
     }
   }
+  return fileHashOfCell(ctx, cellId, cells);
+}
+
+function fileHashOfCell(ctx, cellId, cells) {
+  const d = dirs(ctx);
   const rel = cellFile(ctx, cellId, cells);
   return rel ? fileHash(ctx, path.join(d.ui, ...rel.split('/'))) : null;
 }
@@ -261,19 +266,23 @@ function tokensOf(text) {
   return Math.ceil(String(text).length / CHARS_PER_TOKEN);
 }
 
+function sourceHtml(ctx, cell, d) {
+  const rel = cell.file || cellFile(ctx, cell.id);
+  const text = rel ? readText(path.join(d.ui, ...String(rel).split('/'))) : null;
+  return text === null ? null : { html: text, baked: false };
+}
+
 function bakedHtml(ctx, cell, d) {
-  const render = dep(ctx, 'ui-render');
-  if (render && typeof render.bakeCell === 'function') {
+  const render = [dep(ctx, 'ui-render'), dep(ctx, 'ui-lint')].find((mod) => mod && typeof mod.bakeCell === 'function');
+  if (render) {
     try {
       const html = render.bakeCell(ctx, cell);
       if (typeof html === 'string' && html !== '') return { html, baked: true };
     } catch (err) {
-      /* fall through to the source text */
+      return sourceHtml(ctx, cell, d);
     }
   }
-  const rel = cell.file || cellFile(ctx, cell.id);
-  const text = rel ? readText(path.join(d.ui, ...String(rel).split('/'))) : null;
-  return text === null ? null : { html: text, baked: false };
+  return sourceHtml(ctx, cell, d);
 }
 
 function uiDecisionRows(ctx) {

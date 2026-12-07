@@ -201,6 +201,9 @@ function stopServer(ctx) {
 
 /** Gate "ui-flows": the map, all screens, mock data and the kit additions. */
 module.exports = {
+  mapCuts,
+  stopServer,
+
   documents(ctx) {
     return shared.documentsOf(ctx, 'ui-flows');
   },

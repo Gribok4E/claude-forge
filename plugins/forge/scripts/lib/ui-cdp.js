@@ -204,11 +204,12 @@ async function launch(browserPath, options) {
     });
   }
 
-  async function close() {
+  async function close(how) {
+    const force = Boolean(how && how.force);
     const gone = new Promise((resolve) => (child.exitCode !== null || dead ? resolve() : child.once('exit', resolve)));
-    if (!dead) send('Browser.close').catch(() => {});
+    if (!dead && !force) send('Browser.close').catch(() => {});
     let timer = null;
-    await Promise.race([gone, new Promise((resolve) => { timer = setTimeout(resolve, 2000); })]);
+    await Promise.race([gone, new Promise((resolve) => { timer = setTimeout(resolve, force ? 0 : 2000); })]);
     clearTimeout(timer);
     if (child.exitCode === null) {
       try { child.kill('SIGKILL'); } catch (err) { /* already gone */ }
@@ -231,6 +232,7 @@ async function probeBrowser(browserPath, options) {
   const opts = Object.assign({ timeoutMs: PROBE_TIMEOUT_MS }, options);
   if (!(opts.timeoutMs > 0)) opts.timeoutMs = PROBE_TIMEOUT_MS;
   let cdp = null;
+  let force = false;
   try {
     cdp = await launch(browserPath, { timeoutMs: opts.timeoutMs, profileDir: opts.profileDir });
     const info = await cdp.send('Browser.getVersion');
@@ -238,9 +240,10 @@ async function probeBrowser(browserPath, options) {
     if (!version) return { ok: false, name: null, version: null, product: info.product || null, reason: 'the browser gave no version' };
     return { ok: true, name, version, product: info.product, reason: '' };
   } catch (err) {
+    force = true;
     return { ok: false, name: null, version: null, product: null, reason: err.reason || String(err.message) };
   } finally {
-    if (cdp) await cdp.close().catch(() => {});
+    if (cdp) await cdp.close({ force }).catch(() => {});
   }
 }
 

@@ -203,7 +203,7 @@
       });
       return;
     }
-    var copy = { tag: node.tag, attrs: copyAttrs(attrs), children: [], raw: node.raw };
+    var copy = { tag: node.tag, attrs: copyAttrs(attrs), children: [], raw: node.raw, gap: node.gap };
     var inner = { object: scope.object, record: scope.record, count: scope.count, copy: scope.copy || 'data-copy' in attrs, repeating: null };
     if (scope.repeating === node) {
       delete copy.attrs['data-each'];
@@ -263,9 +263,10 @@
     var attrs = Object.keys(node.attrs || {}).map(function (key) {
       return ' ' + key + (node.attrs[key] === '' ? '' : '="' + escapeAttr(node.attrs[key]) + '"');
     }).join('');
-    if (VOID.indexOf(node.tag) !== -1) return '<' + node.tag + attrs + '>';
+    var gap = node.gap ? ' ' : '';
+    if (VOID.indexOf(node.tag) !== -1) return gap + '<' + node.tag + attrs + '>';
     var body = node.raw !== undefined ? node.raw : (node.children || []).map(htmlOf).join('');
-    return '<' + node.tag + attrs + '>' + body + '</' + node.tag + '>';
+    return gap + '<' + node.tag + attrs + '>' + body + '</' + node.tag + '>';
   }
 
   /** HTML text of a tree (comments are dropped). */

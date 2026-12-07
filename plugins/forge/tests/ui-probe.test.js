@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const cdp = require('../scripts/lib/ui-cdp');
 const probe = require('../scripts/lib/ui-probe');
-const { fakeBrowser } = require('./helpers/ui-browser');
+const { fakeBrowser, realBrowsers } = require('./helpers/ui-browser');
 
 const CLEAN = { ready: 'ok', screen: 'SC-001', state: 'default', scrollWidth: 375, innerWidth: 375, ownBlocks: 1, ownVisible: 1, wrongVisible: [], wide: [], small: [], targets: 0 };
 
@@ -25,7 +25,7 @@ function uiFolder(t, files) {
 }
 
 async function realBrowser(t, dir) {
-  const found = cdp.findBrowsers(process.env);
+  const found = realBrowsers();
   if (found.length === 0) { t.skip('no Chrome-family browser on this machine'); return null; }
   const profileDir = path.join(dir, 'check-profile');
   fs.mkdirSync(profileDir, { recursive: true });

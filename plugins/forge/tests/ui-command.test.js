@@ -1,0 +1,316 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { makeWorld, kitGreen, flowsGreen, UI, store } = require('./fixtures/10-frontend-track/flow-world');
+const { approveFixture } = require('./helpers/store');
+const packet = require('../scripts/lib/ui-packet');
+const feedback = require('../scripts/lib/ui-feedback');
+const ui = require('../scripts/commands/ui');
+
+/** Run `forgectl ui <argv>` on the world: { code, lines, error }. A refusal gives its exit code and its text as the only line. */
+async function run(w, argv) {
+  const lines = [];
+  w.ctx.out = { line: (text) => lines.push(String(text)), lines: (list) => lines.push(...list.map(String)), finish() {} };
+  try {
+    const code = await ui.run(w.ctx, argv);
+    return { code, lines };
+  } catch (err) {
+    if (!Number.isInteger(err.exit)) throw err;
+    return { code: err.exit, lines: [err.message], refused: true };
+  }
+}
+
+function world(t) {
+  const w = makeWorld(t);
+  w.ctx.uiDeps['ui-probe'] = null;
+  w.ctx.uiDeps['ui-page'] = null;
+  w.ctx.uiDeps['ui-compare'] = null;
+  w.ctx.uiDeps.created = null;
+  return w;
+}
+
+const INIT = { MODES: ['none', 'S-text', 'S', 'flows-only', 'M-existing', 'M'], decideMode: () => ({ mode: 'M', reasons: ['4 screens', '1 new component'], surfaces: { web: 14, email: 2 } }), isLighter: (asked, computed) => ['none', 'S-text', 'S', 'flows-only', 'M-existing', 'M'].indexOf(asked) < ['none', 'S-text', 'S', 'flows-only', 'M-existing', 'M'].indexOf(computed), writeSkeleton() {}, copyRuntime() {}, copySeed: () => ({ files: [], components: 24 }), pickBase: () => null, extract: () => ({ origin: 'seed', found: 0, table: [] }) };
+
+test('ui-command: usage', async (t) => {
+  const w = world(t);
+  assert.deepStrictEqual(await run(w, []), { code: 2, lines: ['forgectl ui: usage: forgectl ui init | gen | check | shots | page | feedback'], refused: true });
+  assert.strictEqual((await run(w, ['paint'])).code, 2);
+  assert.strictEqual((await run(w, ['gen', '--fast'])).code, 2);
+  assert.strictEqual((await run(w, ['gen', '--stubs', '--handoff'])).code, 2);
+  assert.strictEqual((await run(w, ['check'])).code, 2);
+  assert.strictEqual((await run(w, ['check', '--kit', '--map'])).code, 2);
+  assert.strictEqual((await run(w, ['check', '--findings', 'two'])).code, 2);
+  assert.strictEqual((await run(w, ['init', '--mode', 'XL'])).code, 2);
+  assert.strictEqual((await run(w, ['feedback', 'withdraw', 'FD-001'])).code, 2);
+  assert.strictEqual((await run(w, ['feedback', 'paint'])).code, 2);
+  assert.match((await run(w, ['check', '--built'])).lines[0], /needs the gate plan approved/);
+});
+
+test('ui-command: U01 the gate spec is not approved', async (t) => {
+  const w = world(t);
+  w.ctx.uiDeps['ui-init'] = INIT;
+  packet.setUi(w.ctx, { mode: null });
+  w.repo.write('docs/inv/spec.md', '# Spec\n\nchanged after the approval\n');
+  w.ctx.reload();
+  assert.deepStrictEqual(await run(w, ['init']), { code: 1, lines: ['ui: the gate spec is not approved. The UI track starts after /forge:approve spec.'], refused: true });
+});
+
+test('ui-command: U02 and U03', async (t) => {
+  const w = world(t);
+  packet.setUi(w.ctx, { mode: null });
+  for (const argv of [['gen'], ['check', '--kit'], ['shots'], ['page'], ['feedback', 'list']]) {
+    assert.deepStrictEqual(await run(w, argv), { code: 1, lines: ['ui: run "forgectl ui init" first.'], refused: true }, argv.join(' '));
+  }
+  packet.setUi(w.ctx, { mode: 'none' });
+  assert.deepStrictEqual(await run(w, ['gen']), { code: 1, lines: ['ui: this feature has no UI (mode none). If that is wrong: /forge:change "add UI: <what>".'], refused: true });
+});
+
+test('ui-command: U04 map.json is not valid', async (t) => {
+  const w = world(t);
+  w.repo.write(UI + 'map.json', '{ not json');
+  for (const argv of [['gen'], ['gen', '--stubs'], ['shots']]) {
+    const result = await run(w, argv);
+    assert.strictEqual(result.code, 1, argv.join(' '));
+    assert.match(result.lines[0], /^ui: map\.json is not valid: map\.json is missing or is not JSON\. Log: .+ui-(gen|shots)-\d+\.log$/);
+  }
+  w.ctx.uiDeps['ui-map'] = { load() { throw Object.assign(new Error('bad'), { code: 'EUIMAP', problems: ['"v" must be 1', 'roles must be a list', 'flows must be a list'] }); } };
+  const result = await run(w, ['gen']);
+  assert.match(result.lines[0], /^ui: map\.json is not valid: "v" must be 1 \(\+2 more\)\. Log: /);
+  const log = result.lines[0].split('Log: ')[1];
+  assert.strictEqual(fs.readFileSync(log, 'utf8'), '"v" must be 1\nroles must be a list\nflows must be a list\n');
+});
+
+test('ui-command: U05 a later gate is needed', async (t) => {
+  const w = kitGreen(world(t));
+  assert.deepStrictEqual((await run(w, ['check', '--flows'])).lines, ['ui: check --flows needs the gate ui-kit approved. The user types: /forge:approve ui-kit']);
+  assert.deepStrictEqual((await run(w, ['gen', '--product'])).lines, ['ui: gen --product needs the gate plan approved. The user types: /forge:approve plan']);
+  assert.deepStrictEqual((await run(w, ['check', '--product'])).lines, ['ui: check --product needs the gate plan approved. The user types: /forge:approve plan']);
+  assert.deepStrictEqual((await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000'])).lines, ['ui: check --built needs the gate plan approved. The user types: /forge:approve plan']);
+});
+
+test('ui-command: U06, U07 and the other refusals of check --built', async (t) => {
+  const w = kitGreen(world(t));
+  assert.deepStrictEqual(await run(w, ['shots', '--url', 'https://example.com/invoices']), { code: 1, lines: ['ui: only loopback addresses are allowed (127.0.0.1, localhost, [::1]). Got: example.com'], refused: true });
+  assert.match((await run(w, ['shots', '--url', 'file:///tmp/x.html'])).lines[0], /only loopback addresses are allowed/);
+  w.repo.write('docs/inv/plan.md', '# Plan\n');
+  w.commit();
+  approveFixture(w.ctx, 'plan', ['docs/inv/plan.md']);
+  w.ctx.reload();
+  assert.deepStrictEqual((await run(w, ['check', '--built', '--base-url', 'http://10.0.0.5:5000'])).lines, ['ui: only loopback addresses are allowed (127.0.0.1, localhost, [::1]). Got: 10.0.0.5']);
+  w.ctx.uiDeps.targets = { guard: () => ({ ok: false, reason: 'open' }) };
+  assert.deepStrictEqual(await run(w, ['check', '--built', '--base-url', 'http://localhost:5000']), { code: 1, lines: ['ui: data targets are not confirmed. Run: forgectl targets'], refused: true });
+  w.ctx.uiDeps.targets = { guard: () => ({ ok: true }) };
+  assert.deepStrictEqual((await run(w, ['check', '--built', '--base-url', 'http://[::1]:5000'])).lines, ['ui check --built: no approved ui-flows set for this hash. The user types: /forge:approve ui-flows']);
+  const product = await run(w, ['gen', '--product']);
+  assert.strictEqual(product.code, 1);
+  assert.match(product.lines[0], /^ui gen --product: not run: /, 'a step that is not built is printed as not run, with exit 1');
+  assert.match((await run(w, ['check', '--product'])).lines[0], /^ui check --product: not run: /);
+});
+
+test('ui-command: check --built with a compare module', async (t) => {
+  const w = flowsGreen(world(t));
+  approveFixture(w.ctx, 'ui-flows', [w.FLOWS_KEY]);
+  w.repo.write('docs/inv/plan.md', '# Plan\n');
+  approveFixture(w.ctx, 'plan', ['docs/inv/plan.md']);
+  w.ctx.reload();
+  w.ctx.uiDeps.targets = { guard: () => ({ ok: true }) };
+  const missing = await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000']);
+  assert.deepStrictEqual(missing, { code: 1, lines: ['ui check --built: not run: the compare module is not in this plugin copy.'] });
+  const record = { tree: 'c10335', cells: 3, browser: 'Chrome 158', levels: { contract: 0, text: 0, structure: 0, style: 2, geometry: 0 }, groups: [{ component: 'table', property: 'padding-left', delta: '+4px', cells: 3 }], sabotage: { planted: 5, found: 3, missed: ['swap two texts', 'add a button'] }, verdict: 'green' };
+  let asked = null;
+  w.ctx.uiDeps['ui-compare'] = { compareBuilt: async (ctx, options) => { asked = options; return record; } };
+  const green = await run(w, ['check', '--built', '--all', '--base-url', 'http://127.0.0.1:5000']);
+  assert.strictEqual(green.code, 0);
+  assert.deepStrictEqual(asked, { baseUrl: 'http://127.0.0.1:5000', all: true, sabotage: false });
+  assert.strictEqual(green.lines[0], 'ui check --built: GREEN  3 cells on Chrome 158');
+  const sabotage = await run(w, ['check', '--built', '--sabotage', '--base-url', 'http://127.0.0.1:5000']);
+  assert.strictEqual(sabotage.code, 1);
+  assert.strictEqual(sabotage.lines[sabotage.lines.length - 1], 'ui check --built --sabotage: the compare missed 2 of 5 planted changes: swap two texts, add a button. The parity record is red.');
+});
+
+test('ui-command: init', async (t) => {
+  const w = world(t);
+  packet.setUi(w.ctx, { mode: null });
+  w.ctx.uiDeps['ui-init'] = null;
+  assert.match((await run(w, ['init'])).lines[0], /^ui init: not run: the init module is not in this plugin copy/);
+  w.ctx.uiDeps['ui-init'] = INIT;
+  assert.deepStrictEqual(await run(w, ['init', '--mode', 'S']), { code: 1, lines: ['ui init: --mode S is lighter than the computed mode M (4 screens, 1 new component).'], refused: true });
+  const done = await run(w, ['init', '--extract']);
+  assert.strictEqual(done.code, 0);
+  assert.strictEqual(done.lines[0], 'ui init: mode M (existing product), kit seed 24 components, looks 0');
+  assert.strictEqual(done.lines[1], 'surfaces in spec: web 14, email 2');
+  assert.ok(done.lines.includes('ui init: no kit found to extract (looked for CSS variables, Tailwind @theme, --bs-*, MudTheme). The mode stays M with origin "seed"; confirm the token table in the brief.'));
+  assert.strictEqual(done.lines[done.lines.length - 1], 'next: forgectl next   (guide ui, step U1 brief)');
+  const record = store.control(w.ctx).extra.ui;
+  assert.deepStrictEqual({ mode: record.mode, kitOrigin: record.kitOrigin, step: record.step, gate: record.gate, round: record.round, docsUi: record.docsUi }, { mode: 'M', kitOrigin: 'seed', step: 'U1', gate: 'ui-kit', round: 1, docsUi: 'docs/inv/ui' });
+  assert.deepStrictEqual(store.lastEvent(w.ctx, 'ui.inited').data, { mode: 'M', kitOrigin: 'seed', surfaces: { web: 14, email: 2 }, browser: null, fallback: 1 });
+  const events = store.events(w.ctx, { type: 'ui.inited' }).length;
+  const again = await run(w, ['init']);
+  assert.match(again.lines[0], /^ui init: already done\. mode M, step U1, gate ui-kit, round 1$/);
+  assert.strictEqual(store.events(w.ctx, { type: 'ui.inited' }).length, events, 'a second call changes nothing');
+});
+
+test('ui-command: init mode none', async (t) => {
+  const w = world(t);
+  packet.setUi(w.ctx, { mode: null });
+  w.ctx.uiDeps['ui-init'] = Object.assign({}, INIT, { decideMode: () => ({ mode: 'none', reasons: ['the spec names no UI surface'], surfaces: {} }) });
+  const result = await run(w, ['init']);
+  assert.deepStrictEqual(result.lines, ['ui init: mode none (the spec names no UI surface). No UI track.', 'next: forgectl next']);
+  assert.strictEqual(store.control(w.ctx).extra.ui.mode, 'none');
+});
+
+test('ui-command: gen', async (t) => {
+  const w = world(t);
+  const first = await run(w, ['gen']);
+  assert.strictEqual(first.code, 0);
+  assert.strictEqual(first.lines[0], 'ui gen: 6 files written, 0 unchanged');
+  assert.ok(first.lines.includes('cells: 3 (2 screens), kit gallery cells: 1'));
+  assert.deepStrictEqual(store.lastEvent(w.ctx, 'ui.generated').data, { form: 'base', files: 6, cells: 3, check: false, stale: 0 });
+  assert.deepStrictEqual((await run(w, ['gen', '--check'])).lines, ['ui gen --check: 6 files up to date']);
+  fs.appendFileSync(path.join(w.ui, 'screens.md'), 'hand edit\n');
+  fs.appendFileSync(path.join(w.ui, 'flows.md'), 'hand edit\n');
+  assert.deepStrictEqual(await run(w, ['gen', '--check']), { code: 1, lines: ['ui gen --check: stale or hand-edited: flows.md (+1 more). Run: forgectl ui gen'] });
+  w.ctx.uiDeps['ui-tokens'].build = () => ({ css: '', vars: 0, contrast: [], errors: ['kit/tokens/base.tokens.json color.accent: alias cycle'] });
+  assert.deepStrictEqual(await run(w, ['gen']), { code: 1, lines: ['ui gen: token error: kit/tokens/base.tokens.json color.accent: alias cycle'], refused: true });
+  delete w.ctx.uiDeps['ui-tokens'].build;
+  assert.deepStrictEqual((await run(w, ['gen', '--stubs'])).lines, ['ui gen --stubs: 0 stubs written, 2 files kept (they have a design)']);
+  assert.deepStrictEqual((await run(w, ['gen', '--handoff'])).lines, ['ui gen --handoff: 5 files written, 0 unchanged']);
+  fs.appendFileSync(path.join(w.ui, 'handoff', 'e2e.md'), 'hand edit\n');
+  assert.deepStrictEqual(await run(w, ['gen', '--handoff', '--check']), { code: 1, lines: ['ui gen --handoff --check: stale or hand-edited: handoff/e2e.md. Run: forgectl ui gen --handoff'] });
+});
+
+test('ui-command: check --kit green, red, output size, event', async (t) => {
+  const w = world(t);
+  w.gen();
+  const green = await run(w, ['check', '--kit']);
+  assert.strictEqual(green.code, 0);
+  assert.match(green.lines[0], /^ui check --kit: GREEN {2}0 problems \(2 cells, 0 views, \d+\.\d s\)$/);
+  assert.strictEqual(green.lines[1], 'browser: none. not run: browser checks B01-B12: the probe module is not in this plugin copy');
+  const event = store.lastEvent(w.ctx, 'ui.checked').data;
+  assert.strictEqual(event.ok, true);
+  assert.strictEqual(event.hash, w.hash('ui-kit'));
+  assert.deepStrictEqual(event.notRun, ['browser checks B01-B12: the probe module is not in this plugin copy']);
+  w.lint.kit = Array.from({ length: 100 }, (v, i) => ({ rule: 'L04', file: 'kit/components/button.css', line: i + 1, msg: 'raw colour' }));
+  const red = await run(w, ['check', '--kit']);
+  assert.strictEqual(red.code, 1);
+  assert.match(red.lines[0], /^ui check --kit: RED {2}100 problems in 1 file /);
+  assert.strictEqual(red.lines[1], 'L04 kit/components/button.css:1 raw colour');
+  assert.ok(red.lines.length <= 40, `${red.lines.length} lines`);
+  assert.ok(red.lines.includes('... and 70 more'));
+  const log = red.lines[red.lines.length - 1].replace(/^log: /, '');
+  assert.strictEqual(fs.readFileSync(log, 'utf8').split('\n').filter((line) => line.startsWith('L04')).length, 100, 'the full list is in the log');
+  w.lint.kit = [];
+  w.ctx.uiDeps['ui-probe'] = { probe: async () => ({ views: 16, problems: [{ rule: 'B03', view: 'SC-012?state=default&role=clerk @320', anchor: 'toolbar', msg: 'overflow by 46 px' }], notRun: [], measures: { 'SC-012?state=default&role=clerk': { title: { 1280: { y: 12 } } } }, browser: 'Chrome 158' }) };
+  const browser = await run(w, ['check', '--kit']);
+  assert.strictEqual(browser.code, 1);
+  assert.strictEqual(browser.lines[1], 'B03 SC-012?state=default&role=clerk @320 anchor "toolbar" overflow by 46 px');
+  assert.strictEqual(browser.lines[2], 'browser: Chrome 158. not run: none');
+  assert.ok(fs.existsSync(path.join(w.control, 'measures.json')), 'the measured boxes are kept for the packets');
+  const json = await run(w, ['check', '--kit', '--json']);
+  assert.strictEqual(JSON.parse(json.lines[0]).ok, false);
+  w.ctx.uiDeps['ui-lint'] = null;
+  const none = await run(w, ['check', '--map']);
+  assert.strictEqual(none.code, 1, 'no lint module: the check is red, not green');
+  assert.match(none.lines[1], /not run: source rules: the lint module is not in this plugin copy/);
+});
+
+test('ui-command: check --files, --map and --flows', async (t) => {
+  const w = flowsGreen(world(t));
+  let asked = null;
+  w.ctx.uiDeps['ui-lint'].lintFiles = (ctx, files) => { asked = files; return { ok: true, problems: [] }; };
+  const files = await run(w, ['check', '--files', 'docs/inv/ui/screens/SC-014-invoice-edit.html,screens/SC-012-invoice-list.html']);
+  assert.strictEqual(files.code, 0);
+  assert.deepStrictEqual(asked, ['screens/SC-014-invoice-edit.html', 'screens/SC-012-invoice-list.html']);
+  assert.match(files.lines[0], /^ui check --files: GREEN {2}0 problems \(3 cells/);
+  assert.strictEqual((await run(w, ['check', '--map'])).code, 0);
+  assert.strictEqual((await run(w, ['check', '--flows'])).code, 0);
+  assert.strictEqual(store.lastEvent(w.ctx, 'ui.checked').data.hash, w.hash('ui-flows'));
+  w.repo.write(UI + 'kit/components/button.css', '.kit-button { color: var(--color-text); }\n');
+  const red = await run(w, ['check', '--flows']);
+  assert.strictEqual(red.code, 1, red.lines.join(' / '));
+  assert.ok(red.lines.includes('an approved kit file changed. New parts belong in kit/additions/. To change the approved kit the user types: /forge:change "<what>".'), red.lines.join(' / '));
+  w.setMap((map) => { map.flows.pop(); });
+  assert.ok((await run(w, ['check', '--map'])).lines.includes('map cut since ui-kit: flow FL-002 removed'));
+});
+
+test('ui-command: shots and check --findings', async (t) => {
+  const w = world(t);
+  w.gen();
+  const shots = await run(w, ['shots']);
+  assert.strictEqual(shots.code, 0);
+  assert.strictEqual(shots.lines[0], 'ui shots: round 1, 1 packet, 3 cells, 0 pictures, canary on');
+  assert.strictEqual(shots.lines[1], 'packet-1 flow FL-001 FL-002 (3 cells)  docs/inv/ui/review/round-1/packet-1');
+  assert.strictEqual(shots.lines[shots.lines.length - 1], 'ui shots: no browser. Packets hold baked HTML only; reviewers cannot judge the look.');
+  assert.deepStrictEqual(store.lastEvent(w.ctx, 'ui.shot').data, { round: 1, packets: 1, cells: 3, canary: true });
+  assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(w.control, 'rounds', '1', 'rank.json'), 'utf8'))), ['X', 'Y', 'Z']);
+  assert.deepStrictEqual((await run(w, ['check', '--findings', '4'])).lines, ['ui check --findings: no packet folder for round 4. Run: forgectl ui shots']);
+  fs.writeFileSync(path.join(w.ui, 'review', 'round-1', 'findings-review-1.txt'), 'major | SC-012?state=default&role=clerk#title @375 | none | The title wraps to 3 lines | Shorten it\n');
+  const checked = await run(w, ['check', '--findings', '1']);
+  assert.strictEqual(checked.code, 1);
+  assert.strictEqual(checked.lines[0], 'ui check --findings: round 1, raised 1, kept 1, dropped 0');
+  assert.strictEqual(checked.lines[checked.lines.length - 1], 'ui check --findings: packet 1 missed both seeded defects. Start a fresh forge:ui-reviewer on the same packet.');
+  assert.deepStrictEqual(store.lastEvent(w.ctx, 'ui.findings-checked').data, { round: 1, raised: 1, kept: 1, dropped: 0, canaryMissed: 1 });
+  const url = await run(w, ['shots', '--url', 'http://localhost:5000/invoices']);
+  assert.deepStrictEqual(url, { code: 1, lines: ['ui shots: not run: the probe module is not in this plugin copy'] });
+});
+
+test('ui-command: page', async (t) => {
+  const w = world(t);
+  w.gen();
+  assert.deepStrictEqual(await run(w, ['page']), { code: 1, lines: ['ui page: not run: the review page module is not in this plugin copy. Use: forgectl ui page --text'] });
+  const text = await run(w, ['page', '--text']);
+  assert.strictEqual(text.code, 0);
+  assert.strictEqual(text.lines[0], 'ui page --text: gate ui-kit, round 1, 3 cells, must look 2');
+  assert.strictEqual(text.lines[1], 'must look: SC-012?state=default&role=clerk  docs/inv/ui/screens/SC-012-invoice-list.html');
+  assert.deepStrictEqual((await run(w, ['page', '--stop'])).lines, ['ui page: no review server is recorded']);
+  w.ctx.uiDeps['ui-page'] = { build: async () => ({ file: path.join(w.ui, 'review', 'index.html'), cells: 3, mustLook: ['SC-012?state=default&role=clerk'], changed: 0 }), serve: async () => ({ url: 'http://127.0.0.1:47811/?t=0123' }) };
+  const first = await run(w, ['page']);
+  assert.strictEqual(first.lines[0], 'ui page: round 1 of gate ui-kit, 3 cells, must look 1');
+  assert.match(first.lines[1], /^open: http:\/\/127\.0\.0\.1:47811\/\?t=0123 /);
+  assert.match(first.lines[2], /^fallback: file:\/\/\/.+\/docs\/inv\/ui\/review\/index\.html {2}\(feedback by "Copy feedback"\)$/);
+  assert.strictEqual(first.lines[3], 'The page waits for you. Send your comments on the page, then tell Claude "sent".');
+  const manifest = JSON.parse(fs.readFileSync(path.join(w.control, 'rounds', '1', 'manifest.json'), 'utf8'));
+  assert.strictEqual(manifest.gate, 'ui-kit');
+  assert.strictEqual(manifest.cells, 3);
+  assert.ok(fs.existsSync(path.join(w.control, 'rounds', '1', 'files', 'kit', 'components', 'button.css')), 'the presented sources are copied');
+  assert.strictEqual(store.events(w.ctx, { type: 'ui.round-opened' }).length, 1);
+  await run(w, ['page']);
+  assert.strictEqual(store.events(w.ctx, { type: 'ui.round-opened' }).length, 1, 'an unchanged set opens no new round');
+  w.repo.write(UI + 'kit/components/button.css', '.kit-button { color: var(--color-text); }\n');
+  const second = await run(w, ['page']);
+  assert.strictEqual(second.lines[0], 'ui page: round 2 of gate ui-kit, 3 cells, must look 1, changed since round 1: 3');
+  assert.strictEqual(store.lastEvent(w.ctx, 'ui.round-opened').data.round, 2);
+  assert.strictEqual(store.control(w.ctx).extra.ui.round, 2);
+  w.ctx.uiDeps['ui-page'].serve = async () => { throw new Error('EPERM: bind'); };
+  const blocked = await run(w, ['page']);
+  assert.strictEqual(blocked.code, 0);
+  assert.strictEqual(blocked.lines[1], 'ui page: cannot bind a loopback port (EPERM: bind). Use the file link below; doctor prints the sandbox lines.');
+});
+
+test('ui-command: feedback', async (t) => {
+  const w = world(t);
+  w.gen();
+  assert.deepStrictEqual((await run(w, ['feedback', 'import'])).lines, ['ui feedback import: the page has no sent comments yet. Ask the user to press Send, or save the pasted block as docs/inv/ui/review/inbox.txt.']);
+  w.sent([{ n: 1, cell: 'SC-014?state=default', anchor: 'total', kind: 'content', weight: 'must', text: 'Total must show the currency' }]);
+  const imported = await run(w, ['feedback', 'import']);
+  assert.strictEqual(imported.lines[0], 'ui feedback import: 1 comment of round 1 (1 must), via page');
+  assert.strictEqual(imported.lines[1], 'FD-001 must SC-014?state=default#total "Total must show the currency"');
+  assert.match((await run(w, ['feedback', 'list'])).lines[1], /^FD-001 must SC-014\?state=default#total "Total must show the currency" {2}docs\/inv\/ui\/screens\/SC-014-invoice-edit\.html\?state=default$/);
+  const open = await run(w, ['feedback', 'verify']);
+  assert.strictEqual(open.code, 1, 'exit 1 while a must comment is open');
+  assert.deepStrictEqual(open.lines, [
+    'ui feedback verify: 1 comment of round 1',
+    'fixed 0 (cell hash changed, 0 asserts pass)   open 1   question answered 0   withdrawn 0',
+    'open: FD-001 must SC-014?state=default#total "Total must show the currency"  cell did not change',
+  ]);
+  assert.deepStrictEqual(await run(w, ['feedback', 'withdraw', 'FD-031', '--reason', 'the user said so']), { code: 1, lines: ['ui feedback withdraw: FD-031 is not a user comment.'], refused: true });
+  assert.deepStrictEqual(await run(w, ['feedback', 'revert', 'SC-014?state=default']), { code: 1, lines: ['ui feedback revert: no round copy holds SC-014?state=default.'], refused: true });
+  w.repo.write(UI + 'screens/SC-014-invoice-edit.html', fs.readFileSync(path.join(w.ui, 'screens', 'SC-014-invoice-edit.html'), 'utf8').replace('119.00', '119.00 EUR'));
+  const fixed = await run(w, ['feedback', 'verify']);
+  assert.strictEqual(fixed.code, 0);
+  assert.strictEqual(fixed.lines[1], 'fixed 1 (cell hash changed, 0 asserts pass)   open 0   question answered 0   withdrawn 0');
+  assert.deepStrictEqual((await run(w, ['feedback', 'cards'])).lines, ['ui feedback cards: 1 card for the next round', 'comment FD-001 fixed: SC-014?state=default "Total must show the currency"']);
+  assert.strictEqual(feedback.openMust(w.ctx), 0);
+});

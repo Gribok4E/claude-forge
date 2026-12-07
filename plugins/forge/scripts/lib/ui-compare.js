@@ -198,7 +198,7 @@ function compare(approved, built, options) {
 }
 
 function groupKey(item) {
-  return [item.level, item.component, item.property, item.delta].join('\u0001');
+  return JSON.stringify([item.level, item.component, item.property, item.delta]);
 }
 
 /** Group differences by component + property + delta: [{ level, component, property, delta, count, cells, sample, accepted }]. */
@@ -298,6 +298,13 @@ async function capture(session, url, width) {
   print.tabOrder = (await probe.tabWalk(session, print.anchors.length)).order;
   await session.evaluate('document.activeElement && document.activeElement.blur && document.activeElement.blur()');
   return print;
+}
+
+async function shot(session, file) {
+  const picture = await session.call('Page.captureScreenshot', { format: 'png' });
+  if (!picture || !picture.data) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, Buffer.from(picture.data, 'base64'));
 }
 
 function builtUrl(baseUrl, cell) {
@@ -422,6 +429,7 @@ async function sabotagePages(session, pairs, options) {
 /**
  * Compare built cells with the approved cells in one browser and write `evidence/parity-<tree>.json`.
  * Returns the record. Cells are skipped only when the code tree and the cell hash equal the last green record.
+ * `shotsDir` (for example `review/built`) gets one picture of each built cell for `ui page --built`.
  * Without a browser it returns { verdict: 'not-run', notRun } and writes nothing.
  * Throws EUILOOPBACK for a base URL that is not loopback.
  */
@@ -454,6 +462,7 @@ async function compareBuilt(ctx, opts) {
       for (const width of widths) {
         const approved = await capture(session, probe.cellUrl(uiDir, cell, options), width);
         const built = await capture(session, url, width);
+        if (options.shotsDir) await shot(session, path.join(options.shotsDir, probe.shotName(cell.id, width)));
         pairs.push({ approved, built, builtUrl: url, width });
         for (const item of compare(approved, built, options)) differences.push(Object.assign({ cell: cell.id, width }, item));
       }
