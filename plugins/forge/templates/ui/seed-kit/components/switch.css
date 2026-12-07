@@ -1,0 +1,23 @@
+.kit-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--size-target);
+  font-family: var(--type-body-font-family);
+  font-size: var(--type-body-font-size);
+  font-weight: var(--type-body-font-weight);
+  line-height: var(--type-body-line-height);
+}
+.kit-switch__input {
+  inline-size: var(--size-icon);
+  block-size: var(--size-icon);
+  accent-color: var(--color-accent);
+}
+.kit-switch__input:focus-visible,
+.kit-switch__input.kit-is-focus {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
+}
+.kit-switch__input:disabled {
+  opacity: var(--opacity-disabled);
+}

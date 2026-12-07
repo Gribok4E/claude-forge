@@ -79,10 +79,8 @@ test('the limit works inside the role module of the gate hook', (t) => {
   assert.ok(limit.allow[0].replace(/\\/g, '/').endsWith('/tests/attack'));
 });
 
-test('checkCommand: the two roles run no shell command', () => {
-  assert.strictEqual(attack.checkCommand('ls', { agentType: 'forge:attacker' }).ok, false);
-  assert.match(attack.checkCommand('forgectl status', { role: 'saboteur' }).reason, /^forge: the saboteur has no shell/);
-  assert.deepStrictEqual(attack.checkCommand('ls', { agentType: 'forge:builder' }), { ok: true });
+test('the module has no shell check: the shell hook denies every command of the two roles by itself', () => {
+  assert.strictEqual(attack.checkCommand, undefined);
 });
 
 test('isLocalHost: loopback and single-label names only', () => {

@@ -34,7 +34,7 @@ const CATEGORY_TAGS = new Map(CATEGORIES.map((item) => [item.id, item.tags]));
 // #region Text
 
 function linesOf(text) {
-  return String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+  return String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
 }
 
 function isComment(line) {

@@ -1,0 +1,633 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const loop = require('./fixtures/05b-task-loop/loop');
+const taskloop = require('../scripts/lib/taskloop');
+const evidence = require('../scripts/lib/evidence');
+const store = require('../scripts/lib/store');
+
+const home = loop.isolateHome();
+const toys = [];
+test.after(() => {
+  for (const toy of toys) toy.cleanup();
+  fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+});
+
+const CASES_2 = 'AC-001.1 stores the value | src/value.txt | new\nAC_001_2 refuses an empty text | src/refuse.txt | yes\n';
+
+function make(options) {
+  const toy = loop.makeLoop(options);
+  toys.push(toy);
+  return toy;
+}
+
+/** A toy where T-001 is done and T-002 is started. */
+async function startedSecond(options) {
+  const toy = make(options);
+  taskloop.start(toy.ctx, 'T-001');
+  toy.write('src/contracts/store.txt', 'contract\n');
+  await taskloop.green(toy.ctx, 'T-001');
+  toy.commit('T-001 contracts');
+  loop.heldFixture(toy.ctx, 1);
+  taskloop.start(toy.ctx, 'T-002');
+  return toy;
+}
+
+/** A toy where T-002 has its red record. */
+async function redSecond(options) {
+  const toy = await startedSecond(options);
+  toy.write('tests/value.cases', CASES_2);
+  await taskloop.red(toy.ctx, 'T-002');
+  return toy;
+}
+
+function writeCode(toy) {
+  toy.write('src/value.txt', 'new\n');
+  toy.write('src/refuse.txt', 'yes\n');
+}
+
+async function message(fn) {
+  const err = await loop.refusalOf(fn);
+  assert.ok(err, 'the call must be refused');
+  assert.ok(['EREFUSED', 'ENOTASK', 'ENOPLAN'].includes(err.code), `${err.code}: ${err.stack}`);
+  return err.message;
+}
+
+function typesOf(ctx) {
+  return store.events(ctx, { type: taskloop.EVENT_TYPES }).map((event) => event.type);
+}
+
+test('globMatch: **, *, ?, a trailing slash, no case, a bare name', () => {
+  assert.ok(taskloop.globMatch('src/Api/Invoice.cs', ['src/**']));
+  assert.ok(taskloop.globMatch('src/api/invoice.cs', ['SRC/API/*.CS']));
+  assert.ok(taskloop.globMatch('src/a/b/c.txt', ['src/']));
+  assert.ok(taskloop.globMatch('a/b/x1.txt', ['a/b/x?.txt']));
+  assert.ok(taskloop.globMatch('deep/down/README.md', ['README.md']));
+  assert.ok(!taskloop.globMatch('src/a/b.cs', ['src/*.cs']));
+  assert.ok(!taskloop.globMatch('lib/a.cs', ['src/**']));
+  assert.ok(!taskloop.globMatch('src/a.cs', []));
+});
+
+test('testFiles: the globs of the card, else the default list', () => {
+  const changed = ['src/a.cs', 'spec/a_check.rb', 'tests/Api/InvoiceTests.cs', 'web/src/a.test.ts', 'tools/test_a.py'];
+  assert.deepStrictEqual(taskloop.testFiles({ tests: 'the totals of an invoice' }, changed), ['tests/Api/InvoiceTests.cs', 'web/src/a.test.ts', 'tools/test_a.py']);
+  assert.deepStrictEqual(taskloop.testFiles({ tests: 'write `spec/**` first.' }, changed), ['spec/a_check.rb']);
+  assert.deepStrictEqual(taskloop.testFiles({ tests: null }, ['src/a.cs']), []);
+});
+
+test('fold: states, frozen entries, the failure count, retry, reopen and stale', () => {
+  const e = (type, data, head) => ({ type, data, head: head || 'h1' });
+  const events = [
+    e('task.started', { task: 'T-001', milestone: 1, enabling: false, checkout: '.', tests: { 'Tests/Held.cs': 'h-held' } }),
+    e('task.red', { task: 'T-001', run: 'r-0001', failed: ['a'], tests: { 'tests/New.cs': 'h-new', 'Tests/Held.cs': 'h-held' } }),
+  ];
+  let st = taskloop.fold(events);
+  assert.strictEqual(st.tasks['T-001'].state, 'red');
+  assert.strictEqual(st.tasks['T-001'].head, 'h1');
+  assert.deepStrictEqual(Object.keys(st.frozen).sort(), ['tests/held.cs', 'tests/new.cs']);
+  assert.strictEqual(st.frozen['tests/held.cs'].kind, 'held');
+  assert.strictEqual(st.frozen['tests/new.cs'].kind, 'task');
+  assert.strictEqual(st.frozen['tests/held.cs'].path, 'Tests/Held.cs');
+
+  const fails = (n) => Array.from({ length: n }, () => e('task.green', { task: 'T-001', verdict: 'fail', ok: false }));
+  st = taskloop.fold(events.concat(fails(2)));
+  assert.deepStrictEqual([st.tasks['T-001'].state, st.tasks['T-001'].fails], ['red', 2]);
+  st = taskloop.fold(events.concat(fails(3)));
+  assert.deepStrictEqual([st.tasks['T-001'].state, st.tasks['T-001'].fails], ['stopped', 3]);
+  st = taskloop.fold(events.concat(fails(3), [e('task.retried', { task: 'T-001', decision: 'D-001' })]));
+  assert.deepStrictEqual([st.tasks['T-001'].state, st.tasks['T-001'].fails, st.tasks['T-001'].retries], ['red', 0, 1]);
+
+  const green = events.concat([e('task.green', { task: 'T-001', verdict: 'pass', ok: true, tree: 't1', run: 'r-0002' })]);
+  st = taskloop.fold(green);
+  assert.strictEqual(st.tasks['T-001'].state, 'green');
+  assert.deepStrictEqual(Object.keys(st.frozen), ['tests/held.cs'], 'new test files are released after green, held tests stay');
+  st = taskloop.fold(green.concat([e('task.committed', { task: 'T-001', commit: 'abc1234', tree: 't1' })]));
+  assert.deepStrictEqual([st.tasks['T-001'].state, st.tasks['T-001'].commit], ['done', 'abc1234']);
+  st = taskloop.fold(green.concat([e('task.committed', { task: 'T-001', commit: 'abc1234' }), e('evidence.staled', { tasks: ['T-001'], milestones: [], reason: 'change' })]));
+  assert.deepStrictEqual([st.tasks['T-001'].state, st.tasks['T-001'].stale], ['todo', true]);
+
+  st = taskloop.fold(events.concat([e('test.reopened', { task: 'T-001', file: 'Tests/Held.cs', kind: 'held', reason: 'the spec says 422' })]));
+  assert.strictEqual(st.tasks['T-001'].state, 'started');
+  assert.deepStrictEqual(Object.keys(st.frozen), ['tests/new.cs']);
+  assert.deepStrictEqual(st.reopened.map((item) => [item.file, item.milestone]), [['Tests/Held.cs', 1]]);
+
+  st = taskloop.fold([e('acceptance.held', { milestone: 2, files: [{ path: 'a' }] }), e('rework.started', { milestone: 2 }), e('rework.started', { milestone: 2 })]);
+  assert.deepStrictEqual(st.held, { 2: [{ path: 'a' }] });
+  assert.deepStrictEqual(st.reworks, { 2: 2 });
+  assert.deepStrictEqual(taskloop.fold([]), { tasks: {}, frozen: {}, held: {}, reopened: [], reworks: {} });
+});
+
+test('taskloop: full cycle (start, red, green, commit settle, next start)', async () => {
+  const toy = make();
+  const { ctx } = toy;
+  assert.strictEqual(taskloop.nextStep(ctx).line, 'Next task: forgectl task start T-001 (M1, 0 of 3 done)');
+  const started = taskloop.start(ctx, 'T-001');
+  assert.match(started.lines[0], /^T-001 started \(base [0-9a-f]{7}\)$/);
+  assert.ok(started.lines.includes('enabling: T-002 (no red record is needed)'));
+  assert.strictEqual(started.lines[started.lines.length - 1], 'next: write the code, then: forgectl task green T-001');
+  assert.strictEqual(taskloop.resumeLine(ctx), 'Task T-001 is started (0 failed runs). Next: forgectl task green T-001');
+  toy.write('src/contracts/store.txt', 'contract\n');
+  const first = await taskloop.green(ctx, 'T-001');
+  assert.match(first.lines[0], /^T-001 green \(run r-0001, \d+ s\) {3}total 1, passed 1$/);
+  assert.match(taskloop.resumeLine(ctx), /^Task T-001 is green .*Next: commit \(subject starts with "T-001"\)$/);
+  toy.commit('T-001 contracts');
+
+  assert.strictEqual(taskloop.nextStep(ctx).line, 'Task T-001 is green (0 failed runs). Next: commit (subject starts with "T-001").');
+  assert.match(await message(() => taskloop.start(ctx, 'T-002')), /^M1 has no held acceptance tests\. Run the test author first: forgectl guide build$/);
+  assert.strictEqual(taskloop.state(ctx).tasks['T-001'].state, 'done', 'the commit of T-001 was settled by the refused start');
+  assert.strictEqual(taskloop.nextStep(ctx).line, 'M1 has no held acceptance tests. Next: forgectl brief test-author --part M1');
+  loop.heldFixture(ctx, 1);
+  const second = taskloop.start(ctx, 'T-002');
+  assert.strictEqual(second.lines[second.lines.length - 1], 'next: write the failing test, then: forgectl task red T-002');
+  assert.strictEqual(taskloop.resumeLine(ctx), 'Task T-002 is started (0 failed runs). Next: forgectl task red T-002');
+
+  toy.write('tests/value.cases', CASES_2);
+  const red = await taskloop.red(ctx, 'T-002');
+  assert.match(red.lines[0], /^T-002 red \(run r-0002, \d+ s\)$/);
+  assert.deepStrictEqual(red.lines.slice(1, 5), [
+    'failing: 2 new, 0 known   total 3',
+    '  toy :: AC-001.1 stores the value',
+    '  toy :: AC_001_2 refuses an empty text',
+    'frozen: 1 test files (0 held, 1 new)',
+  ]);
+  assert.strictEqual(red.lines[red.lines.length - 1], 'log: .git/forge/toy/evidence/r-0002.log');
+  const redEvent = store.lastEvent(ctx, 'task.red');
+  assert.deepStrictEqual(Object.keys(redEvent.data.tests), ['tests/value.cases']);
+  assert.match(redEvent.data.tests['tests/value.cases'], /^sha256:[0-9a-f]{64}$/);
+  assert.deepStrictEqual(redEvent.data.acs, ['AC-001.1', 'AC-001.2']);
+  assert.deepStrictEqual(store.gateView(toy.top).frozen, redEvent.data.tests, 'the gate hook sees the frozen test');
+  assert.strictEqual(evidence.read(ctx, 'r-0002').kind, 'task-red');
+
+  writeCode(toy);
+  const green = await taskloop.green(ctx, 'T-002');
+  assert.match(green.lines[0], /^T-002 green \(run r-0003, \d+ s\) {3}total 3, passed 3$/);
+  assert.strictEqual(green.lines[1], 'scope: 3 files, all in the card');
+  assert.strictEqual(green.lines[2], 'next: commit (one commit, subject starts with "T-002"), then: forgectl task start T-003');
+  const greenEvent = store.lastEvent(ctx, 'task.green');
+  assert.deepStrictEqual(
+    [greenEvent.data.verdict, greenEvent.data.ok, greenEvent.data.redRun, greenEvent.data.attempt, greenEvent.data.run],
+    ['pass', true, 'r-0002', 1, 'r-0003'],
+  );
+  assert.strictEqual(greenEvent.data.tree, ctx.live.tree());
+  const record = evidence.read(ctx, 'r-0003');
+  assert.deepStrictEqual([record.kind, record.status, record.finished, record.task, record.milestone], ['task-green', 'green', true, 'T-002', 1]);
+  assert.deepStrictEqual(Object.keys(record.ids).sort(), ['AC-001.1', 'AC-001.2']);
+  assert.strictEqual(store.evidenceState(ctx, { task: 'T-002' }), 'fresh');
+
+  const commit = toy.commit('T-002 store the value');
+  const third = taskloop.start(ctx, 'T-003');
+  assert.match(third.lines[0], /^T-003 started/);
+  const st = taskloop.state(ctx);
+  assert.deepStrictEqual([st.tasks['T-002'].state, st.tasks['T-002'].commit], ['done', commit.slice(0, 7)]);
+  assert.strictEqual(st.tasks['T-003'].head, commit);
+  assert.deepStrictEqual(st.frozen, {}, 'the test files of a green task are released');
+  assert.deepStrictEqual(typesOf(ctx), [
+    'task.started', 'task.green', 'task.committed', 'acceptance.held', 'task.started', 'task.red', 'task.green', 'task.committed', 'task.started',
+  ]);
+  assert.match(await message(() => taskloop.start(ctx, 'T-002')), /^T-002 is done \(commit [0-9a-f]{7}\)$/);
+  assert.deepStrictEqual(taskloop.range(ctx, 'task', 'T-003'), { from: commit, to: null, milestone: 1 });
+  assert.strictEqual(taskloop.milestoneBase(ctx, 'M1'), st.tasks['T-001'].head);
+  assert.deepStrictEqual(taskloop.range(ctx, 'milestone', 1), { from: st.tasks['T-001'].head, to: commit, milestone: 1 });
+});
+
+test('taskloop: green re-checks that every red test passes now', async () => {
+  const toy = await redSecond();
+  writeCode(toy);
+  const file = path.join(toy.ctx.feature.paths.evidence, 'r-0002.json');
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepStrictEqual(record.redFailed, ['toy :: AC-001.1 stores the value', 'toy :: AC_001_2 refuses an empty text']);
+  record.redFailed.push('toy :: AC-001.2 a test that was renamed');
+  fs.writeFileSync(file, JSON.stringify(record));
+  assert.strictEqual(
+    await message(() => taskloop.green(toy.ctx, 'T-002')),
+    'red tests that do not pass now: toy :: AC-001.2 a test that was renamed',
+  );
+  assert.strictEqual(taskloop.state(toy.ctx).tasks['T-002'].state, 'red');
+});
+
+test('taskloop: held tests are copied and frozen at start', async () => {
+  const toy = make();
+  const { ctx } = toy;
+  taskloop.start(ctx, 'T-001');
+  toy.write('src/contracts/store.txt', 'contract\n');
+  await taskloop.green(ctx, 'T-001');
+  toy.commit('T-001 contracts');
+  const author = loop.addWorktree(toy);
+  fs.mkdirSync(path.join(author, 'tests', 'held'), { recursive: true });
+  fs.writeFileSync(path.join(author, 'tests', 'held', 'accept.cases'), CASES_2 + 'AC-001.3 reads the value | src/read/out.txt | new\n');
+  const held = await taskloop.hold(ctx, 'M1', author);
+  assert.match(held.lines[0], /^M1 held: 1 test files \(run r-0002, \d+ s\)$/);
+  assert.ok(held.lines.includes('  tests/held/accept.cases -> T-002'));
+  assert.ok(held.lines.includes('next: forgectl task start T-002'));
+  const index = JSON.parse(fs.readFileSync(path.join(ctx.feature.paths.held, 'index.json'), 'utf8'));
+  assert.deepStrictEqual(index.files.map((item) => [item.milestone, item.path, item.task, item.acs]), [[1, 'tests/held/accept.cases', 'T-002', ['AC-001.1', 'AC-001.2']]]);
+  assert.ok(fs.existsSync(path.join(ctx.feature.paths.held, 'M1', 'tests', 'held', 'accept.cases')));
+  const event = store.lastEvent(ctx, 'acceptance.held');
+  assert.deepStrictEqual([event.data.milestone, event.data.run, event.data.files.length, event.data.neverRed], [1, 'r-0002', 1, []]);
+  assert.strictEqual(evidence.read(ctx, 'r-0002').kind, 'held-red');
+
+  assert.ok(!fs.existsSync(path.join(toy.top, 'tests', 'held', 'accept.cases')));
+  const started = taskloop.start(ctx, 'T-002');
+  assert.ok(started.lines.includes('held tests copied and frozen: tests/held/accept.cases'));
+  const copy = path.join(toy.top, 'tests', 'held', 'accept.cases');
+  assert.strictEqual(fs.readFileSync(copy, 'utf8'), fs.readFileSync(path.join(author, 'tests', 'held', 'accept.cases'), 'utf8'));
+  const st = taskloop.state(ctx);
+  assert.deepStrictEqual(st.frozen['tests/held/accept.cases'], { task: 'T-002', sha256: index.files[0].hash, kind: 'held', path: 'tests/held/accept.cases' });
+  const view = store.gateView(toy.top);
+  assert.deepStrictEqual(view.frozen, { 'tests/held/accept.cases': index.files[0].hash });
+  const denied = taskloop.isFrozen(view.control, copy, toy.top);
+  assert.strictEqual(denied.task, 'T-002');
+  assert.strictEqual(denied.message, 'forge: tests/held/accept.cases is a frozen test of T-002. Change the code, not the test. If the test is wrong: forgectl task reopen-test tests/held/accept.cases --reason "<why>"');
+  assert.strictEqual(taskloop.isFrozen(view.control, path.join(toy.top, 'src', 'value.txt'), toy.top), null);
+
+  const red = await taskloop.red(ctx, 'T-002');
+  assert.ok(red.lines.includes('frozen: 1 test files (1 held, 0 new)'));
+  fs.appendFileSync(copy, 'AC-001.1 extra | src/value.txt | other\n');
+  writeCode(toy);
+  assert.match(await message(() => taskloop.green(ctx, 'T-002')), /^frozen test changed: tests\/held\/accept\.cases\. Restore it, or run: forgectl task reopen-test /);
+});
+
+test('taskloop: a held test never overwrites a file with other content', async () => {
+  const toy = make();
+  const { ctx } = toy;
+  fs.mkdirSync(path.join(ctx.feature.paths.held, 'M1', 'tests'), { recursive: true });
+  fs.writeFileSync(path.join(ctx.feature.paths.held, 'M1', 'tests', 'base.cases'), 'other content\n');
+  fs.writeFileSync(path.join(ctx.feature.paths.held, 'index.json'), JSON.stringify({ files: [{ milestone: 1, path: 'tests/base.cases', hash: 'sha256:00', task: 'T-001', acs: [] }] }));
+  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-001')), 'held test would overwrite tests/base.cases: the file exists with other content');
+  assert.deepStrictEqual(typesOf(ctx), []);
+});
+
+test('taskloop: red without a failing test, without an AC test, without results is refused', async () => {
+  const toy = await startedSecond();
+  const { ctx } = toy;
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-003')), 'T-003 is not started');
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-009')), 'unknown task T-009');
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'T-002 has no test files. Write the failing test first.');
+
+  toy.write('tests/value.cases', 'AC-001.1 stores the value | src/base.txt | ok\nAC-001.2 refuses an empty text | src/base.txt | ok\n');
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'no test failed: a test must fail before the code exists');
+
+  toy.write('tests/value.cases', 'AC-001.1 stores the value | src/value.txt | new\nRefuses an empty text | src/refuse.txt | yes\n');
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'no failing test for: AC-001.2');
+
+  toy.write('tests/value.cases', CASES_2);
+  const text = await loop.withMode('noresults', () => message(() => taskloop.red(ctx, 'T-002')));
+  assert.match(text, /^the run wrote no test results: this is not a red test run\. log: \.git\/forge\/toy\/evidence\/r-\d{4}\.log$/);
+
+  assert.strictEqual(taskloop.state(ctx).tasks['T-002'].state, 'started');
+  assert.deepStrictEqual(store.events(ctx, { type: 'task.red' }), []);
+  assert.strictEqual(await message(() => taskloop.green(ctx, 'T-002')), 'T-002 has no red record. Run: forgectl task red T-002');
+});
+
+test('taskloop: frozen test edited, file outside the card, tree change during the run', async () => {
+  const toy = await redSecond();
+  const { ctx } = toy;
+  writeCode(toy);
+
+  fs.appendFileSync(path.join(toy.top, 'tests', 'value.cases'), 'One more | src/base.txt | ok\n');
+  assert.strictEqual(
+    await message(() => taskloop.green(ctx, 'T-002')),
+    'frozen test changed: tests/value.cases. Restore it, or run: forgectl task reopen-test tests/value.cases --reason "<why>"',
+  );
+  toy.write('tests/value.cases', CASES_2);
+
+  toy.write('README.md', 'a formatter touched this file\n');
+  toy.write('lib/extra.txt', 'x\n');
+  assert.strictEqual(
+    await message(() => taskloop.green(ctx, 'T-002')),
+    'files outside the card: README.md, lib/extra.txt. Remove the change, or add the path to the card of T-002 in plan.md (card changes are listed at the gate).',
+  );
+  fs.rmSync(path.join(toy.top, 'README.md'));
+  fs.rmSync(path.join(toy.top, 'lib'), { recursive: true });
+
+  assert.strictEqual(await loop.withMode('mutate', () => message(() => taskloop.green(ctx, 'T-002'))), 'the code changed during the run. Run it again.');
+  const invalid = evidence.list(ctx, { kind: 'task-green' })[0];
+  assert.deepStrictEqual([invalid.status, invalid.finished, invalid.tree === invalid.treeEnd], ['invalid', true, false]);
+  assert.deepStrictEqual(store.events(ctx, { type: 'task.green', where: (event) => event.data.task === 'T-002' }), [], 'no refused check is a failed run');
+
+  const green = await taskloop.green(ctx, 'T-002');
+  assert.match(green.lines[0], /^T-002 green/);
+});
+
+test('taskloop: second failure prints the debug hint, third stops, retry needs a decision', async () => {
+  const toy = await redSecond();
+  const { ctx } = toy;
+  toy.write('src/value.txt', 'new\n');
+
+  const first = await message(() => taskloop.green(ctx, 'T-002'));
+  assert.match(first, /^T-002 red: 1 failed\. toy :: AC_001_2 refuses an empty text log: \.git\/forge\/toy\/evidence\/r-0003\.log$/);
+  assert.strictEqual(taskloop.nextStep(ctx).guide, 'build');
+  const second = await message(() => taskloop.green(toy.fresh(), 'T-002'));
+  assert.match(second, /^T-002 red: 1 failed\. .* Second failed run: read the debug guide: forgectl guide debug log: /);
+  assert.deepStrictEqual(taskloop.nextStep(toy.fresh()), {
+    guide: 'debug', line: 'Task T-002 is red (2 failed runs). Next: forgectl task green T-002. Read first: forgectl guide debug',
+  });
+  const third = await message(() => taskloop.green(toy.fresh(), 'T-002'));
+  assert.match(third, /^T-002 red: 1 failed\. .* STOP: three failed runs on T-002\. Ask the user\. After the answer: forgectl task retry T-002 --decision D-nnn log: /);
+
+  const later = toy.fresh();
+  assert.deepStrictEqual([taskloop.state(later).tasks['T-002'].state, taskloop.state(later).tasks['T-002'].fails], ['stopped', 3]);
+  assert.deepStrictEqual(store.events(later, { type: 'task.green', where: (event) => event.data.task === 'T-002' }).map((event) => [event.data.verdict, event.data.attempt, event.data.ok]), [
+    ['fail', 1, false], ['fail', 2, false], ['fail', 3, false],
+  ]);
+  toy.write('src/refuse.txt', 'yes\n');
+  const stop = 'STOP: three failed runs on T-002. Ask the user. After the answer: forgectl task retry T-002 --decision D-nnn';
+  assert.strictEqual(await message(() => taskloop.green(later, 'T-002')), stop, 'right code does not get past the stop');
+  assert.strictEqual(await message(() => taskloop.red(later, 'T-002')), stop);
+  assert.strictEqual(taskloop.resumeLine(later), 'Task T-002 is stopped (3 failed runs). Next: ask the user, then forgectl task retry T-002 --decision D-nnn');
+  assert.strictEqual(taskloop.commitCheck(later, ['src/value.txt']).ok, false);
+
+  assert.strictEqual(await message(() => taskloop.retry(later, 'T-001', 'D-001')), 'T-001 is not stopped');
+  assert.strictEqual(await message(() => taskloop.retry(later, 'T-002', 'D-009')), 'D-009 is not an answered decision in decisions.md');
+  assert.strictEqual(await message(() => taskloop.retry(later, 'T-002', 'D-002')), 'D-002 is not an answered decision in decisions.md', 'a default is not an answer of the user');
+  assert.strictEqual(await message(() => taskloop.retry(later, 'T-002', 'D-003')), 'D-003 is not an answered decision in decisions.md', 'an open decision');
+  const retried = taskloop.retry(later, 'T-002', 'D-001');
+  assert.strictEqual(retried.lines[1], 'next: forgectl task green T-002');
+  assert.deepStrictEqual(store.lastEvent(later, 'task.retried').data, { task: 'T-002', decision: 'D-001' });
+  assert.deepStrictEqual([taskloop.state(later).tasks['T-002'].state, taskloop.state(later).tasks['T-002'].fails], ['red', 0]);
+  const green = await taskloop.green(later, 'T-002');
+  assert.match(green.lines[0], /^T-002 green/);
+  assert.strictEqual(store.lastEvent(later, 'task.green').data.attempt, 1);
+});
+
+test('taskloop: a run that cannot start does not count, two in a row say STOP', async () => {
+  const toy = make({ taskLine: './missing-launcher check' });
+  const { ctx } = toy;
+  taskloop.start(ctx, 'T-001');
+  const first = await message(() => taskloop.green(ctx, 'T-001'));
+  assert.match(first, /^T-001 error: .*\. The run does not count\. Run it again\. log: /);
+  const second = await message(() => taskloop.green(ctx, 'T-001'));
+  assert.match(second, /^STOP: the environment fails twice\. Run \/forge:doctor and tell the user\. log: /);
+  assert.deepStrictEqual(store.events(ctx, { type: 'task.green' }), []);
+  assert.deepStrictEqual(evidence.list(ctx, { task: 'T-001' }).map((record) => record.status), ['error', 'error']);
+  assert.strictEqual(taskloop.state(ctx).tasks['T-001'].fails, 0);
+});
+
+test('taskloop: mixed, then flaky', async () => {
+  const toy = await redSecond();
+  const { ctx } = toy;
+  writeCode(toy);
+  const red = await loop.withMode('failfirst', () => message(() => taskloop.green(ctx, 'T-002')));
+  assert.match(red, /^T-002 red: 1 failed\. toy :: Base keeps working log: /);
+  const mixed = await message(() => taskloop.green(ctx, 'T-002'));
+  assert.strictEqual(mixed, 'T-002 mixed: 1 tests failed in r-0003 and pass now with no code change. Run it once more. Two passes in a row count as green with the mark "flaky".');
+  assert.strictEqual(evidence.read(ctx, 'r-0004').status, 'mixed');
+  assert.strictEqual(taskloop.state(ctx).tasks['T-002'].fails, 1, 'a mixed run is not a failed run and not a green one');
+  assert.strictEqual(taskloop.state(ctx).tasks['T-002'].state, 'red');
+  const green = await taskloop.green(ctx, 'T-002');
+  assert.ok(green.lines.includes('flaky: toy :: Base keeps working (listed at the gate)'));
+  assert.deepStrictEqual(store.lastEvent(ctx, 'task.green').data.flaky, ['toy :: Base keeps working']);
+  assert.deepStrictEqual(taskloop.state(ctx).tasks['T-002'].flaky, ['toy :: Base keeps working']);
+});
+
+test('taskloop: uncommitted code and a commit with other code are refused at the next start', async () => {
+  const toy = await redSecond();
+  const { ctx } = toy;
+  writeCode(toy);
+  await taskloop.green(ctx, 'T-002');
+
+  assert.strictEqual(
+    await message(() => taskloop.start(ctx, 'T-003')),
+    'uncommitted code: src/refuse.txt, src/value.txt, tests/value.cases. Commit the green task first.',
+  );
+  assert.deepStrictEqual(taskloop.settleCommit(ctx), { settled: null, problem: 'uncommitted code: src/refuse.txt, src/value.txt, tests/value.cases. Commit the green task first.' });
+
+  toy.write('src/value.txt', 'new and more\n');
+  toy.commit('T-002 store the value');
+  assert.strictEqual(
+    await message(() => taskloop.start(ctx, 'T-003')),
+    'the commit of T-002 does not hold the code that was green. Run: forgectl task green T-002',
+  );
+  assert.strictEqual(taskloop.state(ctx).tasks['T-002'].state, 'green');
+  assert.deepStrictEqual(store.events(ctx, { type: 'task.committed', where: (event) => event.data.task === 'T-002' }), []);
+
+  toy.write('src/value.txt', 'new\n');
+  toy.commit('T-002 fix');
+  toy.write('docs/toy/notes.md', 'a docs change does not count\n');
+  assert.deepStrictEqual(taskloop.settleCommit(ctx), { settled: 'T-002', problem: null });
+
+  toy.write('src/read/later.txt', 'not committed\n');
+  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-003')), 'uncommitted code: src/read/later.txt. Commit the green task first.');
+  assert.strictEqual(taskloop.state(ctx).tasks['T-003'], undefined);
+});
+
+test('taskloop: one open task per checkout, an incomplete card, no cards', async () => {
+  const toy = await startedSecond();
+  assert.strictEqual(await message(() => taskloop.start(toy.ctx, 'T-003')), 'task T-002 is open (started). Finish it first: forgectl task green T-002');
+  assert.strictEqual(await message(() => taskloop.start(toy.ctx, 'T-002')), 'task T-002 is open (started). Finish it first: forgectl task green T-002');
+  assert.strictEqual(await message(() => taskloop.start(toy.ctx, 'T-777')), 'unknown task T-777');
+
+  const stub = make({ cards: '### T-001 A stub\n- milestone: M1\n- covers: AC-001.1\n' });
+  assert.strictEqual(
+    await message(() => taskloop.start(stub.ctx, 'T-001')),
+    'the card of T-001 is not complete: no files; no tests (the tests to write first); size is not S, M or L; risk is not low or high; parallel-safe is not yes or no',
+  );
+  const none = make({ cards: '' });
+  assert.strictEqual(await message(() => taskloop.start(none.ctx, 'T-001')), 'the plan has no task cards');
+});
+
+test('taskloop: milestone N+1 is locked', async () => {
+  const toy = make();
+  const { ctx } = toy;
+  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-004')), 'T-004 belongs to M2. M1 is not approved. The user types: /forge:approve m1');
+  assert.deepStrictEqual(typesOf(ctx), []);
+  loop.approveMilestone(ctx, 1);
+  loop.heldFixture(ctx, 2);
+  const started = taskloop.start(ctx, 'T-004');
+  assert.match(started.lines[0], /^T-004 started/);
+  assert.strictEqual(store.lastEvent(ctx, 'task.started').data.milestone, 2);
+});
+
+test('task hold: only test files, must fail, must build', async () => {
+  const toy = make();
+  const { ctx } = toy;
+  assert.match(await message(() => taskloop.hold(ctx, 'M1', toy.top)), / is not a linked worktree of this repo$/);
+  assert.match(await message(() => taskloop.hold(ctx, 'M1', path.join(toy.repo.root, 'nowhere'))), / is not a linked worktree of this repo$/);
+
+  const author = loop.addWorktree(toy);
+  const put = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(author, rel)), { recursive: true });
+    fs.writeFileSync(path.join(author, rel), text);
+  };
+  put('tests/accept.cases', CASES_2 + 'AC-001.3 reads the value | src/read/out.txt | new\n');
+  put('src/product.txt', 'new\n');
+  assert.strictEqual(
+    await message(() => taskloop.hold(ctx, 'M1', author)),
+    'the test author changed files that are no test files of a card of M1: src/product.txt',
+  );
+  fs.rmSync(path.join(author, 'src', 'product.txt'));
+
+  put('tests/accept.cases', CASES_2);
+  assert.strictEqual(await message(() => taskloop.hold(ctx, 'M1', author)), 'no failing test for: AC-001.3');
+
+  put('tests/accept.cases', CASES_2 + 'AC-001.3 reads the value | src/read/out.txt | new\n');
+  const built = await loop.withMode('noresults', () => message(() => taskloop.hold(ctx, 'M1', author)));
+  assert.match(built, /^the run wrote no test results \(do the tests build\?\)\. log: /);
+
+  put('tests/base.cases', 'Base keeps working | src/base.txt | broken\n');
+  assert.strictEqual(await message(() => taskloop.hold(ctx, 'M1', author)), 'tests that passed before fail now: toy :: Base keeps working');
+  put('tests/base.cases', 'Base keeps working | src/base.txt | ok\n');
+  assert.ok(!fs.existsSync(path.join(ctx.feature.paths.held, 'index.json')), 'a refused hold stores nothing');
+  assert.deepStrictEqual(store.events(ctx, { type: 'acceptance.held' }), []);
+
+  put('tests/accept.cases', CASES_2 + 'AC-001.3 reads the value | src/read/out.txt | new\nAC-001.3 the base is there | src/base.txt | ok\n');
+  const held = await taskloop.hold(ctx, 'm1', author);
+  assert.ok(held.lines.some((line) => line === 'never red (shown at the gate): toy :: AC-001.3 the base is there'));
+  assert.deepStrictEqual(store.lastEvent(ctx, 'acceptance.held').data.neverRed, ['toy :: AC-001.3 the base is there']);
+  assert.deepStrictEqual(Object.keys(taskloop.state(ctx).held), ['1']);
+
+  toy.write('src/more.txt', 'a new commit on the feature branch\n');
+  toy.commit('more');
+  assert.match(
+    await message(() => taskloop.hold(ctx, 'M1', author)),
+    /^the worktree is at [0-9a-f]{7}, the feature branch is at [0-9a-f]{7}\. The test author must start with: forgectl wt sync [0-9a-f]{40}$/,
+  );
+});
+
+test('task reopen-test: not frozen, the reason, the open task goes back, the third one stops', async () => {
+  const toy = await redSecond();
+  const { ctx } = toy;
+  assert.strictEqual(await message(() => taskloop.reopenTest(ctx, 'tests/value.cases', { reason: 'short' })), '--reason is required (10 characters or more)');
+  assert.strictEqual(await message(() => taskloop.reopenTest(ctx, 'src/base.txt', { reason: 'the spec says 422, not 400' })), 'src/base.txt is not frozen');
+
+  const opened = taskloop.reopenTest(ctx, path.join(toy.top, 'tests', 'VALUE.cases'), { reason: 'the spec says 422, the test expects 400' });
+  assert.match(opened.lines[0], /^tests\/value\.cases is open again \(task test of T-002, reopened tests in M1: 1\)/);
+  assert.strictEqual(opened.lines[1], 'T-002 is back at "started". Change the test, then: forgectl task red T-002');
+  assert.deepStrictEqual(store.lastEvent(ctx, 'test.reopened').data, {
+    task: 'T-002', file: 'tests/value.cases', reason: 'the spec says 422, the test expects 400', kind: 'task', decision: null,
+  });
+  assert.strictEqual(taskloop.state(ctx).tasks['T-002'].state, 'started');
+  assert.deepStrictEqual(store.gateView(toy.top).frozen, {}, 'the gate hook lets the file go');
+  assert.strictEqual(await message(() => taskloop.green(ctx, 'T-002')), 'T-002 has no red record. Run: forgectl task red T-002');
+
+  await taskloop.red(ctx, 'T-002');
+  taskloop.reopenTest(ctx, 'tests/value.cases', { reason: 'the second reason is long enough' });
+  await taskloop.red(ctx, 'T-002');
+  const third = { reason: 'the third reason is long enough' };
+  assert.strictEqual(await message(() => taskloop.reopenTest(ctx, 'tests/value.cases', third)), 'STOP: third reopened test in M1. Ask the user. Then add: --decision D-nnn');
+  assert.strictEqual(await message(() => taskloop.reopenTest(ctx, 'tests/value.cases', Object.assign({ decision: 'D-002' }, third))), 'D-002 is not an answered decision in decisions.md');
+  taskloop.reopenTest(ctx, 'tests/value.cases', Object.assign({ decision: 'D-001' }, third));
+  assert.strictEqual(store.lastEvent(ctx, 'test.reopened').data.decision, 'D-001');
+  assert.strictEqual(taskloop.state(ctx).reopened.length, 3);
+});
+
+test('taskloop: the verify commands must be the approved ones', async () => {
+  const toy = await startedSecond();
+  toy.write('tests/value.cases', CASES_2);
+  const file = path.join(toy.top, 'docs', 'toy', 'plan.md');
+  const text = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, text.replace('task: ./dev check', 'task: ./dev check --fast'));
+  assert.strictEqual(await message(() => taskloop.red(toy.fresh(), 'T-002')), 'the verify commands changed after the plan approval: the user types /forge:change');
+  fs.writeFileSync(file, text.replace('- tests: tests/**\n- size: S', '- tests: tests/**, more/**\n- size: S'));
+  const red = await taskloop.red(toy.fresh(), 'T-002');
+  assert.match(red.lines[0], /^T-002 red/, 'a card may change below the marker');
+
+  const none = make({ plan: false });
+  assert.match(await message(() => taskloop.start(none.ctx, 'T-001')), /^docs\/toy\/plan\.md does not exist$/);
+});
+
+test('taskloop: tier S short tasks need a red record and no held tests', async () => {
+  const spec = `${loop.SPEC}\n## Plan\n\n### Coverage\n\n| covers | level | note |\n|---|---|---|\n| AC-001.1 | unit | |\n\n### Verify commands\n\n\`\`\`forge-verify\ntask: ./dev check\nmilestone: ./dev check\nfinal: ./dev check\nresults: out/**/*.xml junit\n\`\`\`\n\n### Tasks\n\n- [ ] T-001 Store the value (files: src/**, tests/**)\n`;
+  const toy = make({ plan: false, tier: 'S', docs: false });
+  const { ctx } = toy;
+  const rel = 'docs/toy/spec.md';
+  toy.write(rel, spec);
+  const copy = path.join(ctx.feature.paths.approved, 'spec', ...rel.split('/'));
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  fs.writeFileSync(copy, spec);
+  require('./helpers/store').approveFixture(ctx, 'spec', [rel]);
+  ctx.reload();
+  assert.strictEqual(taskloop.nextStep(ctx).line, 'Next task: forgectl task start T-001 (0 of 1 done)');
+  const started = taskloop.start(ctx, 'T-001');
+  assert.strictEqual(started.lines[started.lines.length - 1], 'next: write the failing test, then: forgectl task red T-001');
+  assert.strictEqual(store.lastEvent(ctx, 'task.started').data.milestone, null);
+  toy.write('tests/value.cases', 'AC-001.1 stores the value | src/value.txt | new\n');
+  await taskloop.red(ctx, 'T-001');
+  toy.write('src/value.txt', 'new\n');
+  const green = await taskloop.green(ctx, 'T-001');
+  assert.strictEqual(green.lines[2], 'next: commit (one commit, subject starts with "T-001")');
+  toy.commit('T-001 store the value');
+  assert.deepStrictEqual(taskloop.settleCommit(ctx), { settled: 'T-001', problem: null });
+  assert.deepStrictEqual(taskloop.nextStep(ctx), { guide: 'build', line: 'All tasks are done. Next: forgectl verify --final' });
+});
+
+test('hook helpers: commitCheck, builderStop, testAuthorMayWrite, nextStep at the end of a milestone', async () => {
+  const toy = make();
+  const { ctx } = toy;
+  assert.deepStrictEqual(taskloop.commitCheck(ctx, ['src/a.txt']), { ok: true, message: null }, 'no open task');
+  assert.strictEqual(taskloop.builderStop(ctx, toy.top), null);
+  assert.strictEqual(taskloop.resumeLine(ctx), null);
+
+  taskloop.start(ctx, 'T-001');
+  assert.deepStrictEqual(taskloop.commitCheck(ctx, ['src/contracts/a.txt']), {
+    ok: false, message: 'forge: T-001 is started. Only green code is committed. Run: forgectl task green T-001',
+  });
+  assert.deepStrictEqual(taskloop.commitCheck(ctx, ['docs/toy/plan.md', 'docs/toy/spec.md']), { ok: true, message: null });
+  assert.deepStrictEqual(taskloop.builderStop(ctx, toy.top), {
+    task: 'T-001', message: 'forge: T-001 has no green record. Run forgectl task green T-001 and commit, or report why you stop.',
+  });
+  assert.strictEqual(taskloop.builderStop(ctx, path.join(toy.repo.root, 'elsewhere')), null, 'another checkout has no open task');
+  toy.write('src/contracts/store.txt', 'contract\n');
+  await taskloop.green(ctx, 'T-001');
+  assert.deepStrictEqual(taskloop.commitCheck(ctx, ['src/contracts/store.txt']), { ok: true, message: null });
+  assert.strictEqual(taskloop.builderStop(ctx, toy.top), null);
+
+  assert.strictEqual(taskloop.testAuthorMayWrite(ctx, path.join(toy.top, 'tests', 'new', 'accept.cases')), true);
+  assert.strictEqual(taskloop.testAuthorMayWrite(ctx, path.join(toy.top, 'src', 'value.txt')), false);
+  assert.strictEqual(taskloop.testAuthorMayWrite(ctx, path.join(toy.top, 'docs', 'toy', 'tests', 'a.cases')), false);
+  assert.strictEqual(taskloop.testAuthorMayWrite(ctx, path.join(toy.repo.root, 'outside', 'tests', 'a.cases')), false);
+  const author = loop.addWorktree(toy);
+  assert.strictEqual(taskloop.testAuthorMayWrite(ctx, path.join(author, 'tests', 'accept.cases')), true);
+  assert.strictEqual(taskloop.testAuthorMayWrite(ctx, path.join(author, 'dev')), false);
+
+  const only = make({ cards: loop.card('T-001 Contracts', ['milestone: M1', 'enabling: T-002', 'files: src/contracts/**', 'tests: none']) });
+  taskloop.start(only.ctx, 'T-001');
+  only.write('src/contracts/store.txt', 'contract\n');
+  await taskloop.green(only.ctx, 'T-001');
+  only.commit('T-001 contracts');
+  assert.deepStrictEqual(taskloop.settleCommit(only.ctx), { settled: 'T-001', problem: null });
+  assert.deepStrictEqual(taskloop.nextStep(only.ctx), { guide: 'milestone', line: 'All tasks of M1 are done. Next: forgectl guide milestone' });
+  assert.deepStrictEqual(taskloop.range(only.ctx, 'final'), { from: only.ctx.feature.control.base.sha, to: require('../scripts/lib/git').headSha(only.top), milestone: null });
+});
+
+test('taskloop: a task of a linked worktree has its own open task and is settled after the merge', async () => {
+  const toy = make({ cards: [
+    loop.card('T-001 Contracts', ['milestone: M1', 'enabling: T-002', 'files: src/contracts/**', 'tests: none']),
+    loop.card('T-002 More contracts', ['milestone: M1', 'enabling: T-003', 'files: src/more/**', 'tests: none']),
+  ].join('\n') });
+  const { ctx } = toy;
+  const other = loop.addWorktree(toy, 'builder');
+  fs.mkdirSync(path.join(other, 'docs', 'toy'), { recursive: true });
+  fs.copyFileSync(path.join(toy.top, 'docs', 'toy', 'plan.md'), path.join(other, 'docs', 'toy', 'plan.md'));
+  toy.repo.git(['-C', other, 'switch', '-q', '-c', 'forge/toy/T-002']);
+  store.addChild(ctx, 'forge/toy/T-002');
+  const { ctxFor } = require('./helpers/store');
+  const inner = ctxFor(toy.repo, { cwd: other });
+  assert.strictEqual(inner.feature.name, 'toy');
+  taskloop.start(ctx, 'T-001');
+  taskloop.start(inner, 'T-002');
+  const st = taskloop.state(ctx);
+  assert.deepStrictEqual([st.tasks['T-001'].checkout, st.tasks['T-002'].checkout], ['.', '../builder']);
+  assert.strictEqual(taskloop.openTask(ctx).id, 'T-001');
+  assert.strictEqual(taskloop.openTask(inner).id, 'T-002');
+  assert.strictEqual(taskloop.openTask(ctx, other).id, 'T-002');
+  assert.strictEqual(taskloop.builderStop(ctx, other).task, 'T-002');
+
+  fs.mkdirSync(path.join(other, 'src', 'more'), { recursive: true });
+  fs.writeFileSync(path.join(other, 'src', 'more', 'a.txt'), 'more\n');
+  await taskloop.green(inner, 'T-002');
+  toy.repo.git(['-C', other, 'add', '--', 'src/more/a.txt']);
+  toy.repo.git(['-C', other, 'commit', '-q', '-m', 'T-002 more contracts']);
+  toy.write('src/contracts/store.txt', 'contract\n');
+  await taskloop.green(ctx, 'T-001');
+  toy.commit('T-001 contracts');
+  assert.deepStrictEqual(taskloop.settleCommit(ctx), { settled: 'T-001', problem: null });
+  assert.strictEqual(taskloop.state(ctx).tasks['T-002'].state, 'green', 'not merged yet');
+  toy.repo.git(['merge', '-q', '--no-edit', 'forge/toy/T-002']);
+  assert.deepStrictEqual(taskloop.settleCommit(ctx), { settled: null, problem: null });
+  const after = taskloop.state(ctx);
+  assert.strictEqual(after.tasks['T-002'].state, 'done', 'the merged task is done by its commit subject');
+  assert.strictEqual(store.lastEvent(ctx, 'task.committed').data.merged, true);
+});

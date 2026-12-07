@@ -11,7 +11,7 @@ const TARGET_MIN_PX = 24;
 const TAB_REPEATS = 6;
 const TAB_MAX_STEPS = 80;
 const NOT_BUILT = ['B07 pseudo-locale and long data', 'B08 forced hover, focus, active', 'B09 print to PDF', 'B10 render twice', 'B12 bake equals browser digest'];
-const CELL_DIRS = ['screens', 'emails', 'print', 'system', path.join('kit', 'patterns'), 'kit'];
+const CELL_DIRS = ['screens', 'emails', 'print', 'system', 'kit/patterns', 'kit'];
 
 const QUIET = "document.head && document.head.insertAdjacentHTML('beforeend', '<style>*{transition:none!important;animation:none!important;caret-color:transparent!important}</style>')";
 const measureExpr = (width) => `(() => {
@@ -92,12 +92,12 @@ function findCellFile(uiDir, screen) {
   for (const dir of CELL_DIRS) {
     let names = [];
     try {
-      names = fs.readdirSync(path.join(uiDir, dir)).sort();
+      names = fs.readdirSync(path.join(uiDir, ...dir.split('/'))).sort();
     } catch (err) {
       names = [];
     }
     const hit = names.find((name) => name.endsWith('.html') && (name === screen + '.html' || name.startsWith(screen + '-')));
-    if (hit) return path.join(dir, hit);
+    if (hit) return dir + '/' + hit;
   }
   return null;
 }
@@ -119,7 +119,7 @@ function cellUrl(uiDir, cell, opts) {
   if (typeof options.urlOf === 'function') return options.urlOf(cell, options);
   const uiMap = optional('./ui-map');
   const base = pathToFileURL(uiDir + path.sep).href;
-  if (uiMap && typeof uiMap.cellUrl === 'function' && cell.file) {
+  if (uiMap && typeof uiMap.cellUrl === 'function' && cell.file && cell.state) {
     try {
       const made = uiMap.cellUrl(cell, { theme: options.theme, locale: options.locale, base });
       if (typeof made === 'string' && /^(file|http):/.test(made)) return made;
@@ -130,10 +130,10 @@ function cellUrl(uiDir, cell, opts) {
   if (!cell.file) throw fail('EUICELL', `ui: no source file for the cell ${cell.id}`);
   const query = new URLSearchParams();
   for (const key of ['state', 'role', 'record']) if (cell[key]) query.set(key, cell[key]);
-  if (options.theme) query.set('theme', options.theme);
+  if (options.theme && options.theme !== 'light') query.set('theme', options.theme);
   if (options.locale) query.set('locale', options.locale);
   const text = query.toString();
-  return pathToFileURL(path.join(uiDir, cell.file)).href + (text ? '?' + text : '');
+  return pathToFileURL(path.join(uiDir, ...cell.file.split('/'))).href + (text ? '?' + text : '');
 }
 
 function capabilityPath(ctx) {

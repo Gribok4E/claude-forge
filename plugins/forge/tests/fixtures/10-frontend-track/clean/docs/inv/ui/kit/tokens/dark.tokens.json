@@ -1,0 +1,41 @@
+{
+  "color": {
+    "$type": "color",
+    "bg": {
+      "$value": "#12181f"
+    },
+    "surface": {
+      "$value": "#1b232c"
+    },
+    "border": {
+      "$value": "#7b8794"
+    },
+    "text": {
+      "$value": "#eef2f5"
+    },
+    "text-muted": {
+      "$value": "#b3bdc7"
+    },
+    "accent": {
+      "$value": "#5fd0d8"
+    },
+    "accent-text": {
+      "$value": "#06292c"
+    },
+    "danger": {
+      "$value": "#ffb4ab"
+    },
+    "danger-text": {
+      "$value": "#5c0f0a"
+    },
+    "success": {
+      "$value": "#7fd69c"
+    },
+    "warning": {
+      "$value": "#f2c26b"
+    },
+    "focus": {
+      "$value": "#a8c7fa"
+    }
+  }
+}

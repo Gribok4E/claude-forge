@@ -1,0 +1,5 @@
+@import "tailwindcss";
+@theme {
+  --color-mint-500: #3eb489;
+  --font-sans: "Inter", sans-serif;
+}

@@ -62,8 +62,8 @@ function newService(name, line) {
 
 function addItem(list, line, body) {
   const rest = body.replace(/^-\s*/, '');
-  const pair = /^([\w.-]+):\s*(.*)$/.exec(rest);
-  if (pair && !/^["']/.test(rest)) list.items.push({ line, long: { [pair[1]]: unquote(pair[2]) } });
+  const pair = /^([A-Za-z_][\w-]*):(?:\s+(.*))?$/.exec(rest);
+  if (pair) list.items.push({ line, long: { [pair[1]]: unquote(pair[2] || '') } });
   else list.items.push({ line, short: unquote(rest) });
 }
 

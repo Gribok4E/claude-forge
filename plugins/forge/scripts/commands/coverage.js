@@ -84,8 +84,14 @@ module.exports = {
   run(ctx, argv) {
     const opts = parse(argv);
     const result = coverage.runFor(ctx, { scope: opts.scope, task: opts.task, reports: opts.reports });
-    if (opts.json) ctx.out.line(JSON.stringify(result));
-    else if (!result.measured) ctx.out.line(result.line);
+    if (opts.json) {
+      ctx.out.line(JSON.stringify({
+        scope: result.scope, ok: result.ok, mode: result.mode, measured: result.measured, notVerified: result.notVerified,
+        pct: result.pct, covered: result.covered, total: result.total, min: result.min,
+        notInReport: result.files.filter((item) => item.state === 'not-in-report').length,
+        file: result.measured ? `evidence/coverage-${result.scope}.json` : null,
+      }));
+    } else if (!result.measured) ctx.out.line(result.line);
     else print(ctx, result);
     return result.ok ? 0 : 1;
   },

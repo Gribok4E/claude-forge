@@ -356,7 +356,7 @@ function noteDevFolder(ctx) {
     return;
   }
   try {
-    if (created.find(ctx, dir)) return;
+    if (created.list(ctx).some((entry) => entry.ref === dir)) return;
     created.add(ctx, { kind: 'dev-folder', path: dir, scope: 'feature' });
   } catch (err) {
     return;

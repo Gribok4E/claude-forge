@@ -1,0 +1,10 @@
+.kit-skeleton {
+  display: block;
+  min-block-size: var(--space-4);
+  background: var(--color-surface);
+  border-radius: var(--radius-sm);
+  opacity: var(--opacity-skeleton);
+}
+.kit-skeleton--block {
+  min-block-size: var(--space-8);
+}

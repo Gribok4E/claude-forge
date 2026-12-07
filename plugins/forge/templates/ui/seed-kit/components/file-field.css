@@ -1,0 +1,26 @@
+.kit-file-field {
+  font-family: var(--type-body-font-family);
+  font-size: var(--type-body-font-size);
+  font-weight: var(--type-body-font-weight);
+  line-height: var(--type-body-line-height);
+  min-height: var(--size-control);
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-sizing: border-box;
+  inline-size: var(--size-full);
+}
+.kit-file-field:focus-visible,
+.kit-file-field.kit-is-focus {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
+}
+.kit-file-field:disabled {
+  opacity: var(--opacity-disabled);
+}
+.kit-file-field[aria-invalid="true"] {
+  border-color: var(--color-danger);
+  border-width: var(--border-width-strong);
+}

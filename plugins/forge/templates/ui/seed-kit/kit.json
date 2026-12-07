@@ -1,0 +1,299 @@
+{
+  "version": 1,
+  "origin": "seed",
+  "kitMode": "own",
+  "extends": null,
+  "roots": [],
+  "carrierHint": "own CSS with wrapper components",
+  "tokenGroups": [
+    "color",
+    "space",
+    "size",
+    "radius",
+    "border",
+    "shadow",
+    "font",
+    "type",
+    "motion",
+    "z",
+    "breakpoint",
+    "opacity",
+    "focus"
+  ],
+  "axes": {
+    "hue": "teal",
+    "density": "regular",
+    "radius": "small",
+    "shell": "top",
+    "type": "humanist"
+  },
+  "components": {
+    "button": {
+      "variants": [
+        "primary",
+        "secondary",
+        "danger"
+      ],
+      "states": [
+        "default",
+        "hover",
+        "focus",
+        "active",
+        "disabled",
+        "loading"
+      ],
+      "na": {}
+    },
+    "link": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default",
+        "hover",
+        "focus"
+      ],
+      "na": {}
+    },
+    "field": {
+      "variants": [
+        "text"
+      ],
+      "states": [
+        "default",
+        "focus",
+        "disabled",
+        "invalid"
+      ],
+      "na": {}
+    },
+    "textarea": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default",
+        "focus",
+        "disabled",
+        "invalid"
+      ],
+      "na": {}
+    },
+    "select": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default",
+        "focus",
+        "disabled",
+        "invalid"
+      ],
+      "na": {}
+    },
+    "checkbox": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default",
+        "checked",
+        "focus",
+        "disabled"
+      ],
+      "na": {}
+    },
+    "radio": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default",
+        "checked",
+        "focus",
+        "disabled"
+      ],
+      "na": {}
+    },
+    "switch": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default",
+        "checked",
+        "focus",
+        "disabled"
+      ],
+      "na": {}
+    },
+    "date-field": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default",
+        "focus",
+        "disabled",
+        "invalid"
+      ],
+      "na": {}
+    },
+    "file-field": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default",
+        "focus",
+        "disabled",
+        "invalid"
+      ],
+      "na": {}
+    },
+    "form-row": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default",
+        "invalid"
+      ],
+      "na": {}
+    },
+    "table": {
+      "variants": [
+        "default",
+        "compact"
+      ],
+      "states": [
+        "default",
+        "selected"
+      ],
+      "na": {}
+    },
+    "pager": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default",
+        "disabled"
+      ],
+      "na": {}
+    },
+    "filter-bar": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default"
+      ],
+      "na": {}
+    },
+    "tabs": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default",
+        "selected",
+        "focus"
+      ],
+      "na": {}
+    },
+    "dialog": {
+      "variants": [
+        "default",
+        "danger"
+      ],
+      "states": [
+        "default"
+      ],
+      "na": {}
+    },
+    "menu": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default",
+        "hover",
+        "focus"
+      ],
+      "na": {}
+    },
+    "toast": {
+      "variants": [
+        "info",
+        "success",
+        "danger"
+      ],
+      "states": [
+        "default"
+      ],
+      "na": {}
+    },
+    "alert": {
+      "variants": [
+        "info",
+        "success",
+        "warning",
+        "danger"
+      ],
+      "states": [
+        "default"
+      ],
+      "na": {}
+    },
+    "badge": {
+      "variants": [
+        "neutral",
+        "success",
+        "warning",
+        "danger"
+      ],
+      "states": [
+        "default"
+      ],
+      "na": {}
+    },
+    "card": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default"
+      ],
+      "na": {}
+    },
+    "breadcrumb": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default"
+      ],
+      "na": {}
+    },
+    "empty": {
+      "variants": [
+        "default"
+      ],
+      "states": [
+        "default"
+      ],
+      "na": {}
+    },
+    "skeleton": {
+      "variants": [
+        "line",
+        "block"
+      ],
+      "states": [
+        "default"
+      ],
+      "na": {}
+    }
+  }
+}

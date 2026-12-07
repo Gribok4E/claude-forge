@@ -53,7 +53,7 @@ test('ui-probe: axe findings are new only when they are not in the baseline', ()
 test('ui-probe: a cell id gives screen, state, role and its file; the link carries them', (t) => {
   const { uiDir } = uiFolder(t, { 'SC-012-invoice-list.html': page('') });
   const cell = probe.normCell(uiDir, 'SC-012?state=empty&role=clerk');
-  assert.deepStrictEqual([cell.screen, cell.state, cell.role, cell.file], ['SC-012', 'empty', 'clerk', path.join('screens', 'SC-012-invoice-list.html')]);
+  assert.deepStrictEqual([cell.screen, cell.state, cell.role, cell.file], ['SC-012', 'empty', 'clerk', 'screens/SC-012-invoice-list.html']);
   const url = probe.cellUrl(uiDir, cell, { theme: 'dark', urlOf: null });
   assert.match(url, /^file:\/\/.*forge%20ui%20probe.*SC-012-invoice-list\.html\?state=empty&role=clerk&theme=dark$/);
   assert.strictEqual(probe.cellUrl(uiDir, cell, { urlOf: (c) => 'http://127.0.0.1:1/' + c.screen }), 'http://127.0.0.1:1/SC-012');

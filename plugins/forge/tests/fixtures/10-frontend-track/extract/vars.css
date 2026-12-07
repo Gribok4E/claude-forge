@@ -1,0 +1,6 @@
+:root {
+  --brand-primary: #0b6b73;
+  --page-gap: 16px;
+  --card-radius: 6px;
+  --derived: var(--brand-primary);
+}

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoices</title>
+<link rel="stylesheet" href="../kit/tokens.css">
+<link rel="stylesheet" href="../kit/kit.css">
+<link rel="stylesheet" href="../kit/runtime/shell.css">
+</head>
+<body class="kit-page" data-screen="SC-001" data-template="list">
+<header class="kit-header">
+<p class="kit-heading" data-ui="product" data-copy="app.name">Ledger</p>
+</header>
+<main class="kit-main kit-stack">
+<h1 class="kit-title" data-ui="title" data-copy="invoice.list.title">Invoices</h1>
+<p class="kit-text kit-muted" data-ui="count" data-count="invoice" data-when="default many long"><span data-plural="one" data-copy="invoice.count.one">{count} invoice</span><span data-plural="other" data-copy="invoice.count.other">{count} invoices</span></p>
+<div class="kit-stack" role="status" data-when="loading" data-ui="loading">
+<span class="kit-skeleton"></span>
+<span class="kit-skeleton kit-skeleton--block"></span>
+<p class="kit-text" data-copy="invoice.list.loading">Loading the invoices</p>
+</div>
+<div class="kit-alert kit-alert--danger" role="alert" data-when="load-error" data-ui="load-error">
+<p class="kit-text" data-copy="invoice.list.error">We could not load the invoices. Your data is safe.</p>
+<a class="kit-link" href="SC-001-invoice-list.html" data-action="retry" data-copy="common.retry">Try again</a>
+</div>
+<div class="kit-empty" data-when="empty" data-ui="empty">
+<p class="kit-text" data-copy="invoice.list.empty">No invoices yet. New invoices come from the billing run.</p>
+</div>
+<table class="kit-table" data-when="default many long" data-ui="rows">
+<thead>
+<tr>
+<th scope="col" data-copy="invoice.field.number">Number</th>
+<th scope="col" data-copy="invoice.field.customer">Customer</th>
+<th scope="col" data-copy="invoice.field.issuedOn">Issued</th>
+<th scope="col" class="kit-table__num" data-copy="invoice.field.total">Total</th>
+<th scope="col" data-copy="invoice.field.status">Status</th>
+</tr>
+</thead>
+<tbody>
+<tr data-each="invoice">
+<td><a class="kit-link" href="SC-002-invoice-detail.html" data-action="open" data-roles="clerk" data-bind="invoice.number"></a><span data-roles="viewer" data-bind="invoice.number"></span></td>
+<td data-bind="invoice.customer"></td>
+<td data-bind="invoice.issuedOn" data-format="date"></td>
+<td class="kit-table__num" data-ui="total" data-bind="invoice.total" data-format="money"></td>
+<td><span class="kit-badge" data-bind="invoice.status" data-format="enum:invoice.status"></span></td>
+</tr>
+</tbody>
+</table>
+</main>
+<footer class="kit-footer">
+<p class="kit-text kit-muted" data-ui="footer" data-copy="app.footer">Sample data only</p>
+</footer>
+<script src="../mock/invoice.js"></script>
+<script src="../kit/runtime/data.js"></script>
+<script src="../kit/runtime/render.js"></script>
+<script src="../kit/runtime/shell.js"></script>
+</body>
+</html>

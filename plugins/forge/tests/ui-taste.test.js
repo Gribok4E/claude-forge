@@ -38,10 +38,12 @@ test('ui-taste: one-off dropped, bad axis dropped, private text dropped, length 
     { axis: 'tone', scope: 'error', prefer: 'short sentences', always: false },
     { axis: 'speed', scope: 'all', prefer: 'fast', always: true },
     { axis: 'tone', scope: 'email', prefer: 'write to jo@example.com', always: true },
-    { axis: 'colour', scope: 'all', prefer: 'x'.repeat(80) + ' and more words that make the line longer than the limit of 160 characters in total', always: true },
   ]);
   assert.deepStrictEqual(taste.candidates(w.ctx), []);
-  for (const item of taste.candidates(w.ctx)) assert.ok(item.text.length <= 160);
+  w.imported([{ axis: 'colour', scope: 's'.repeat(90), prefer: 'x'.repeat(200), always: true }]);
+  const long = taste.candidates(w.ctx);
+  assert.strictEqual(long.length, 1);
+  assert.ok(long[0].text.length <= 160, 'scope and value are cut, the line stays under 160 characters');
 });
 
 test('ui-taste: look picks with axes count per axis', (t) => {

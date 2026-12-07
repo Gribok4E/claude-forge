@@ -367,3 +367,34 @@ test('coldstart command: usage, output and exit codes', async (t) => {
   repo.write('tools/app.mjs', repo.read('tools/app.mjs') + '\n');
   await assert.rejects(async () => command.run(ctx, [], optionsFor(repo)), (err) => err.exit === 1 && /not committed/.test(err.message));
 });
+
+test('coldstart: a cli product uses the short step list', async (t) => {
+  const find = "    if (!run || !await ready(run)) return notUp();\n  }\n  return nodeTest(path.join(root, 'e2e'), 'e2e', { DEV_RUN_FILE: runPath });";
+  const replace = "    if (run === 1) return notUp();\n  }\n  return nodeTest(path.join(root, 'tests'), 'e2e', {});";
+  const { repo, ctx } = makeToy({ name: 'cli-product', edits: [{ file: DEV, find, replace }] });
+  t.after(() => repo.cleanup());
+  store.append(ctx, 'feature.updated', { extra: { productKind: 'cli' } });
+  ctx.reload();
+  const record = await coldstart.runColdstart(ctx, optionsFor(repo));
+  assert.equal(record.result, 'green', JSON.stringify(record.steps));
+  assert.equal(record.productKind, 'cli');
+  assert.equal(record.level, null);
+  assert.deepEqual(record.steps.filter((s) => !s.levelOnly).map((s) => s.name), ['clone', 'doctor', 'check', 'test', 'e2e', 'e2e-rerun', 'leak-check']);
+});
+
+test('coldstart: the stack of the working checkout stays intact', async (t) => {
+  const { repo, ctx } = makeToy();
+  t.after(() => repo.cleanup());
+  const launcher = require('../scripts/lib/launcher');
+  const opts = optionsFor(repo);
+  const up = await launcher.runVerb(repo.top, 'up', { args: ['--isolated'], env: opts.env, timeoutMs: 30000 });
+  assert.equal(up.code, 0, up.output);
+  const neighbour = launcher.readRun(repo.top);
+  t.after(() => killLeft({ leaks: { pids: neighbour.pids } }));
+  const record = await coldstart.runColdstart(ctx, opts);
+  assert.equal(record.result, 'green', JSON.stringify(record.steps));
+  assert.equal(record.steps.find((s) => s.name === 'neighbour-intact').ok, true);
+  assert.notEqual(record.instance, neighbour.instance);
+  assert.equal(await launcher.portClosed(neighbour.baseUrl), false, 'the working stack still answers');
+  assert.equal((await launcher.runVerb(repo.top, 'down', { env: opts.env, timeoutMs: 30000 })).code, 0);
+});

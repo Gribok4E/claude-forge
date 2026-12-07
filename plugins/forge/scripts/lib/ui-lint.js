@@ -60,6 +60,7 @@ const CONTROLS = ['a', 'button', 'input', 'select', 'textarea'];
 const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
 const REGIONS = ['header', 'nav', 'main', 'aside', 'footer'];
 const OWN_TEXT_STATES = ['empty', 'no-results', 'load-error', 'not-found', 'validation-error', 'submit-failed', 'upload-failed', 'conflict', 'offline', 'session-expired', 'no-permission'];
+const DATA_STATES = ['many', 'long'];
 const EMAIL_TAGS = ['html', 'head', 'body', 'title', 'meta', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'p', 'a', 'h1', 'h2', 'h3', 'img', 'span', 'strong', 'em', 'br', 'hr', 'ul', 'ol', 'li', 'div', 'link'];
 const SCRIPT_OK = [/^\.\.\/mock\/[a-z0-9-]+\.js$/, /^\.\.\/kit\/runtime\/(shell|render|pin|data)\.js$/, /^(\.\.\/)?runtime\/(shell|render|pin|data)\.js$/];
 const MOCK_LINE = /^window\.__forgeMock = window\.__forgeMock \|\| \{\}; window\.__forgeMock\.([a-z][a-z0-9_]*) = \{$/;
@@ -267,6 +268,8 @@ CHECKS.L07 = (env, scope) => scope.screens.flatMap((rel) => {
     const own = info.all.filter((node) => chain(node).some((item) => words(item.attrs['data-when']).includes(state) && !words(item.attrs['data-when']).includes('default')));
     const named = info.all.some((node) => words(node.attrs['data-when']).includes(state));
     if (!named) continue;
+    const sets = (info.screen.object && env.mockLoad.mock[info.screen.object]) || {};
+    if (DATA_STATES.includes(state) && Array.isArray(sets[state]) && sets[state].length && JSON.stringify(sets[state]) !== JSON.stringify(sets.default)) continue;
     if (own.length === 0) out.push(hit(rel, 0, 'state "' + state + '" shows nothing of its own', info.screen.id + '?state=' + state));
     else if (OWN_TEXT_STATES.includes(state) && !own.some((node) => 'data-copy' in node.attrs && uiScan.textOf(node))) {
       out.push(hit(rel, own[0].line, 'state "' + state + '" has no text of its own that says what happened', info.screen.id + '?state=' + state));
@@ -768,7 +771,7 @@ CHECKS.M03 = (env) => {
   const text = env.p.domainFile ? readText(env.p.domainFile) || '' : '';
   const at = text.indexOf('## Glossary');
   if (at === -1) return [];
-  const known = new Set(env.map.noUi.map((row) => norm(row.ref)));
+  const known = new Set(env.map.noUi.flatMap((row) => [norm(row.ref), norm(String(row.ref).split('.').pop())]));
   for (const object of env.map.objects) {
     known.add(norm(object.id));
     for (const attr of object.attributes) { known.add(norm(attr.id)); known.add(norm(object.id + '.' + attr.id)); }

@@ -1,0 +1,27 @@
+.kit-form-row {
+  display: grid;
+  gap: var(--space-1);
+  margin-block-end: var(--space-4);
+}
+.kit-label {
+  display: grid;
+  gap: var(--space-1);
+  font-family: var(--type-label-font-family);
+  font-size: var(--type-label-font-size);
+  font-weight: var(--type-label-font-weight);
+  line-height: var(--type-label-line-height);
+}
+.kit-form-row__hint {
+  font-family: var(--type-small-font-family);
+  font-size: var(--type-small-font-size);
+  font-weight: var(--type-small-font-weight);
+  line-height: var(--type-small-line-height);
+  color: var(--color-text-muted);
+}
+.kit-form-row__error {
+  font-family: var(--type-small-font-family);
+  font-size: var(--type-small-font-size);
+  font-weight: var(--type-small-font-weight);
+  line-height: var(--type-small-line-height);
+  color: var(--color-danger);
+}

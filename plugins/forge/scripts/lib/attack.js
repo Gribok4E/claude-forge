@@ -73,13 +73,6 @@ function denyText(agentType, ctx) {
   return `forge: the attacker writes only in ${folder}/. Report the finding as text instead.`;
 }
 
-/** The two roles run no shell command: { ok: false, reason }. Every other role: { ok: true }. */
-function checkCommand(command, info) {
-  const role = roleOf((info && (info.agentType || info.role)) || '');
-  if (role === null) return { ok: true };
-  return { ok: false, reason: `forge: the ${role} has no shell. Put what you need into your final message for the main thread.` };
-}
-
 // #endregion
 
 // #region Local only
@@ -182,6 +175,6 @@ function secondRoundDue(passEvent) {
 // #endregion
 
 module.exports = {
-  writeLimit, denyText, checkCommand, attackFolder, isLocalHost, isLocalUrl, checkInternalNetwork, subagentRules, recordPass, secondRoundDue,
+  writeLimit, denyText, attackFolder, isLocalHost, isLocalUrl, checkInternalNetwork, subagentRules, recordPass, secondRoundDue,
   TEXTS, PHASES, MAX_ROUNDS,
 };

@@ -1,0 +1,1 @@
+{ "color": { "$type": "color", "bg": { "$value": "#12181f" }, "text": { "$value": "#eef2f5" }, "accent": { "$value": "#5fd0d8" } } }

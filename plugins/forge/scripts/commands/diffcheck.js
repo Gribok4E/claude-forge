@@ -75,6 +75,17 @@ function print(ctx, result) {
   }
 }
 
+/** The short JSON of --json: one line. The full result is in the evidence file. */
+function brief(ctx, result) {
+  const recorded = Boolean(ctx.feature) && result.scope !== 'staged' && result.scope !== 'worktree';
+  return {
+    scope: result.scope, task: result.task, milestone: result.milestone, from: result.from, to: result.to, ok: result.ok,
+    red: result.red.length, weakened: result.weakened.length, warn: result.warn.length,
+    kinds: [...new Set(result.red.map((item) => item.kind))].slice(0, 8),
+    file: recorded ? `evidence/diffcheck-${result.scope}.json` : null,
+  };
+}
+
 // #endregion
 
 // #region Subcommands
@@ -147,7 +158,7 @@ module.exports = {
     const opts = parse(argv);
     if (opts.scope !== 'staged' && opts.scope !== 'worktree') needFeature(ctx);
     const result = diffcheck.run(ctx, { scope: opts.scope, task: opts.task });
-    if (opts.json) ctx.out.line(JSON.stringify(result));
+    if (opts.json) ctx.out.line(JSON.stringify(brief(ctx, result)));
     else print(ctx, result);
     return result.ok ? 0 : 1;
   },

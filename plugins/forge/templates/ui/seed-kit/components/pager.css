@@ -1,0 +1,9 @@
+.kit-pager {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-family: var(--type-body-font-family);
+  font-size: var(--type-body-font-size);
+  font-weight: var(--type-body-font-weight);
+  line-height: var(--type-body-line-height);
+}

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice</title>
+<link rel="stylesheet" href="../kit/tokens.css">
+<link rel="stylesheet" href="../kit/kit.css">
+<link rel="stylesheet" href="../kit/runtime/shell.css">
+</head>
+<body class="kit-page" data-screen="SC-002" data-template="detail">
+<header class="kit-header">
+<p class="kit-heading" data-ui="product" data-copy="app.name">Ledger</p>
+</header>
+<main class="kit-main kit-stack">
+<a class="kit-link" href="SC-001-invoice-list.html" data-ui="back" data-action="back" data-copy="invoice.detail.back">Back to invoices</a>
+<h1 class="kit-title" data-ui="title" data-copy="invoice.detail.title">Invoice</h1>
+<div class="kit-stack" role="status" data-when="loading" data-ui="loading">
+<span class="kit-skeleton kit-skeleton--block"></span>
+<p class="kit-text" data-copy="invoice.detail.loading">Loading the invoice</p>
+</div>
+<div class="kit-alert kit-alert--danger" role="alert" data-when="load-error" data-ui="load-error">
+<p class="kit-text" data-copy="invoice.detail.error">We could not load this invoice. Your data is safe.</p>
+<a class="kit-link" href="SC-002-invoice-detail.html" data-action="retry" data-copy="common.retry">Try again</a>
+</div>
+<div class="kit-empty" data-when="not-found" data-ui="not-found">
+<p class="kit-text" data-copy="invoice.detail.notfound">This invoice does not exist or was deleted.</p>
+</div>
+<div class="kit-alert kit-alert--danger" role="alert" data-when="submit-failed" data-ui="submit-failed">
+<p class="kit-text" data-copy="error.invoice.locked">This invoice was already sent. It cannot be changed.</p>
+</div>
+<dl class="kit-dl" data-when="default submit-failed" data-ui="facts">
+<dt data-copy="invoice.field.customer">Customer</dt>
+<dd data-bind="invoice.customer"></dd>
+<dt data-copy="invoice.field.issuedOn">Issued</dt>
+<dd data-bind="invoice.issuedOn" data-format="date"></dd>
+<dt data-copy="invoice.field.status">Status</dt>
+<dd><span class="kit-badge" data-bind="invoice.status" data-format="enum:invoice.status"></span></dd>
+<dt data-copy="invoice.field.total">Total</dt>
+<dd data-ui="total" data-bind="invoice.total" data-format="money"></dd>
+</dl>
+<div class="kit-actions" data-when="default submit-failed" data-if="status=draft">
+<button class="kit-button kit-button--danger" type="button" data-ui="delete" data-action="delete" data-copy="invoice.delete">Delete invoice</button>
+<button class="kit-button kit-button--primary" type="button" data-ui="send" data-action="send" data-next="SC-001-invoice-list.html" data-copy="invoice.send">Send invoice</button>
+</div>
+</main>
+<footer class="kit-footer">
+<p class="kit-text kit-muted" data-ui="footer" data-copy="app.footer">Sample data only</p>
+</footer>
+<script src="../mock/invoice.js"></script>
+<script src="../kit/runtime/data.js"></script>
+<script src="../kit/runtime/render.js"></script>
+<script src="../kit/runtime/shell.js"></script>
+</body>
+</html>

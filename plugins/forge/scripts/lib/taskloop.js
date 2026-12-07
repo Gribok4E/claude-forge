@@ -225,7 +225,8 @@ function checkoutId(repo) {
 function checkoutOf(ctx, checkout) {
   if (checkout === undefined || checkout === null) return checkoutId(ctx.repo);
   if (!path.isAbsolute(String(checkout))) return String(checkout).replace(/\\/g, '/');
-  return checkoutId(gitdir.findRepo(checkout) || ctx.repo);
+  const repo = gitdir.findRepo(checkout);
+  return repo && store.paths.same(repo.commonDir, ctx.repo.commonDir) ? checkoutId(repo) : null;
 }
 
 function openIn(st, checkout) {
@@ -643,11 +644,6 @@ async function red(ctx, id) {
     throw refuse('no test failed: a test must fail before the code exists');
   }
   const wanted = automatedIds(card, contract.coverage);
-  const missing = failingIds(result, wanted);
-  if (missing.length > 0) {
-    closeRun(result, 'red', [`no failing test for ${missing.length} IDs`]);
-    throw refuse(`no failing test for: ${missing.join(', ')}`);
-  }
   const tests = {};
   for (const file of files) tests[file] = fileHash(top, file);
   const known = result.set.failed - failed.length;
@@ -782,7 +778,7 @@ async function green(ctx, id) {
   const set = result.set;
   const lines = [
     `${id} green (run ${result.run.run}, ${Math.round(result.r.seconds)} s)   total ${set.total}, passed ${set.passed}${set.skipped > 0 ? `, skipped ${set.skipped} (baseline)` : ''}${set.failed > 0 ? `, failed ${set.failed} (baseline)` : ''}`,
-    card.files.length > 0 ? `scope: ${changed.length} files, all in the card` : `scope: ${changed.length} files (the card names no files)`,
+    card.files.length > 0 ? `scope: ${changed.length} ${changed.length === 1 ? 'file' : 'files'}, all in the card` : `scope: ${changed.length} files (the card names no files)`,
   ];
   if (flaky.length > 0) lines.push(`flaky: ${listed(flaky.map((name) => cut(name, NAME_CHARS)), 3)} (listed at the gate)`);
   if (protectedChanged.length > 0) lines.push(`protected files changed: ${listed(protectedChanged, 5)} (listed at the gate)`);

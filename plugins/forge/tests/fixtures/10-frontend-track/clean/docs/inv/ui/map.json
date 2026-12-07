@@ -1,0 +1,434 @@
+{
+  "v": 1,
+  "now": "2026-03-14T10:30:00Z",
+  "locales": [
+    "en-GB",
+    "pseudo"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "widths": [
+    320,
+    375,
+    768,
+    1280
+  ],
+  "roles": [
+    {
+      "id": "clerk",
+      "start": "SC-001",
+      "phone": false
+    },
+    {
+      "id": "viewer",
+      "start": "SC-001",
+      "phone": false
+    }
+  ],
+  "entries": [
+    {
+      "role": "clerk",
+      "kind": "navigation",
+      "to": "SC-001"
+    },
+    {
+      "role": "viewer",
+      "kind": "navigation",
+      "to": "SC-001"
+    }
+  ],
+  "acSurfaces": {
+    "AC-001.1": [
+      "web"
+    ],
+    "AC-001.2": [
+      "web"
+    ],
+    "AC-003.1": [
+      "web"
+    ]
+  },
+  "objects": [
+    {
+      "id": "invoice",
+      "statuses": [
+        "draft",
+        "sent",
+        "paid"
+      ],
+      "actions": [
+        "send",
+        "delete"
+      ],
+      "attributes": [
+        {
+          "id": "number",
+          "type": "text",
+          "required": true
+        },
+        {
+          "id": "customer",
+          "type": "text",
+          "required": true
+        },
+        {
+          "id": "issuedOn",
+          "type": "date",
+          "format": "date",
+          "required": true
+        },
+        {
+          "id": "dueOn",
+          "type": "date",
+          "format": "date",
+          "required": true
+        },
+        {
+          "id": "net",
+          "type": "money",
+          "format": "money",
+          "required": true
+        },
+        {
+          "id": "total",
+          "type": "money",
+          "format": "money",
+          "required": true,
+          "br": [
+            "BR-004"
+          ]
+        },
+        {
+          "id": "status",
+          "type": "enum",
+          "format": "enum:invoice.status",
+          "required": true
+        }
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "role": "clerk",
+      "object": "invoice",
+      "status": "draft",
+      "action": "send",
+      "allowed": true
+    },
+    {
+      "role": "clerk",
+      "object": "invoice",
+      "status": "draft",
+      "action": "delete",
+      "allowed": true
+    },
+    {
+      "role": "clerk",
+      "object": "invoice",
+      "status": "sent",
+      "action": "send",
+      "allowed": false,
+      "br": "BR-007",
+      "error": "INVOICE_NOT_DRAFT"
+    },
+    {
+      "role": "clerk",
+      "object": "invoice",
+      "status": "sent",
+      "action": "delete",
+      "allowed": false,
+      "br": "BR-007",
+      "error": "INVOICE_NOT_DRAFT"
+    },
+    {
+      "role": "clerk",
+      "object": "invoice",
+      "status": "paid",
+      "action": "send",
+      "allowed": false,
+      "br": "BR-007",
+      "error": "INVOICE_NOT_DRAFT"
+    },
+    {
+      "role": "clerk",
+      "object": "invoice",
+      "status": "paid",
+      "action": "delete",
+      "allowed": false,
+      "br": "BR-007",
+      "error": "INVOICE_NOT_DRAFT"
+    },
+    {
+      "role": "viewer",
+      "object": "invoice",
+      "status": "draft",
+      "action": "send",
+      "allowed": false,
+      "br": "BR-007",
+      "error": "INVOICE_NOT_DRAFT"
+    },
+    {
+      "role": "viewer",
+      "object": "invoice",
+      "status": "draft",
+      "action": "delete",
+      "allowed": false,
+      "br": "BR-007",
+      "error": "INVOICE_NOT_DRAFT"
+    },
+    {
+      "role": "viewer",
+      "object": "invoice",
+      "status": "sent",
+      "action": "send",
+      "allowed": false,
+      "br": "BR-007",
+      "error": "INVOICE_NOT_DRAFT"
+    },
+    {
+      "role": "viewer",
+      "object": "invoice",
+      "status": "sent",
+      "action": "delete",
+      "allowed": false,
+      "br": "BR-007",
+      "error": "INVOICE_NOT_DRAFT"
+    },
+    {
+      "role": "viewer",
+      "object": "invoice",
+      "status": "paid",
+      "action": "send",
+      "allowed": false,
+      "br": "BR-007",
+      "error": "INVOICE_NOT_DRAFT"
+    },
+    {
+      "role": "viewer",
+      "object": "invoice",
+      "status": "paid",
+      "action": "delete",
+      "allowed": false,
+      "br": "BR-007",
+      "error": "INVOICE_NOT_DRAFT"
+    }
+  ],
+  "screens": [
+    {
+      "id": "SC-001",
+      "name": "invoice-list",
+      "kind": "screen",
+      "route": "/invoices",
+      "template": "list",
+      "object": "invoice",
+      "traits": [
+        "list"
+      ],
+      "roles": [
+        "clerk",
+        "viewer"
+      ],
+      "ac": [
+        "AC-001.1"
+      ],
+      "cluster": "invoices",
+      "states": {}
+    },
+    {
+      "id": "SC-002",
+      "name": "invoice-detail",
+      "kind": "screen",
+      "route": "/invoices/{id}",
+      "template": "detail",
+      "object": "invoice",
+      "traits": [
+        "detail"
+      ],
+      "roles": [
+        "clerk"
+      ],
+      "ac": [
+        "AC-001.2",
+        "AC-002.1",
+        "AC-003.1"
+      ],
+      "cluster": "invoices",
+      "states": {
+        "submit-failed": "designed"
+      }
+    },
+    {
+      "id": "SC-003",
+      "name": "invoice-email",
+      "kind": "email",
+      "route": null,
+      "template": null,
+      "object": "invoice",
+      "traits": [],
+      "roles": [],
+      "ac": [
+        "AC-002.1"
+      ],
+      "cluster": "invoices",
+      "states": {}
+    }
+  ],
+  "flows": [
+    {
+      "id": "FL-001",
+      "role": "clerk",
+      "task": "Send an invoice",
+      "top": true,
+      "steps": [
+        {
+          "cell": "SC-001?state=default",
+          "action": "open",
+          "to": "SC-002?state=default&record=draft",
+          "ac": [
+            "AC-001.2"
+          ]
+        },
+        {
+          "cell": "SC-002?state=default&record=draft",
+          "action": "send",
+          "to": "SC-001?state=default",
+          "ac": [
+            "AC-002.1"
+          ]
+        }
+      ],
+      "appOnly": [
+        {
+          "ac": "AC-002.1",
+          "assert": "invoice INV-1003 has status sent"
+        },
+        {
+          "ac": "AC-003.1",
+          "assert": "invoice INV-1002 still exists"
+        }
+      ]
+    },
+    {
+      "id": "FL-002",
+      "role": "viewer",
+      "task": "Read the invoice list",
+      "top": false,
+      "steps": [
+        {
+          "cell": "SC-001?state=default",
+          "ac": [
+            "AC-001.1"
+          ]
+        }
+      ],
+      "appOnly": []
+    }
+  ],
+  "elements": {
+    "SC-001": [
+      {
+        "ui": "title",
+        "copy": "invoice.list.title",
+        "ac": []
+      },
+      {
+        "ui": "rows",
+        "ac": [
+          "AC-001.1"
+        ]
+      },
+      {
+        "ui": "total",
+        "bind": "invoice.total",
+        "ac": [
+          "AC-001.1"
+        ],
+        "br": [
+          "BR-004"
+        ]
+      }
+    ],
+    "SC-002": [
+      {
+        "ui": "facts",
+        "ac": [
+          "AC-001.2"
+        ]
+      },
+      {
+        "ui": "send",
+        "ac": [
+          "AC-002.1"
+        ]
+      },
+      {
+        "ui": "delete",
+        "ac": [
+          "AC-003.1"
+        ],
+        "br": [
+          "BR-007"
+        ]
+      }
+    ],
+    "SC-003": [
+      {
+        "ui": "body",
+        "ac": [
+          "AC-002.1"
+        ]
+      }
+    ]
+  },
+  "brTable": [
+    {
+      "br": "BR-004",
+      "kind": "display",
+      "copy": "invoice.field.total",
+      "cell": "SC-002?state=default&record=draft"
+    },
+    {
+      "br": "BR-007",
+      "kind": "server",
+      "error": "INVOICE_NOT_DRAFT",
+      "http": 409,
+      "copy": "error.invoice.locked",
+      "cell": "SC-002?state=submit-failed"
+    }
+  ],
+  "noUi": [
+    {
+      "ref": "invoice.rowVersion",
+      "reason": "technical field"
+    }
+  ],
+  "kitNeeds": [
+    "button",
+    "link",
+    "table",
+    "alert",
+    "badge",
+    "empty",
+    "skeleton"
+  ],
+  "widgets": [],
+  "calls": [
+    {
+      "id": 1,
+      "q": "Can two clerks edit one invoice at once?",
+      "recommended": "no: one clerk per invoice",
+      "answer": "no"
+    }
+  ],
+  "asserts": [
+    {
+      "fd": "FD-001",
+      "cell": "SC-002?state=default&record=draft",
+      "selector": "[data-ui=total]",
+      "property": "text",
+      "matches": "€"
+    }
+  ]
+}

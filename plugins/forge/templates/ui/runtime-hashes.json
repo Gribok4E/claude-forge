@@ -1,0 +1,8 @@
+{
+  "0.1.0": {
+    "pin.js": "sha256:1ba9f6430e1d06f9250670cac614d467a35ba851a834bda54a884afccafa7b94",
+    "render.js": "sha256:68b5954ce0785d882a140741135de16678e346234fda689da398056ab19d8b75",
+    "shell.css": "sha256:e5a8d71040f8beeb70725c5870d06a7b18b648a5bf2380f9195c2754a8f58bbc",
+    "shell.js": "sha256:2c5c2fed746c4ec4cb9505797bb014a339b89a84aab06fbc40c27752db35f78b"
+  }
+}

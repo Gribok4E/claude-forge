@@ -1,0 +1,4 @@
+Your invoice is ready
+
+You can pay it within two weeks.
+Total {invoice.total}

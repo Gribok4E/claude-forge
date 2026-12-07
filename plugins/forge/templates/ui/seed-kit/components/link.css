@@ -1,0 +1,14 @@
+.kit-link {
+  color: var(--color-accent);
+  text-decoration: underline;
+  min-height: var(--size-target);
+}
+.kit-link:hover,
+.kit-link.kit-is-hover {
+  text-decoration-thickness: var(--border-width-strong);
+}
+.kit-link:focus-visible,
+.kit-link.kit-is-focus {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
+}

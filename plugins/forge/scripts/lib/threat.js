@@ -7,7 +7,7 @@ const ROUTE = new RegExp('^(' + METHODS.join('|') + ')\\s+(/\\S*)$', 'i');
 const COMMAND = /^[A-Za-z][\w.:-]*(?: [\w.:-]+){0,3}$/;
 const TABLES = [
   { name: 'Trust boundaries', columns: ['boundary', 'who crosses', 'check'] },
-  { name: 'Authorization matrix', columns: ['operation', 'anonymous'] },
+  { name: 'Authorization matrix', columns: ['operation'] },
   { name: 'Secrets', columns: ['secret', 'where it lives locally', 'where in production', 'never in'] },
   { name: 'Personal data', columns: ['field', 'purpose', 'where stored'] },
   { name: 'Supply chain', columns: ['dependency or image', 'pinned version', 'source', 'audit'] },

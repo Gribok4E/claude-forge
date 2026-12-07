@@ -57,7 +57,7 @@
       "unclosed quotation mark",
       "\\bORA-\\d{5}\\b",
       "node_modules[\\\\/]",
-      "\\b(select|insert|update|delete)\\b.+\\b(from|into|set)\\b.+\\bwhere\\b"
+      "\\b(select|insert|update|delete)\\s[^;]{0,120}?\\b(from|into|set)\\s[^;]{0,120}?\\bwhere\\b"
     ],
     "serverSetUnchanged": true
   }
