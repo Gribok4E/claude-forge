@@ -26,7 +26,7 @@ function optionalLib(ctx, name) {
 function fromProblems(prefix, problems) {
   const list = Array.isArray(problems) ? problems : [];
   const errors = list.filter((item) => item.level !== 'warn');
-  const lines = list.map((item) => `${prefix} ${item.id}${item.level === 'warn' ? ' (warning)' : ''}: ${oneLine(item.msg)}`);
+  const lines = list.map((item) => `${prefix}${item.id ? ' ' + item.id : ''}${item.level === 'warn' ? ' (warning)' : ''}: ${oneLine(item.msg)}`);
   return { ok: errors.length === 0, lines: lines.slice(0, MAX_LINES).concat(lines.length > MAX_LINES ? [`... and ${lines.length - MAX_LINES} more`] : []) };
 }
 
@@ -84,9 +84,31 @@ function optionalLints(ctx, wanted) {
   for (const item of wanted) {
     const mod = optionalLib(ctx, item.lib);
     if (!mod || typeof mod[item.fn] !== 'function') continue;
-    out.push({ name: item.lib, run: () => providerResult(item.lib, mod[item.fn](ctx, ...(item.args || []))) });
+    out.push(guardedLint(item.lib, () => mod[item.fn](ctx, ...(item.args || []))));
   }
   return out;
+}
+
+/** A lint of another area that needs the feature: { name, run }. check() gives a provider result; a throw of the provider is red, never a crash of the gate. */
+function guardedLint(name, check) {
+  return {
+    name,
+    run() {
+      try {
+        return providerResult(name, check());
+      } catch (err) {
+        return { ok: false, lines: [`${name} lint: ${oneLine(err && err.message ? err.message : err)}`] };
+      }
+    },
+  };
+}
+
+/** The lint "ui" of a feature with UI: the check fn of ui-handoff ('needsCheck' or 'planCheck'). No UI or no module gives no lint. */
+function uiLints(ctx, fn) {
+  if (ctx.feature.control.ui !== true) return [];
+  const handoff = optionalLib(ctx, 'ui-handoff');
+  if (!handoff || typeof handoff[fn] !== 'function') return [];
+  return [guardedLint('ui', () => handoff[fn](ctx))];
 }
 
 // #endregion
@@ -124,4 +146,4 @@ function ownState(ctx, gate) {
 
 // #endregion
 
-module.exports = { optionalLib, fromProblems, changeLint, uncommitted, committedLint, optionalLints, acceptedTargets, sourcesNotChecked, ownState };
+module.exports = { optionalLib, fromProblems, changeLint, uncommitted, committedLint, optionalLints, guardedLint, uiLints, acceptedTargets, sourcesNotChecked, ownState };

@@ -237,20 +237,53 @@ function treeOf(ctx) {
   }
 }
 
+function diffLine(item) {
+  const what = [item.kind, item.rule || item.name || item.host || ''].filter(Boolean).join(' ');
+  const place = item.file ? ` in ${item.file}${item.line ? ':' + item.line : ''}` : item.commit ? ` in commit ${String(item.commit).slice(0, 7)}` : '';
+  return what + place;
+}
+
 /**
- * Measure, judge and append quick.checked: { ok, stops, reasons, size }.
- * Throws EFEATURE when the branch has a feature, ENOQUICK, EBASE.
+ * The diff check of area 09b on the work tree: { ran, ok, red: string[] }.
+ * @remarks It records nothing. A plugin copy without diffcheck.js, or a check that cannot run, gives ran: false and ok: true.
  */
-function check(ctx) {
+function diffcheck(ctx, options) {
+  let lib = options && options.diffcheck;
+  if (lib === undefined) {
+    try {
+      lib = require('./diffcheck');
+    } catch (err) {
+      lib = null;
+    }
+  }
+  if (!lib || typeof lib.run !== 'function') return { ran: false, ok: true, red: [] };
+  try {
+    const result = lib.run(ctx, { scope: 'worktree', record: false });
+    const red = Array.isArray(result.red) ? result.red.map(diffLine) : [];
+    return { ran: true, ok: result.ok !== false && red.length === 0, red };
+  } catch (err) {
+    return { ran: false, ok: true, red: [], error: oneLine(err && err.message ? err.message : err) };
+  }
+}
+
+/**
+ * Measure, judge, run the diff check and append quick.checked: { ok, stops, reasons, size, diff }.
+ * Throws EFEATURE when the branch has a feature, ENOQUICK, EBASE.
+ * @remarks ok is false for a size stop and for a red diff check (stop code "diffcheck"). options.diffcheck replaces the module (tests).
+ */
+function check(ctx, options) {
   const blocking = blocker(ctx);
   if (blocking) throw fail('EFEATURE', `this branch has the feature ${blocking}`);
   const size = measure(ctx);
   const verdict = judge(size);
+  const diff = diffcheck(ctx, options);
+  const stops = diff.ok ? verdict.stops : verdict.stops.concat('diffcheck');
+  const ok = verdict.ok && diff.ok;
   store.append(ctx, 'quick.checked', {
-    ok: verdict.ok, files: size.files, lines: size.lines, limit: { files: LIMIT.files, lines: LIMIT.lines },
-    tree: treeOf(ctx), round: size.round, stops: verdict.stops,
+    ok, files: size.files, lines: size.lines, limit: { files: LIMIT.files, lines: LIMIT.lines },
+    tree: treeOf(ctx), round: size.round, stops,
   });
-  return Object.assign({ size }, verdict);
+  return Object.assign({ size }, verdict, { ok, stops, sizeOk: verdict.ok, diff });
 }
 
-module.exports = { LIMIT, start, check, measure, judge, classify, roundOf, recordOf, blocker };
+module.exports = { LIMIT, start, check, measure, judge, diffcheck, classify, roundOf, recordOf, blocker };

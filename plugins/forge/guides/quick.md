@@ -12,7 +12,7 @@ Limits (a script checks them):
 1. Run `forgectl quick start`. It records the start commit of the change. Files that were changed before the start are not counted: do not touch them.
 2. Write the failing test first, or change the test that covers the line. Run it and see it fail. A change with no behaviour (a comment, a text file) needs no new test: say so in the report.
 3. Write the smallest code that passes. Run the tests of the touched project with the test command of the repo.
-4. Run `forgectl quick check`. It prints `quick: ok` or `quick: STOP` with the reasons.
+4. Run `forgectl quick check`. It prints `quick: ok` or `quick: STOP` with the reasons. It also runs the diff check on the work tree (secret, conflict marker, build output). `quick: RED` names what it found: fix it and run the check again.
 5. Commit with explicit paths: `git add <file>`, then `git commit -m "<message>"`. Never `git add -A`.
 6. Run `forgectl quick check` again. It prints the review range `<start>..HEAD` when all is committed.
 7. Start one fresh `forge:reviewer` agent for this range (`forgectl guide agents`). Its task is: the range, the text of the user, and "review `git diff <start>..HEAD` for bugs and missing tests". Fix what it finds, commit, and run step 6 again. One review round only.

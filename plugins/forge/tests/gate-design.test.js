@@ -35,14 +35,13 @@ test('gate design: the module has the gate shape and names design.md as a whole'
   const w = world();
   for (const key of ['documents', 'lints', 'summary', 'canApprove']) assert.strictEqual(typeof gate[key], 'function', key);
   assert.deepStrictEqual(gate.documents(w.ctx), [{ path: 'docs/inv-export/design.md' }]);
-  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'committed', 'design']);
+  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'committed', 'design', 'signals', 'rules', 'quality']);
 });
 
 test('gate design: the good documents pass every lint', async () => {
   const w = world();
-  assert.deepStrictEqual(await runLints(w.ctx), {
-    change: { ok: true, lines: [] }, committed: { ok: true, lines: [] }, design: { ok: true, lines: [] },
-  });
+  const ok = { ok: true, lines: [] };
+  assert.deepStrictEqual(await runLints(w.ctx), { change: ok, committed: ok, design: ok, signals: ok, rules: ok, quality: ok });
 });
 
 test('gate design: a costly decision that forge picked is red, with the rule ID in the line', async () => {
@@ -113,7 +112,7 @@ test('gate design: the summary names the answers of the user, the veto list, the
   const w = world();
   store.append(w.ctx, 'cites.checked', { rules: 2, verified: 1, unverified: 1, conflict: 0, stale: 0, notChecked: ['Confluence page "Export rules"'] });
   assert.deepStrictEqual(gate.summary(w.ctx), {
-    what: ['design.md: prose 25/200, 14 sections, 4 n/a'],
+    what: ['design.md: prose 34/200, 14 sections, 4 n/a'],
     extra: [
       'costly decisions (your answers): D-006 storage of an export = SQL table',
       'tools and downloads: 2 rows, 1 missing here: playwright chromium -> npx playwright install chromium',
@@ -130,6 +129,77 @@ test('gate design: a part that cannot run locally is listed under not verified',
   const w = world();
   w.edit('design', 'n/a: no new component', 'The stack is one container.\ncannot run locally: the tax office gateway (no sandbox)');
   assert.deepStrictEqual(gate.summary(w.ctx).notVerified.slice(1), ['cannot run locally: the tax office gateway (no sandbox)']);
+});
+
+test('gate design: the heading form "Cannot run locally" of the local stack fragment is read too', () => {
+  const w = world();
+  w.edit('design', 'n/a: no new component', 'The stack is one container.\n\n### Cannot run locally\n\n<!-- one line per part -->\n- the tax office gateway (no sandbox)\n\n### Exceptions\n\nnone');
+  assert.deepStrictEqual(gate.summary(w.ctx).notVerified.slice(1), ['cannot run locally: the tax office gateway (no sandbox)']);
+  w.edit('design', '- the tax office gateway (no sandbox)', 'none');
+  assert.deepStrictEqual(gate.summary(w.ctx).notVerified.length, 1);
+});
+
+test('gate design: the lint quality checks the table of DS-07 and skips a section that is n/a', async () => {
+  const w = world();
+  assert.deepStrictEqual((await runLints(w.ctx)).quality, { ok: true, lines: [] });
+  const head = '| check | tool | command | report | source | mode | threshold |\n|---|---|---|---|---|---|---|\n';
+  w.edit('design', 'n/a: the profile of the repo stays', head + '| lint | eslint | npx eslint . | - | repo | gate | - |');
+  assert.deepStrictEqual((await runLints(w.ctx)).quality, { ok: true, lines: [] });
+  w.edit('design', '| lint | eslint | npx eslint . | - | repo | gate | - |', '| lint | eslint | npx eslint . | - | repo | gate | - |\n| lint | eslint | npx eslint src | - | repo | gate | - |');
+  const twice = (await runLints(w.ctx)).quality;
+  assert.strictEqual(twice.ok, false);
+  assert.match(twice.lines[0], /^quality lint: the check "lint" has two rows \(line \d+\)$/);
+  w.write('design', w.read('design').replace(head, '| Check | Tool | Source | Mode | Threshold |\n|---|---|---|---|---|\n'));
+  const old = (await runLints(w.ctx)).quality;
+  assert.strictEqual(old.ok, false);
+  assert.match(old.lines[0], /^quality lint: the table "Quality profile" has no column "command" \(line \d+\)$/);
+});
+
+test('gate design: the lint quality asks for every check of the recipe of the feature', async () => {
+  const w = world({ extra: { recipe: 'generic' } });
+  const head = '| check | tool | command | report | source | mode | threshold |\n|---|---|---|---|---|---|---|\n';
+  w.edit('design', 'n/a: the profile of the repo stays', head + '| lint | eslint | npx eslint . | - | repo | gate | - |');
+  const result = (await runLints(w.ctx)).quality;
+  assert.strictEqual(result.ok, false);
+  assert.match(result.lines[0], /^quality lint: the check "secrets" of the recipe has no row\./);
+});
+
+test('gate design: with UI the lint ui runs the data needs check of the handoff', async () => {
+  const w = world();
+  assert.strictEqual(gate.lints(w.ctx).some((lint) => lint.name === 'ui'), false);
+  w.approve('spec', 'spec');
+  store.append(w.ctx, 'gate.approved', { gate: 'spec', hashes: w.ctx.feature.control.gates.spec.approved.hashes, tree: null, ui: true });
+  w.ctx.reload();
+  const lint = gate.lints(w.ctx, asWritten).find((item) => item.name === 'ui');
+  assert.ok(lint, 'the lint ui is in the list');
+  const result = await lint.run();
+  assert.strictEqual(result.ok, false, 'no ui map: the check is red, it does not throw');
+  assert.match(result.lines[0], /^ui lint: /);
+});
+
+test('templates: the tables of design.md and architecture.md have the columns that the lints of the other areas read', () => {
+  const signals = require('../scripts/lib/signals');
+  const quality = require('../scripts/lib/quality');
+  const stacklint = require('../scripts/lib/stacklint');
+  for (const name of ['design.md', 'architecture.md']) {
+    const text = fs.readFileSync(path.join(__dirname, '..', 'templates', name), 'utf8');
+    const table = signals.parseSignalTable(text);
+    assert.deepStrictEqual(table.problems.filter((item) => /must have the columns|is missing/.test(item.text)), [], name);
+    assert.deepStrictEqual([table.hasHealth, table.rows.length], [true, 1], name);
+    assert.deepStrictEqual(signals.localStack(text).map((row) => row.name), ['<component>'], name);
+    assert.deepStrictEqual(quality.parseProfile(text).errors, [], name);
+    assert.strictEqual(stacklint.readTools(text)[0].name, '<name or image:tag>', name);
+  }
+  const plan = fs.readFileSync(path.join(__dirname, '..', 'templates', 'plan.md'), 'utf8');
+  assert.match(plan, /^tap: /m);
+  assert.match(plan, /^monitor-ui: /m);
+});
+
+test('gateparts: a provider that throws gives a red lint, and a problem without an ID has no empty ID', () => {
+  const thrown = parts.guardedLint('signals', () => { throw new Error('signals lint: docs/x/design.md\nnot found'); }).run();
+  assert.deepStrictEqual(thrown, { ok: false, lines: ['signals lint: signals lint: docs/x/design.md not found'] });
+  assert.deepStrictEqual(parts.fromProblems('signals lint', [{ id: '', level: 'error', msg: 'no table' }, { id: 'R-001', level: 'warn', msg: 'two rows' }]),
+    { ok: false, lines: ['signals lint: no table', 'signals lint R-001 (warning): two rows'] });
 });
 
 test('gate design: canApprove needs the approved gate spec, and a spec that still holds its approved text', () => {
@@ -162,7 +232,7 @@ test('gate design: forgectl propose design prints the proposal with the lines of
   ctx.out.finish();
   assert.match(lines[0], /^PROPOSAL design {2}feature inv-export {2}tier M/);
   for (const wanted of [
-    'What it is: design.md: prose 25/200, 14 sections, 4 n/a',
+    'What it is: design.md: prose 34/200, 14 sections, 4 n/a',
     'costly decisions (your answers): D-006 storage of an export = SQL table',
     'Changed since last approval: first proposal',
     'Not verified: playwright chromium is not on this machine (optional)',
@@ -170,7 +240,7 @@ test('gate design: forgectl propose design prints the proposal with the lines of
     'To approve, the user types alone on one line:  /forge:approve design',
   ]) assert.ok(lines.includes(wanted), wanted + '\n' + lines.join('\n'));
   assert.ok(lines.length <= 40);
-  assert.deepStrictEqual(store.lastEvent(ctx, 'gate.proposed').data.lintSet, ['change', 'committed', 'design']);
+  assert.deepStrictEqual(store.lastEvent(ctx, 'gate.proposed').data.lintSet, ['change', 'committed', 'design', 'signals', 'rules', 'quality']);
   w.edit('design', '| D-006 | storage of an export |', '| D-008 | storage of an export |');
   w.repo.commit('docs: design');
   lines.length = 0;

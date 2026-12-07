@@ -6,7 +6,7 @@ Exit: forgectl propose design
    With UI: read the approved screen list. Each screen (`SC-`) names the data it needs.
 2. Copy `templates/design.md` of the plugin to `docs/<feature>/design.md`. Keep the 14 sections and their order.
 3. List the costly decisions: every choice whose topic is on the always-ask list (storage, data model, public contract, security, new dependency, new service). For each one write 2 or 3 options with: fit to the patterns, effect on the numbers of the spec, cost of the data change, effort, risk, undo cost.
-   Deep: if this plugin version has the workflow `design-options`, run it. Its designers return options and open questions. They never choose.
+   Deep: if this plugin version has the workflow `design-options`, run it. Its designers return options and open questions. The result may name one option as recommended, with the reason. That is advice only: the user chooses.
 4. Ask the user every costly decision in one round (`forgectl guide asking`): the options and your recommendation. Record each answer as a `D-nnn` row. Never pick a costly decision yourself. The rows go into DS-02.
 5. Decide details that are cheap to undo yourself. Record each as a `D-nnn` row with `picked: default` and its topic. Put them into DS-14 with the undo cost. The user can veto each one at the gate.
 6. Existing repo: fill the table "Patterns to follow" in DS-01 from the scout reports: concern, standard, example `file:line`. Two variants of one concern in the code: ask the user which one is the standard.

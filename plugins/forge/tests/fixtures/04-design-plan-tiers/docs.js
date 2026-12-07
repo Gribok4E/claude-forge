@@ -83,11 +83,21 @@ Signals: none (same events)
 
 - BR-001 relied on
 
+## Rules by example
+
+no table: BR-001 (a fact without conditions)
+
 ## Abuse cases
 
-| id | category | actor | scenario | ends as |
-|---|---|---|---|---|
-| AB-001 | tenant | insider | An accountant of tenant A asks for the export of tenant B. | 404 |
+| id | category | actor | case | touches | ends as |
+|---|---|---|---|---|---|
+| AB-001 | value-tamper | insider | An accountant of tenant A sends the id of tenant B. | BR-001 | AC-001.2 |
+n/a: replay (the export only reads)
+n/a: race (the export only reads)
+n/a: limit-bypass (no limit in this feature)
+n/a: time (no deadline in this feature)
+n/a: reversal (nothing to undo)
+n/a: audit-gap (the request log names the user)
 
 ## Assumptions
 
@@ -132,11 +142,19 @@ n/a: no new component
 
 ## DS-06 Observability
 
-Mode: touched parts only
+Mode: adopt
 
-| S-nnn | Kind | Name | Attributes | Alert | e2e |
-|---|---|---|---|---|---|
-| S-001 | counter | export.done | tenant | none | yes |
+### Health
+
+| Service | Live | Ready | Hard dependencies |
+|---|---|---|---|
+| api | /health/live | /health/ready | - |
+
+### Signals
+
+| ID | Kind | Name | Attributes | For | Alert | e2e |
+|---|---|---|---|---|---|---|
+| S-001 | metric | export.done | result{ok\\|fail} | R-001 | no | yes |
 
 ## DS-07 Quality profile
 
@@ -153,6 +171,14 @@ n/a: no external call
 ## DS-10 Security
 
 Only an accountant may call the export. The tenant comes from the token.
+
+n/a: Trust boundaries (no new boundary)
+n/a: Authorization matrix (the route keeps the role check of the repo)
+n/a: Secrets (no new secret)
+n/a: Personal data (no new field)
+n/a: Supply chain (no new dependency)
+n/a: Critical operations (the export only reads)
+n/a: Server-set fields (no new field)
 
 ## DS-11 Tools and downloads
 
@@ -215,6 +241,8 @@ task: ./dev test
 milestone: ./dev verify
 final: ./dev verify
 results: TestResults/**/*.trx trx
+tap: http://localhost:4318
+monitor-ui: http://localhost:18888
 \`\`\`
 
 ## Protected files

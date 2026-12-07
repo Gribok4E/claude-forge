@@ -55,13 +55,13 @@ test('gate plan: the module has the gate shape and names the contract part of pl
   const w = world();
   for (const key of ['documents', 'lints', 'summary', 'canApprove']) assert.strictEqual(typeof gate[key], 'function', key);
   assert.deepStrictEqual(gate.documents(w.ctx), [{ path: 'docs/inv-export/plan.md', part: 'contract' }]);
-  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'committed', 'plan', 'tier', 'baseline']);
+  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'committed', 'plan', 'tier', 'baseline', 'signals']);
 });
 
 test('gate plan: the good documents with a baseline pass every lint', async () => {
   const w = ready();
   const ok = { ok: true, lines: [] };
-  assert.deepStrictEqual(await runLints(w.ctx), { change: ok, committed: ok, plan: ok, tier: ok, baseline: ok });
+  assert.deepStrictEqual(await runLints(w.ctx), { change: ok, committed: ok, plan: ok, tier: ok, baseline: ok, signals: ok });
 });
 
 test('gate plan: a missing AC row is red with the rule ID; a missing plan.md too', async () => {
@@ -152,7 +152,7 @@ test('gate plan: the summary shows milestones, coverage, verify, baseline, plan 
   store.append(w.ctx, 'note.added', { text: 'plan-check: 5 findings, 4 fixed, 1 asked (D-012)' });
   const s = gate.summary(w.ctx);
   assert.deepStrictEqual(s.what, [
-    'plan.md contract part: marker at line 53',
+    'plan.md contract part: marker at line 55',
     'milestones: M1 Export CSV (2), M2 Customer filter (1). 3 tasks, 2 full cards',
     'coverage: 4 AC, 1 AB, 0 FL, 1 S. manual: AC-002.2 (needs a real printer). nv: none',
   ]);
@@ -182,6 +182,24 @@ test('gate plan: after an approval the summary lists the changed cards', () => {
   assert.strictEqual(gate.summary(w.ctx).extra.some((line) => line === 'plan check: no note recorded.  tier check: M is right'), true);
 });
 
+test('gate plan: with UI the lint ui runs the plan check of the handoff; a CLI product needs no tap line', async () => {
+  const w = ready();
+  assert.strictEqual(gate.lints(w.ctx).some((lint) => lint.name === 'ui'), false);
+  store.append(w.ctx, 'gate.approved', { gate: 'spec', hashes: w.ctx.feature.control.gates.spec.approved.hashes, tree: null, ui: true });
+  w.ctx.reload();
+  const lint = gate.lints(w.ctx).find((item) => item.name === 'ui');
+  assert.ok(lint, 'the lint ui is in the list');
+  const result = await lint.run();
+  assert.strictEqual(result.ok, false, 'no ui map: the check is red, it does not throw');
+  assert.match(result.lines[0], /^ui lint: /);
+  const service = ready();
+  service.edit('plan', 'tap: http://localhost:4318\nmonitor-ui: http://localhost:18888\n', '');
+  assert.deepStrictEqual((await runLints(service.ctx)).signals, { ok: false, lines: ['signals lint: the verify block has no "tap:" line', 'signals lint: the verify block has no "monitor-ui:" line'] });
+  const cli = ready({ extra: { productKind: 'cli' } });
+  cli.edit('plan', 'tap: http://localhost:4318\nmonitor-ui: http://localhost:18888\n', '');
+  assert.deepStrictEqual((await runLints(cli.ctx)).signals, { ok: true, lines: [] });
+});
+
 test('gate plan: forgectl propose plan prints the proposal and says that it unlocks code', async () => {
   const w = ready();
   const lines = [];
@@ -191,7 +209,7 @@ test('gate plan: forgectl propose plan prints the proposal and says that it unlo
   ctx.out.finish();
   assert.match(lines[0], /^PROPOSAL plan {2}feature inv-export {2}tier M/);
   for (const wanted of [
-    'What it is: plan.md contract part: marker at line 53',
+    'What it is: plan.md contract part: marker at line 55',
     '  milestones: M1 Export CSV (2), M2 Customer filter (1). 3 tasks, 2 full cards',
     'baseline: 412 tests, 1 failed at baseline (OrderTests.Rounds_half_up), level partial',
     'Weakened: gap old routes: not verified; AC-002.2: manual (needs a real printer)',

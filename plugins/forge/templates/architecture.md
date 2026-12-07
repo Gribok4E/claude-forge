@@ -23,29 +23,46 @@
 
 ## DS-05 Local stack
 
-<!-- Fill from templates/parts/local-stack.md. Write image tags and file names in backticks. -->
-| Component | Local form | Image tag | Health check |
-|---|---|---|---|
-| <component> | <container, process, fake> | <pinned tag> | <command or URL> |
+Runner: compose
 
-Runner: <./dev>
+<!-- Fill from templates/parts/local-stack.md. One row per component. Roles: app, dependency, fake, telemetry, monitor-ui. -->
+<!-- Write image tags and file names in backticks. Pin every tag, never "latest". -->
+| Component | Role | Local form | Image and tag | Health check | Emulated |
+|---|---|---|---|---|---|
+| <component> | <role> | <container, process, fake> | <image>:<pinned tag> | <command or URL> | no |
+
 Cannot run locally: <name (reason) or none>
 
 ## DS-06 Observability
 
-<!-- Fill from templates/parts/observability.md. At most 40 lines. -->
-Mode: <full, touched parts only, n/a>
+Mode: build | adopt
 
-| S-nnn | Kind | Name | Attributes | Alert | e2e |
-|---|---|---|---|---|---|
-| S-001 | <span, counter, log> | <name> | <attributes> | <rule or none> | <yes or no> |
+<!-- Fill from templates/parts/observability.md. Keep one mode. At most 40 lines. A CLI or a library needs no health table. -->
+### Health
+
+| Service | Live | Ready | Hard dependencies |
+|---|---|---|---|
+| <app> | /health/live | /health/ready | <db, ...> |
+
+### Signals
+
+<!-- Kind: metric, log or span. For: R-nnn or service:<name>. Alert: no, or the alert name. e2e: yes, or no (reason). -->
+| ID | Kind | Name | Attributes | For | Alert | e2e |
+|---|---|---|---|---|---|---|
+| S-001 | <metric, log, span> | <name> | <attributes> | <R-nnn or service:<app>> | no | yes |
+
+### Alerts
+
+<!-- One line per alert: "- <alert name>: ops/alerts/<file>.yaml". Write "none" before the first alert signal. -->
+none
 
 ## DS-07 Quality profile
 
-<!-- Fill from templates/parts/design-quality.md. Write config file names in backticks. -->
-| Check | Tool | Source | Mode | Threshold |
-|---|---|---|---|---|
-| <check> | <tool> | <config file> | <fail, warn> | <value> |
+<!-- Fill from templates/parts/design-quality.md. One row per check. source: repo, recipe or user. mode: gate, report or none (reason). -->
+<!-- command: one plain command, with no pipe, no redirect, no ";" and no "&". -->
+| check | tool | command | report | source | mode | threshold |
+|---|---|---|---|---|---|---|
+| <check> | <tool> | <command> | <glob of the result files or -> | <source> | <mode> | <value or -> |
 
 ## DS-08 Dependency rules
 
@@ -61,7 +78,7 @@ Mode: <full, touched parts only, n/a>
 
 <!-- Every tool, image, browser and package the design needs. Pin every version, never "latest". Forge installs nothing. -->
 <!-- Kind: command, image, package or browser. Here: yes or no, as "forgectl baseline env" prints it. Needed: must or optional. -->
-| Name | Kind | Version | Size | Sends out | Licence | Here | Install | Needed | For |
+| Tool or image | Kind | Version | Size | Sends out | Licence | Here | Install | Needed | For |
 |---|---|---|---|---|---|---|---|---|---|
 | <name or image:tag> | command | <pinned> | <size> | <what leaves the machine> | <licence> | <yes or no> | <command> | must | <what needs it> |
 

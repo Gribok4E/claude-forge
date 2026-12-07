@@ -9,7 +9,7 @@ A program has four documents in `docs/<program>/`: `product.md` (what the produc
    - `integration` (the default for a new product): the program branch is the base. Each feature branch starts from it. The user merges each finished feature into it by hand.
    - `host` (for a team repo): the program documents go to the default branch by their own pull request. Each feature branch starts from the default branch.
    Never pick the model yourself.
-3. Write the three documents from the templates of the plugin:
+3. Write the three documents from the templates of the plugin. Start from what the user confirmed in the playback (`forgectl guide discover-product`): the summary becomes the Goals of `product.md`, each requirement names its `D-nnn` as source, and each feature of the confirmed list becomes one roadmap item.
    - `templates/product.md` -> `product.md`. One line per requirement `R-nnn`, with `source:`. Numbers (volume, response time, users, retention) are requirements too.
    - `templates/architecture.md` -> `architecture.md`. It has 10 of the design sections, with the same rules as `design.md` (`forgectl guide design`, steps 3 to 6 and 8): the user answers every costly decision; every tool has a pinned version; run `forgectl baseline env` for the column "Here".
    - `templates/roadmap.md` -> `roadmap.md`. One row per item: `F-nn`, title, kind, covers, depends on, tier (S or M), size, risk, hot areas. Write the line `branch model: <model> (D-nnn)` with the decision of step 2.

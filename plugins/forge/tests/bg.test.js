@@ -231,3 +231,37 @@ test('cards/jobs: status and next lines for each job state; no job gives no line
   assert.match(next[3], /^jobs done: facts\. Logs: /);
   assert.ok(card.name === 'jobs' && Number.isFinite(card.order) && typeof card.resume === 'undefined');
 });
+
+test('cards/jobs: at depth deep the card prints the state of the prep notes of the proposed gate from deep.prepState', (t) => {
+  const deep = require('../scripts/lib/deep');
+  const live = require('../scripts/lib/live');
+  const { repo, ctx } = world(t, { feature: 'feat', tier: 'M', depth: 'deep' });
+  repo.write('docs/feat/spec.md', '# Spec\n');
+  assert.deepStrictEqual(card.status(ctx), []);
+  const hashes = { 'docs/feat/spec.md': live.hashKey(repo.top, 'docs/feat/spec.md') };
+  store.append(ctx, 'gate.proposed', { gate: 'spec', hashes, tree: null });
+  ctx.reload();
+  assert.deepStrictEqual(card.status(ctx), []);
+  deep.storeResult(ctx, 'prep', { gate: 'spec', inputs: hashes, notes: [{ id: 'conventions', summary: 's', refs: [] }] });
+  assert.strictEqual(deep.prepState(ctx, 'spec'), 'fresh');
+  assert.deepStrictEqual([card.status(ctx), card.next(ctx)], [['prep spec: fresh'], ['prep spec: fresh']]);
+  deep.storeResult(ctx, 'prep', { gate: 'spec', inputs: { 'docs/feat/spec.md': 'sha256:00' }, notes: [] });
+  assert.deepStrictEqual(card.status(ctx), ['prep spec: out of date (a document changed). Run: forgectl deep start prep --gate spec']);
+  const standard = world(t, { feature: 'feat', tier: 'M', depth: 'standard' });
+  store.append(standard.ctx, 'gate.proposed', { gate: 'spec', hashes: {}, tree: null });
+  standard.ctx.reload();
+  assert.deepStrictEqual(card.status(standard.ctx), []);
+});
+
+test('bg: the job commands of the gate table exist in this plugin; the stack check uses the launcher of the checkout', (t) => {
+  const { repo, ctx } = world(t);
+  const rules = bg.loadRules(ctx.pluginRoot);
+  for (const gate of Object.keys(rules.gateJobs)) {
+    const picked = bg.pickGateJobs(ctx, gate === 'mN' ? 'm2' : gate, { facts: { targetsConfirmed: true, hasStack: true } });
+    assert.deepStrictEqual(picked.filter((row) => row.skip !== null).map((row) => `${gate}:${row.job}:${row.skip}`), []);
+  }
+  assert.deepStrictEqual(bg.pickGateJobs(ctx, 'm2', { facts: { hasStack: true } }).find((row) => row.job === 'retro').argv, ['retro', '--scope', 'm2']);
+  assert.strictEqual(bg.hasStack(ctx), false);
+  repo.write(process.platform === 'win32' ? 'dev.cmd' : 'dev', 'echo dev\n');
+  assert.strictEqual(bg.hasStack(ctx), true);
+});

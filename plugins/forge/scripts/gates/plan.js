@@ -131,6 +131,7 @@ module.exports = {
       tierLint(ctx),
       baselineLint(ctx),
       ...parts.optionalLints(ctx, [{ lib: 'signals', fn: 'lint', args: ['plan'] }]),
+      ...parts.uiLints(ctx, 'planCheck'),
     ];
   },
 

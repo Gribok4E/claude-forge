@@ -87,7 +87,7 @@ test('designdoc: D1 fixed sections, order, n/a, inherits', () => {
   assert.deepStrictEqual(lintWith((w) => w.edit('design', 'n/a: no external call', 'inherits: architecture')), ['D1 DS-09 says "inherits: architecture", but the feature belongs to no program']);
   assert.deepStrictEqual(lintWith((w) => w.edit('design', 'n/a: no external call', 'inherits: architecture\n- one more queue'), { program: 'billing' }), []);
   assert.deepStrictEqual(lintWith((w) => w.write('design', w.read('design') + '\n## DS-15 Extra\n\ntext\n\n## DS-13 Risks\n\nagain\n')),
-    ['D1 DS-13 is there twice', 'D1 DS-15 is not a section of design.md', 'D9 T02: DS-13 is defined twice in design.md (lines 70 and 86)']);
+    ['D1 DS-13 is there twice', 'D1 DS-15 is not a section of design.md', 'D9 T02: DS-13 is defined twice in design.md (lines 86 and 102)']);
   const w = makeWorld();
   worlds.push(w);
   w.edit('design', '## DS-13 Risks', '## DS-13 Risk list');
@@ -100,7 +100,7 @@ test('designdoc: D2 prose budget, table rows and the size of DS-06', () => {
   const rows = Array.from({ length: 17 }, (_, i) => `| risk ${i} | low | low | none |`).join('\n');
   assert.deepStrictEqual(lintWith((w) => w.edit('design', '| a large month | low | medium | the export runs in pages |', rows)).map((line) => line.replace(/line \d+/, 'line N')),
     ['D2 the table at line N has 17 rows, at most 16']);
-  assert.deepStrictEqual(lintWith((w) => w.edit('design', 'Mode: touched parts only', filler(40))), ['D2 DS-06 has 43 lines, at most 40']);
+  assert.deepStrictEqual(lintWith((w) => w.edit('design', 'Mode: adopt', filler(40))), ['D2 DS-06 has 48 lines, at most 40']);
 });
 
 test('designdoc: D3 a costly decision needs a D the user answered and two options', () => {

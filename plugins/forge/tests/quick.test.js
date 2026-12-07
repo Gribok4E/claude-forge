@@ -284,3 +284,39 @@ test('the guide names the limits, the two commands and follows the guide rules',
   }
   for (const span of text.match(/`forgectl quick [^`]+`/g) || []) assert.ok(command.usage.includes(span.slice(1, -1)), span);
 });
+
+test('check runs the diff check of the work tree: a conflict marker is red and nothing is recorded by the diff check', (t) => {
+  const repo = setup(t);
+  run(repo, ['start']);
+  repo.write('src/a.txt', 'one\ntwo\nthree\nfour\n');
+  const clean = quick.check(helper.ctxFor(repo));
+  assert.deepStrictEqual([clean.ok, clean.diff.ran, clean.diff.ok, clean.diff.red], [true, true, true, []]);
+  repo.write('src/a.txt', 'one\n<<<<<<< HEAD\ntwo\n=======\n2\n>>>>>>> other\nthree\n');
+  const r = run(repo, ['check']);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.text, /^quick: RED - the diff check found \d+ problems?: .*conflict-marker in src\/a\.txt:2/);
+  assert.match(r.text, /Fix it, then run the check again: forgectl quick check/);
+  assert.doesNotMatch(r.text, /This is not a quick change/);
+  const data = store.lastEvent(r.ctx, 'quick.checked').data;
+  assert.deepStrictEqual([data.ok, data.stops, data.files], [false, ['diffcheck'], 1]);
+  assert.strictEqual(store.lastEvent(r.ctx, 'diffcheck.run'), null);
+});
+
+test('check with a stubbed diff check: red items, a size stop that wins, a missing module and a check that throws', (t) => {
+  const repo = setup(t);
+  run(repo, ['start']);
+  repo.write('src/a.txt', 'one\ntwo\n');
+  const calls = [];
+  const red = { run(ctx, options) { calls.push(options); return { ok: false, red: [{ kind: 'secret', rule: 'aws-key', file: 'src/a.txt', line: 2 }, { kind: 'commit-message', rule: 'conventional', commit: '0123456789' }] }; } };
+  const first = quick.check(helper.ctxFor(repo), { diffcheck: red });
+  assert.deepStrictEqual(calls, [{ scope: 'worktree', record: false }]);
+  assert.deepStrictEqual([first.ok, first.sizeOk, first.stops], [false, true, ['diffcheck']]);
+  assert.deepStrictEqual(first.diff.red, ['secret aws-key in src/a.txt:2', 'commit-message conventional in commit 0123456']);
+  const none = quick.check(helper.ctxFor(repo), { diffcheck: null });
+  assert.deepStrictEqual([none.ok, none.diff], [true, { ran: false, ok: true, red: [] }]);
+  const broken = quick.check(helper.ctxFor(repo), { diffcheck: { run() { throw new Error('diffcheck: git\nfailed'); } } });
+  assert.deepStrictEqual([broken.ok, broken.diff.ran, broken.diff.error], [true, false, 'diffcheck: git failed']);
+  repo.write('big.txt', lines(151));
+  const both = quick.check(helper.ctxFor(repo), { diffcheck: red });
+  assert.deepStrictEqual([both.ok, both.sizeOk, both.stops], [false, false, ['lines', 'diffcheck']]);
+});

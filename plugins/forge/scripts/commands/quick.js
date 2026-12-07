@@ -3,6 +3,7 @@ const quick = require('../lib/quick');
 
 const USAGE = 'forgectl quick start | forgectl quick check';
 const NO_QUICK = 'quick: no quick change on this branch. The user types: /forge:quick <text>';
+const MAX_RED = 3;
 const WAY_OUT = 'This is not a quick change. Stop and tell the user. The user types: /forge:start <idea> on a new branch.';
 
 function refusal(exit, text) {
@@ -59,12 +60,19 @@ function check(ctx, argv) {
   if (argv.length > 0) throw refusal(2, 'forgectl quick: usage: ' + USAGE);
   const result = quick.check(ctx);
   const size = result.size;
-  if (!result.ok) {
+  if (!result.sizeOk) {
     ctx.out.line(`quick: STOP - ${result.reasons.join('; ')}.`);
     ctx.out.line(WAY_OUT);
     return 1;
   }
+  if (!result.diff.ok) {
+    const red = result.diff.red;
+    ctx.out.line(`quick: RED - the diff check found ${red.length === 1 ? '1 problem' : red.length + ' problems'}: ${red.slice(0, MAX_RED).join('; ')}${red.length > MAX_RED ? ` (+${red.length - MAX_RED} more)` : ''}.`);
+    ctx.out.line('Fix it, then run the check again: forgectl quick check');
+    return 1;
+  }
   ctx.out.line(`quick: ok - ${sizeText(size)}.`);
+  if (!result.diff.ran) ctx.out.line(`Not checked: the diff check did not run${result.diff.error ? ` (${result.diff.error})` : ''}.`);
   if (size.skipped > 0) ctx.out.line(`not counted: ${size.skipped} files that were changed before the start.`);
   if (size.files === 0) ctx.out.line('Nothing is changed yet.');
   else if (size.uncommitted > 0) ctx.out.line(`${size.uncommitted} files are not committed. Commit, then run the check again.`);

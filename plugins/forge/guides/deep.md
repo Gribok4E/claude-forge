@@ -29,7 +29,7 @@ At depth standard the same steps are single agents, and `forgectl deep start` re
 ## Rules
 
 1. `prep` topics are fixed per gate. `spec`: conventions of the repo, code paths per group of `R-` IDs, external systems. `design`: file map per component, test projects. `mN`: reading notes per task of the next milestone. Other gates have no `prep`.
-2. Prep notes are used only after the approval and only when they are fresh. `forgectl next` says when they are stale: the document changed after the scouts read it. Stale notes are not used. Run `prep` again or read the code yourself.
+2. Prep notes are used only after the approval and only when they are fresh. `forgectl next` says when they are out of date: the document changed after the scouts read it. Notes that are out of date are not used. Run `prep` again or read the code yourself.
 3. `attack --mode final` and `final-verify` send requests. They start only when every data target is confirmed as local and the stack is up. Start the stack first with `./dev up`. The agents send requests only to the loopback address.
 4. In mode `final` an attacker writes failing tests only in the attack folder, and each file name starts with the actor id. In the modes `spec` and `design` every agent only reads.
 5. No workflow commits, merges, runs `forgectl verify` or starts the stack. A wave never runs in a workflow: use `forgectl guide wave`.

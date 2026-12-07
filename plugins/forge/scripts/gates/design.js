@@ -34,6 +34,32 @@ function designLint(ctx, options) {
   };
 }
 
+/** The recipe of the feature for the quality profile, or null: control.extra.recipe, else a stack name. */
+function recipeOf(ctx, quality) {
+  const extra = ctx.feature.control.extra || {};
+  const name = [extra.recipe, extra.stack].find((value) => typeof value === 'string' && value !== '');
+  if (!name) return null;
+  try {
+    return quality.recipe(ctx.pluginRoot, name);
+  } catch (err) {
+    return null;
+  }
+}
+
+/** The lint "quality" of area 09b on the table of DS-07. A section that is n/a or inherited has no table to check. */
+function qualityLints(ctx) {
+  const quality = parts.optionalLib(ctx, 'quality');
+  if (!quality || typeof quality.lintProfile !== 'function') return [];
+  return [parts.guardedLint('quality', () => {
+    const text = textOf(ctx);
+    const section = text === null ? null : designdoc.parse(text).sections['DS-07'];
+    if (!section || section.na || section.inherits) return [];
+    const control = ctx.feature.control;
+    const found = quality.lintProfile(text, { tier: control.tier, existing: control.repoType === 'existing', recipe: recipeOf(ctx, quality) });
+    return found.map((item) => ({ id: '', level: 'error', msg: item.line ? `${item.msg} (line ${item.line})` : item.msg }));
+  })];
+}
+
 function count(n, word) {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
@@ -60,10 +86,25 @@ function dataLine(text) {
   return `data changes: ${of('additive')} additive, ${of('destructive')} destructive${other > 0 ? `, ${other} other` : ''}.${old ? ' ' + old : ''}`;
 }
 
+/** Parts that cannot run locally: the one-line form, and the lines under the heading "Cannot run locally" of the local stack fragment. */
 function cannotRun(text) {
   const section = designdoc.parse(text).sections['DS-05'];
-  const lines = section ? section.text.split(/\r?\n/).map((line) => line.trim().replace(/^[-*]\s+/, '')) : [];
-  return lines.filter((line) => /^cannot run locally:\s*\S/i.test(line) && !/^cannot run locally:\s*(none|n\/a)\b/i.test(line));
+  const lines = section ? section.text.split(/\r?\n/).map((line) => line.trim()) : [];
+  const out = [];
+  let inside = false;
+  for (const raw of lines) {
+    if (/^#{3,6}\s/.test(raw)) {
+      inside = /^#{3,6}\s+cannot run locally\s*$/i.test(raw);
+      continue;
+    }
+    const line = raw.replace(/^[-*]\s+/, '');
+    if (/^cannot run locally:\s*\S/i.test(line)) {
+      if (!/^cannot run locally:\s*(none|n\/a)\b/i.test(line)) out.push(line);
+    } else if (inside && line !== '' && !/^<!--.*-->$/.test(line) && !/^(none|n\/a)\b/i.test(line)) {
+      out.push('cannot run locally: ' + line);
+    }
+  }
+  return out;
 }
 
 /** Gate "design": design.md as a whole. */
@@ -79,6 +120,8 @@ module.exports = {
       parts.committedLint(ctx, [relOf(ctx)]),
       designLint(ctx, options),
       ...parts.optionalLints(ctx, [{ lib: 'signals', fn: 'lint', args: ['design'] }, { lib: 'rules', fn: 'lint', args: ['design'] }]),
+      ...qualityLints(ctx),
+      ...parts.uiLints(ctx, 'needsCheck'),
     ];
   },
 
@@ -103,5 +146,12 @@ module.exports = {
     const needed = ui ? ['spec', 'ui-kit', 'ui-flows'] : ['spec'];
     const open = needed.filter((gate) => parts.ownState(ctx, gate) !== 'approved');
     return open.length === 0 ? { ok: true, reason: '' } : { ok: false, reason: ui ? NEEDS : NEEDS_SPEC };
+  },
+
+  /** A feature of a program stores the hashes of the program documents it was designed against (rule D10). */
+  onApproved(ctx) {
+    if (!ctx.feature.control.program) return;
+    const hashes = require('../lib/program').programHashes(ctx);
+    if (hashes) ctx.append('feature.updated', { extra: { programHashes: hashes } });
   },
 };

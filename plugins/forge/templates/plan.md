@@ -41,12 +41,15 @@
 ## Verify commands
 
 <!-- No shell: no "cd", no "&&", no pipe. Use the keys cwd and env. Use check forms that change no file. -->
-<!-- More keys: baseline, attack, smoke, env, local-setup, cwd, timeout, tap, monitor-ui, disposable-db, rules-export, attack-tests, route-dump. -->
+<!-- A service needs the lines tap and monitor-ui. A CLI or a library has none: delete both lines. -->
+<!-- More keys: baseline, attack, smoke, env, local-setup, cwd, timeout, disposable-db, rules-export, attack-tests, route-dump. -->
 ```forge-verify
 task: ./dev test
 milestone: ./dev verify
 final: ./dev verify
 results: TestResults/**/*.trx trx
+tap: <OTLP address of the collector, for example http://localhost:4318>
+monitor-ui: <address of the monitoring UI, for example http://localhost:18888>
 ```
 
 ## Protected files

@@ -271,7 +271,7 @@ test('plandoc: P3 verify block and P4, P5 coverage against spec.md, design.md an
     w.edit('plan', '- covers: AB-001', '- enabling: T-001');
   });
   assert.deepStrictEqual(abuse.map((item) => `${item.id} ${item.msg}`), ['P5 AB-001 has no coverage row']);
-  const signal = lintWith((w) => w.edit('design', '| S-001 | counter | export.done | tenant | none | yes |', '| S-001 | counter | export.done | tenant | none | yes |\n| S-002 | log | export.failed | tenant | none | no |'));
+  const signal = lintWith((w) => w.edit('design', '| S-001 | metric | export.done | result{ok\\|fail} | R-001 | no | yes |', '| S-001 | metric | export.done | result{ok\\|fail} | R-001 | no | yes |\n| S-002 | log | export.failed | tenant | R-001 | no | no (log only) |'));
   assert.deepStrictEqual(signal.map((item) => `${item.id} ${item.msg}`), ['P5 S-002 has no coverage row']);
   const flow = lintWith((w) => w.repo.write('docs/inv-export/ui/flows.md', '# Flows\n\n## FL-001 Export\n\nSee FL-002 later.\n'));
   assert.deepStrictEqual(flow.map((item) => `${item.id} ${item.msg}`), ['P5 FL-001 has no coverage row']);
@@ -428,7 +428,7 @@ test('plandoc: loadContract reads the working file, or the approved copy and nev
   assert.deepStrictEqual([draft.source, draft.gate, draft.verify.task, draft.protected, draft.milestones.length, draft.budgets['tasks-per-milestone']], ['plan.md', 'plan', './dev test', ['dev', 'dev.cmd'], 2, 6]);
   assert.deepStrictEqual(draft.coverage['AB-001'], { milestone: 'M1', level: 'integration' });
   assert.strictEqual(draft.hash, plandoc.contractHash(docs.PLAN));
-  assert.strictEqual(draft.verifyBlock, 'task: ./dev test\nmilestone: ./dev verify\nfinal: ./dev verify\nresults: TestResults/**/*.trx trx');
+  assert.strictEqual(draft.verifyBlock, 'task: ./dev test\nmilestone: ./dev verify\nfinal: ./dev verify\nresults: TestResults/**/*.trx trx\ntap: http://localhost:4318\nmonitor-ui: http://localhost:18888');
   assert.throws(() => plandoc.loadContract(w.ctx, { approved: true }), (err) => err.code === 'EPLAN_NOFILE' && /no approved copy of docs\/inv-export\/plan\.md \(gate plan\)/.test(err.message));
   w.approve('plan', 'plan', w.rel('plan') + '#contract');
   w.edit('plan', 'task: ./dev test', 'task: ./dev other');

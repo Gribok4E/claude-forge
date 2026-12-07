@@ -67,7 +67,7 @@ function prepLine(ctx) {
   if (!gate) return [];
   const state = deep.prepState(ctx, gate);
   if (state === 'fresh') return [`prep ${gate}: fresh`];
-  if (state === 'stale') return [`prep ${gate}: stale (a document changed). Run: forgectl deep start prep --gate ${gate}`];
+  if (state === 'stale') return [`prep ${gate}: out of date (a document changed). Run: forgectl deep start prep --gate ${gate}`];
   return [];
 }
 

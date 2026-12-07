@@ -129,6 +129,31 @@ test('gate product: the approval stores the branch model in the program record, 
   assert.deepStrictEqual(program.baseOf(program.programOf(w.ctx), null), { model: 'integration', baseBranch: 'main' });
 });
 
+test('gate design: the approval of a feature of a program stores the hashes of the program documents (rule D10)', () => {
+  const design = require('../scripts/gates/design');
+  const designdoc = require('../scripts/lib/designdoc');
+  const w = world();
+  w.approve();
+  const own = w.feature('F-01', '2026-12-07-invoices');
+  design.onApproved(own);
+  own.reload();
+  const stored = own.feature.control.extra.programHashes;
+  assert.deepStrictEqual(stored, program.programHashes(own));
+  assert.match(stored.product, /^sha256:[0-9a-f]{64}$/);
+  assert.match(stored.architecture, /^sha256:[0-9a-f]{64}$/);
+  w.repo.write('docs/billing/architecture.md', w.repo.read('docs/billing/architecture.md') + '\nOne more line.\n');
+  w.repo.commit('docs: architecture');
+  w.repo.write('docs/2026-12-07-invoices/design.md', '# Design\n');
+  const d10 = designdoc.lintDesign(own, { check: () => [] }).filter((item) => item.id === 'D10');
+  assert.strictEqual(d10.length, 1);
+  assert.match(d10[0].msg, /^architecture\.md of the program changed after its approval/);
+  const plain = makeWorld();
+  worlds.push(plain);
+  design.onApproved(plain.ctx);
+  plain.ctx.reload();
+  assert.strictEqual((plain.ctx.feature.control.extra || {}).programHashes, undefined, 'a feature without a program stores nothing');
+});
+
 test('gate product: propose prints the proposal within 40 lines; a red lint refuses it', async () => {
   const w = world();
   const lines = [];
