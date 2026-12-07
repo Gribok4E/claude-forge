@@ -139,7 +139,7 @@ function brScreens(map) {
 /**
  * The cells the user must look at, in the order of the map, each with its reasons: [{ id, why: [string] }].
  * Reasons: top flow, not a screen (email, print, export, system), carries a business rule, a designed state of a top-flow screen,
- * changed since the last round, an open blocker or major finding.
+ * changed since the last round, an open blocker or major finding, a pixel flag of the built compare (`options.pixels`).
  */
 function mustLookList(ctx, map, cells, options) {
   const opts = options || {};
@@ -147,6 +147,7 @@ function mustLookList(ctx, map, cells, options) {
   const withBr = brScreens(map);
   const topScreens = new Set(cells.filter((cell) => cell.top).map((cell) => cell.screen));
   const changed = new Set(opts.changed || []);
+  const pixels = new Set(opts.pixels || []);
   const open = new Set((opts.findings || []).filter((item) => ['blocker', 'major'].includes(item.severity) && item.state !== 'fixed' && item.state !== 'refuted').map((item) => item.cell));
   const seenState = new Set();
   const out = [];
@@ -160,10 +161,21 @@ function mustLookList(ctx, map, cells, options) {
     if (topScreens.has(cell.screen) && !seenState.has(stateKey)) why.push('state of a top-flow screen');
     seenState.add(stateKey);
     if (changed.has(cell.id)) why.push('changed since the last round');
+    if (pixels.has(cell.id)) why.push('the built picture differs');
     if (open.has(cell.id)) why.push('open finding');
     if (why.length) out.push({ id: cell.id, why });
   }
   return out;
+}
+
+/** Cells with a pixel flag in the newest record of `forgectl ui check --built`. */
+function pixelCells(ctx) {
+  try {
+    const record = require('./ui-compare').lastRecord(ctx);
+    return record && Array.isArray(record.mustLook) ? record.mustLook : [];
+  } catch (err) {
+    return [];
+  }
 }
 
 function gather(ctx, options) {
@@ -173,7 +185,7 @@ function gather(ctx, options) {
   const round = Number.isInteger(opts.round) && opts.round > 0 ? opts.round : uiState(ctx).round || (lastRound(ctx) || {}).round || 1;
   const changed = changedCells(ctx, cells, round);
   const findings = findingsOf(ctx, round);
-  const must = mustLookList(ctx, map, cells, { changed, findings });
+  const must = mustLookList(ctx, map, cells, { changed, findings, pixels: opts.built ? pixelCells(ctx) : [] });
   return { map, cells, round, changed, findings, must };
 }
 

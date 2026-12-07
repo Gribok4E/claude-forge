@@ -5,7 +5,7 @@ function refusal(code, text) {
 }
 
 function precheck(args) {
-  return args.length > 0 ? refusal('T10', 'takes only names and IDs. Example: /forge:pause') : null;
+  return args.length > 0 ? refusal('T10', 'pause takes no argument. Type: /forge:pause') : null;
 }
 
 /** /forge:pause: switch the gate off for the feature of this branch. */

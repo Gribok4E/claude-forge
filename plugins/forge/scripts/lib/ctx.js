@@ -47,10 +47,10 @@ function makeOut(ctx, options) {
     logFile: path.join(base, `${stampOf(ctx.now())}-${name}.log`),
     stream: options.stream,
   });
-  const line = (text) => {
-    for (const part of String(text).replace(/\r?\n$/, '').split(/\r?\n/)) inner.line(cutLine(part));
-  };
-  return { line, lines: (list) => list.forEach(line), finish: inner.finish };
+  const parts = (text) => String(text).replace(/\r?\n$/, '').split(/\r?\n/);
+  const line = (text) => parts(text).forEach((part) => inner.line(cutLine(part)));
+  const long = (text) => parts(text).forEach((part) => inner.line(part));
+  return { line, lines: (list) => list.forEach(line), long, longLines: (list) => list.forEach(long), finish: inner.finish };
 }
 
 function safeLookup(repo) {
@@ -80,7 +80,10 @@ function featureOf(ctx) {
   };
 }
 
-/** The object every command, gate and doctor check gets. options: { cwd, origin, stream, maxLines, command, env, now, pluginRoot, sessionId }. */
+/**
+ * The object every command, gate and doctor check gets. options: { cwd, origin, stream, maxLines, command, env, now, pluginRoot, sessionId }.
+ * <remarks>ctx.out.line cuts a line at 240 characters. ctx.out.long and ctx.out.longLines do not cut: they are for guide text.</remarks>
+ */
 function createCtx(options) {
   const opts = options || {};
   const env = opts.env || process.env;

@@ -6,6 +6,8 @@ const jsonfile = require('./jsonfile');
 const VERSION = 1;
 const JOB_NAME = /^[a-z][a-z0-9-]*$/;
 const WHENS = ['always', 'targetsConfirmed', 'hasStack'];
+const NEEDS = ['verifyBlock'];
+const EVENT_TYPE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/;
 const MILESTONE_GATE = /^m[1-9][0-9]*$/;
 const MILESTONE_KEY = 'mN';
 const GATE_MARK = '{gate}';
@@ -84,6 +86,30 @@ function stateOf(record) {
   return pidAlive(record.pid) ? 'running' : 'lost';
 }
 
+function eventsOf(ctx) {
+  try {
+    return require('./store').events(ctx);
+  } catch (err) {
+    return [];
+  }
+}
+
+/** True when the ledger holds a green run of the same command after the end of this failed job. */
+function isReplaced(record, events) {
+  const argv = Array.isArray(record.argv) ? record.argv.join(' ') : null;
+  let from = -1;
+  events.forEach((event, i) => {
+    if (event.type === 'bg.ended' && event.data && event.data.job === record.job) from = i;
+  });
+  const endedMs = Date.parse(record.endedAt);
+  const later = from >= 0 ? events.slice(from + 1) : events.filter((event) => Date.parse(event.t) > endedMs);
+  return later.some((event) => {
+    const data = event.data || {};
+    if (event.type === 'cmd.run') return argv !== null && data.args === argv && data.exit === 0;
+    return typeof record.green === 'string' && event.type === record.green && data.ok === true;
+  });
+}
+
 /** True when a child of this process has ended and waits to be collected. Windows has no such state. */
 function isEndedChild(pid) {
   if (process.platform === 'win32') return false;
@@ -118,8 +144,8 @@ function isOff(ctx) {
 }
 
 /**
- * Start one detached forgectl call: startJob(ctx, { job, argv, gate }) -> { pid, logRel, already }.
- * @remarks A job that still runs is not started again. Nothing waits for the job. Codes: EBG_NO_FEATURE, EBG_NAME, EBG_ARGV, ESTART.
+ * Start one detached forgectl call: startJob(ctx, { job, argv, gate, green }) -> { pid, logRel, already }.
+ * @remarks A job that still runs is not started again. green is the event type that a later green run of the same command appends with data.ok true. Nothing waits for the job. Codes: EBG_NO_FEATURE, EBG_NAME, EBG_ARGV, ESTART.
  */
 function startJob(ctx, spec) {
   needFeature(ctx);
@@ -131,7 +157,8 @@ function startJob(ctx, spec) {
   if (old && !old.endedAt && pidAlive(old.pid)) return { pid: old.pid, logRel, already: true };
 
   const gate = typeof spec.gate === 'string' ? spec.gate : null;
-  const record = { v: VERSION, job, argv, pid: null, gate, startedAt: nowDate(ctx).toISOString(), endedAt: null, code: null, logRel };
+  const green = typeof spec.green === 'string' && EVENT_TYPE.test(spec.green) ? spec.green : null;
+  const record = { v: VERSION, job, argv, pid: null, gate, green, startedAt: nowDate(ctx).toISOString(), endedAt: null, code: null, logRel };
   writeRecord(ctx, record);
   const log = logFile(ctx, job);
   fs.rmSync(log, { force: true });
@@ -168,8 +195,9 @@ function finishJob(ctx, job, code) {
 
 // #region List
 
-function viewOf(record, now) {
-  const state = stateOf(record);
+function viewOf(record, now, events) {
+  let state = stateOf(record);
+  if (state === 'failed' && isReplaced(record, events())) state = 'replaced';
   const startedMs = Date.parse(record.startedAt);
   let ms = null;
   if (record.endedAt) ms = Number.isFinite(record.ms) ? record.ms : null;
@@ -181,8 +209,8 @@ function viewOf(record, now) {
 }
 
 /**
- * The jobs of the feature, by name: listJobs(ctx) -> [{ job, state: 'running'|'ok'|'failed'|'lost', code, ms, logRel, gate, pid, startedAt }].
- * @remarks 'lost' means: no end record and the process is gone. No feature gives an empty list.
+ * The jobs of the feature, by name: listJobs(ctx) -> [{ job, state: 'running'|'ok'|'failed'|'lost'|'replaced', code, ms, logRel, gate, pid, startedAt }].
+ * @remarks 'lost' means: no end record and the process is gone. 'replaced' means: the job failed and a later run of the same command was green. No feature gives an empty list.
  */
 function listJobs(ctx) {
   if (!ctx || !ctx.feature) return [];
@@ -193,11 +221,16 @@ function listJobs(ctx) {
     return [];
   }
   const now = nowDate(ctx).getTime();
+  let cache = null;
+  const events = () => {
+    if (cache === null) cache = eventsOf(ctx);
+    return cache;
+  };
   const out = [];
   for (const name of names.filter((file) => file.endsWith('.json') && JOB_NAME.test(file.slice(0, -5))).sort()) {
     const record = readRecord(path.join(jobsDir(ctx), name));
     if (!record || record.job !== name.slice(0, -5)) continue;
-    out.push(viewOf(record, now));
+    out.push(viewOf(record, now, events));
   }
   return out;
 }
@@ -253,9 +286,21 @@ function targetsConfirmed(ctx) {
   }
 }
 
+/** True when the document that holds the verify block exists and has one: spec.md in tier S, plan.md in the other tiers. */
+function hasVerifyBlock(ctx) {
+  const feature = ctx.feature;
+  if (!feature || !feature.docsAbs) return false;
+  const name = feature.control && feature.control.tier === 'S' ? 'spec.md' : 'plan.md';
+  try {
+    return require('./plandoc').verifyBlock(fs.readFileSync(path.join(feature.docsAbs, name), 'utf8')) !== null;
+  } catch (err) {
+    return false;
+  }
+}
+
 function factsOf(ctx, facts) {
   const cache = Object.assign({}, facts);
-  const readers = { always: () => true, targetsConfirmed: () => targetsConfirmed(ctx), hasStack: () => hasStack(ctx) };
+  const readers = { always: () => true, targetsConfirmed: () => targetsConfirmed(ctx), hasStack: () => hasStack(ctx), verifyBlock: () => hasVerifyBlock(ctx) };
   return (when) => {
     if (cache[when] === undefined) cache[when] = readers[when] ? Boolean(readers[when]()) : false;
     return cache[when];
@@ -263,8 +308,8 @@ function factsOf(ctx, facts) {
 }
 
 /**
- * The job table of one gate: pickGateJobs(ctx, gate, { rules, facts }) -> [{ job, argv, when, skip }].
- * @remarks skip is null, 'when' (the condition does not hold) or 'no-command' (the command is not in this plugin copy). facts: { targetsConfirmed, hasStack } replaces the checks.
+ * The job table of one gate: pickGateJobs(ctx, gate, { rules, facts }) -> [{ job, argv, when, needs, green, skip }].
+ * @remarks skip is null, 'when' (the condition does not hold), 'needs' (the input of the job is not there yet) or 'no-command' (the command is not in this plugin copy). facts: { targetsConfirmed, hasStack, verifyBlock } replaces the checks.
  */
 function pickGateJobs(ctx, gate, options) {
   const opts = options || {};
@@ -277,7 +322,8 @@ function pickGateJobs(ctx, gate, options) {
     let skip = null;
     if (!commandExists(ctx, argv[0])) skip = 'no-command';
     else if (!WHENS.includes(row.when) || !holds(row.when)) skip = 'when';
-    return { job: row.job, argv, when: row.when, skip };
+    else if (row.needs !== undefined && (!NEEDS.includes(row.needs) || !holds(row.needs))) skip = 'needs';
+    return { job: row.job, argv, when: row.when, needs: row.needs === undefined ? null : row.needs, green: typeof row.green === 'string' ? row.green : null, skip };
   });
 }
 
@@ -297,7 +343,7 @@ function startGateJobs(ctx, gate, options) {
   const started = [];
   for (const row of pickGateJobs(ctx, gate, opts).filter((item) => item.skip === null)) {
     try {
-      const res = startJob(ctx, { job: row.job, argv: row.argv, gate: String(gate) });
+      const res = startJob(ctx, { job: row.job, argv: row.argv, gate: String(gate), green: row.green });
       started.push({ job: row.job, pid: res.pid, already: res.already, gone: false, argv: row.argv });
     } catch (err) {
       started.push({ job: row.job, pid: null, already: false, gone: true, argv: row.argv });
@@ -317,4 +363,4 @@ function startGateJobs(ctx, gate, options) {
 
 // #endregion
 
-module.exports = { startJob, startGateJobs, pickGateJobs, listJobs, finishJob, loadRules, hasStack, gateKey, WHENS, VERSION };
+module.exports = { startJob, startGateJobs, pickGateJobs, listJobs, finishJob, loadRules, hasStack, gateKey, WHENS, NEEDS, VERSION };

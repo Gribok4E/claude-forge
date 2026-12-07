@@ -192,3 +192,39 @@ test('guide: the list of this plugin names every guide file and every recipe', (
   }
   for (const name of ['dotnet-sqlserver', 'generic', 'ts-node-react']) assert.ok(text.includes(name), name);
 });
+
+test('guide: a line longer than 240 characters is printed whole', () => {
+  const long = '1. ' + 'word '.repeat(80) + 'the last key is `lines`.';
+  const copy = makePlugin('plugin long lines', { 'guides/wide.md': '# Wide\n' + long + '\n' });
+  const r = forgectl(copy, plainDir(), ['guide', 'wide']);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.ok(long.length > 240);
+  assert.deepStrictEqual(r.lines, ['# Wide', long]);
+});
+
+test('guide: every guide and recipe of this plugin is printed with no cut line, for every tier and depth', () => {
+  const guides = require('../scripts/lib/guides');
+  const { createCtx } = require('../scripts/lib/ctx');
+  const real = path.join(__dirname, '..');
+  const names = guides.list({ pluginRoot: real }).concat(guides.recipes({ pluginRoot: real }));
+  assert.ok(names.length > 20);
+  const dir = plainDir();
+  let longLines = 0;
+  for (const tier of ['S', 'M', 'L']) {
+    for (const depth of ['standard', 'deep']) {
+      for (const name of names) {
+        const written = [];
+        const ctx = createCtx({ cwd: dir, pluginRoot: real, env: childEnv(), command: 'guide', maxLines: 150, stream: { write: (text) => written.push(text) } });
+        ctx.feature = { control: { tier, depth }, paths: { logs: path.join(root, 'logs') } };
+        const want = guides.read(ctx, name);
+        assert.strictEqual(require('../scripts/commands/guide').run(ctx, [name]), 0);
+        ctx.out.finish();
+        const printed = written.join('').split('\n').slice(0, -1);
+        const kept = want.cut ? printed.slice(0, -1) : printed;
+        assert.deepStrictEqual(kept, want.cut ? want.lines.slice(0, guides.MAX_LINES - 1) : want.lines, `${name} ${tier} ${depth}`);
+        longLines += printed.filter((line) => line.length > 240).length;
+      }
+    }
+  }
+  assert.ok(longLines > 0, 'the guides hold lines over 240 characters: this test must see them');
+});

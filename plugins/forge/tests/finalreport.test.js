@@ -149,7 +149,9 @@ test('finalreport: the real modules of this plugin copy give a summary without a
   const w = world({ real: true });
   const s = report.summary(w.ctx);
   assert.match(s.what[0], /^Ready for a pull request: (yes|no)$/);
-  assert.ok(s.notVerified.includes(report.CI_LINE));
+  assert.strictEqual(s.notVerified.filter((line) => /\bCI\b/.test(line)).length, 1, s.notVerified.join('\n'));
+  const real = require('../scripts/lib/notverified').list(w.ctx).length;
+  assert.strictEqual(s.notVerified.length, real, 'the report counts the same lines as forgectl done and verify.md');
   assert.ok(report.sections(w.ctx).length === 2);
 });
 

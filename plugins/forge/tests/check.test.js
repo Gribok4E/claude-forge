@@ -71,7 +71,7 @@ test('K02: a damaged ledger blocks with the adopt line; nothing is appended to i
   const { list } = runCheck(repo);
   assert.deepStrictEqual(codes(list), ['K02']);
   assert.strictEqual(list[0].level, 'block');
-  assert.strictEqual(list[0].line, 'the record of "inv-export" is damaged (event 3 is missing before line 3). Code stays locked. The user types: /forge:approve adopt');
+  assert.strictEqual(list[0].line, 'the record of "inv-export" is damaged (event 3 is missing before line 3). Code stays locked. Run: forgectl propose adopt inv-export. Then the user types: /forge:approve adopt');
   assert.strictEqual(list[0].action, '/forge:approve adopt');
   assert.strictEqual(fs.statSync(armed.feature.paths.ledger).size, size);
 });

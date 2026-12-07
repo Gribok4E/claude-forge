@@ -229,6 +229,18 @@ test('P06 for adopt: no feature folder holds the log, so the first 5 lint lines 
   assert.deepStrictEqual(propose.lib.adoptProposals(ctx), []);
 });
 
+test('P06 for adopt on a branch that has a feature record: the lint lines are printed too, not only the log path', async () => {
+  const w = build();
+  const mods = world.modules();
+  mods.adopt = world.gateModule([{ path: 'docs/feat/spec.md' }], {
+    lints: () => [{ name: 'adopt', run: () => ({ ok: false, lines: ['adopt: verify.md has no tier.', 'Give --tier S|M|L.'] }) }],
+  });
+  const r = await run(w, ['adopt', 'feat'], mods);
+  assert.strictEqual(r.code, 1, r.lines.join('\n'));
+  assert.match(r.lines[0], /^REFUSED P06: lint failed: adopt\. Fix and propose again\. Log: /);
+  assert.deepStrictEqual(r.lines.slice(1), ['  adopt: verify.md has no tier.', '  Give --tier S|M|L.']);
+});
+
 test('open weakened items of diffcheck are printed under "Weakened", stored with the proposal and taken over by the approval', async () => {
   const w = build();
   const { ctx } = w.cli();

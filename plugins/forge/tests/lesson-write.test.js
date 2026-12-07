@@ -326,10 +326,15 @@ test('two-writers: 8 processes x 50 accepts keep every line; an old lock is take
   const lib = path.resolve(__dirname, '..', 'scripts', 'lib', 'lesson-write.js');
   const code = `const w = require(process.argv[1]);
     const ctx = { personal: process.argv[2], pluginRoot: process.argv[3], controlRoot: null, repo: null, feature: null, config: {}, now: () => new Date() };
+    const held = (fn) => {
+      for (let n = 0; ; n += 1) {
+        try { return fn(); } catch (err) { if (err.code !== 'ELOCKED' || n >= 5) throw err; }
+      }
+    };
     for (let i = 0; i < 50; i += 1) {
-      const q = w.queue(ctx, { kind: 'taste', text: '[density] when list ' + i + ' of writer ' + process.argv[4] + ' is shown, prefer compact rows' });
+      const q = held(() => w.queue(ctx, { kind: 'taste', text: '[density] when list ' + i + ' of writer ' + process.argv[4] + ' is shown, prefer compact rows' }));
       if (!q.ok) { console.error(JSON.stringify(q)); process.exit(3); }
-      const a = w.accept(ctx, [String(q.n)]);
+      const a = held(() => w.accept(ctx, [String(q.n)]));
       if (a.saved.length !== 1) { console.error(JSON.stringify(a)); process.exit(4); }
     }`;
   const codes = await Promise.all(Array.from({ length: 8 }, (unused, n) => new Promise((resolve) => {

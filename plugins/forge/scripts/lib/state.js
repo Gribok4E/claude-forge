@@ -24,13 +24,23 @@ function firstDiff(recorded, current) {
   return key === undefined ? null : key;
 }
 
-/** Own state of one document gate: approved, proposed, stale, redo or none. */
+function hasNewKey(proposed, approved) {
+  const known = approved.hashes || {};
+  return Object.keys(proposed.hashes || {}).some((key) => !Object.prototype.hasOwnProperty.call(known, key));
+}
+
+/**
+ * Own state of one document gate: approved, proposed, stale, redo or none.
+ * <remarks>A newer proposal that holds a key the approval does not hold wins over the approval: a new document is not approved yet.</remarks>
+ */
 function own(gate, current) {
   const approved = gate && gate.approved ? gate.approved : null;
   const proposed = gate && gate.proposed && (!approved || gate.proposed.seq > approved.seq) ? gate.proposed : null;
-  if (approved && sameHashes(approved.hashes, current)) return 'approved';
+  const same = Boolean(approved) && sameHashes(approved.hashes, current);
+  const wider = Boolean(approved) && Boolean(proposed) && hasNewKey(proposed, approved);
+  if (same && !wider) return 'approved';
   if (proposed && sameHashes(proposed.hashes, current)) return 'proposed';
-  if (approved) return 'stale';
+  if (approved && !same) return 'stale';
   if (proposed) return 'redo';
   return 'none';
 }
@@ -125,7 +135,8 @@ function documentPhase(control, first, out) {
   } else if (first.own === 'redo') {
     out.next = { who: 'claude', cmd: 'forgectl propose ' + first.name };
   } else {
-    out.next = { who: 'claude', cmd: 'forgectl next' };
+    const start = out.phase === 'discover' ? 'finish discover, write' : 'write';
+    out.next = { who: 'claude', cmd: `${start} the documents of gate ${first.name}, then forgectl propose ${first.name}` };
   }
 }
 
@@ -144,11 +155,13 @@ function buildPhase(control, tree, out) {
     out.awaited = scope.gate;
     out.next = { who: 'user', cmd: '/forge:approve ' + scope.gate };
   } else if (out.evidence === 'fresh') {
-    out.next = { who: 'claude', cmd: 'forgectl propose ' + scope.gate };
+    const cmd = scope.gate === 'finish' ? 'forgectl done; when it prints READY: forgectl propose finish' : 'forgectl propose ' + scope.gate;
+    out.next = { who: 'claude', cmd };
   } else if (out.evidence === 'stale' || out.evidence === 'red') {
     out.next = { who: 'claude', cmd: scope.verify };
   } else {
-    out.next = { who: 'claude', cmd: 'forgectl next' };
+    const work = out.phase === 'finish' ? 'do the steps of the guide finish' : 'finish the open tasks';
+    out.next = { who: 'claude', cmd: `${work}, then ${scope.verify}` };
   }
 }
 
@@ -178,7 +191,7 @@ function compute(control, live) {
   }
   if (control.state === 'quick' || control.kind === 'quick') {
     out.phase = 'quick';
-    out.next = { who: 'claude', cmd: 'forgectl next' };
+    out.next = { who: 'claude', cmd: 'make the change, then forgectl quick check' };
     return out;
   }
   const first = documentWalk(control, hashes, out);
@@ -186,7 +199,9 @@ function compute(control, live) {
     milestoneWalk(control, out);
     out.phase = 'done';
     out.evidence = freshness(control.evidence.final, tree);
-    out.next = out.evidence === 'stale' ? { who: 'user', cmd: '/forge:fix' } : { who: 'user', cmd: 'push and open the pull request' };
+    if (out.evidence === 'stale') out.next = { who: 'user', cmd: '/forge:fix' };
+    else if (!control.pr) out.next = { who: 'claude', cmd: 'commit verify.md, then forgectl pr and forgectl pr --body' };
+    else out.next = { who: 'user', cmd: 'push and open the pull request' };
     return out;
   }
   if (first) documentPhase(control, first, out);

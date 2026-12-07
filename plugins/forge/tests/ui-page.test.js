@@ -124,6 +124,13 @@ test('ui-page: the built page has the built picture and a live link per cell', (
   assert.strictEqual(data.built, true);
   assert.deepStrictEqual([data.cells[0].shot, data.cells[0].live], ['built/SC-012_state_default-1280.png', 'http://127.0.0.1:5000/_cells/SC-012?state=default']);
   assert.strictEqual(data.cells[1].shot, null);
+  assert.ok(!built.mustLook.includes('SC-030?state=default'));
+  fs.mkdirSync(ctx.feature.paths.evidence, { recursive: true });
+  fs.writeFileSync(path.join(ctx.feature.paths.evidence, 'parity-abc.json'), JSON.stringify({ v: 1, t: new Date().toISOString(), tree: 'abc', verdict: 'green', mustLook: ['SC-030?state=default'] }));
+  const flagged = dataOf(page.build(ctx, Object.assign({ built: true }, OPTS)).file);
+  assert.ok(flagged.mustLook.includes('SC-030?state=default'), 'a cell with a pixel flag goes to "Must look"');
+  assert.deepStrictEqual(flagged.cells.find((cell) => cell.id === 'SC-030?state=default').why, ['the built picture differs']);
+  assert.ok(!page.build(ctx, OPTS).mustLook.includes('SC-030?state=default'), 'the review page of a gate does not read the built compare');
 });
 
 test('ui-page: a round opens when the presented set changed; changed cells are cards on the page', (t) => {

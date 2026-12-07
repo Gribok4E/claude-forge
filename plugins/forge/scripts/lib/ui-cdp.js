@@ -227,7 +227,22 @@ function versionOf(product) {
   return { name: match[1].replace(/^Headless/, ''), version: match[2] };
 }
 
-/** A real start of one browser within 3 seconds: { ok, name, version, product, reason }. Never throws. */
+/** Open one address in a new page of a launched browser. Throws when no load event comes within `ms`. */
+async function reach(cdp, url, ms) {
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+  await cdp.send('Page.enable', {}, sessionId);
+  const loaded = cdp.waitFor('Page.loadEventFired', ms, sessionId);
+  loaded.catch(() => {});
+  const answer = await cdp.send('Page.navigate', { url }, sessionId);
+  if (answer.errorText) throw fail(`cannot open ${url}: ${answer.errorText}`, answer.errorText);
+  await loaded;
+}
+
+/**
+ * A real start of one browser within 3 seconds: { ok, name, version, product, reason }. Never throws.
+ * @remarks With the option `url` the browser also opens that address: the answer gets `reach` (true or false) and `reachReason`. `ok` tells only that the browser starts. The page gets `reachMs` to load (default: `timeoutMs`).
+ */
 async function probeBrowser(browserPath, options) {
   const opts = Object.assign({ timeoutMs: PROBE_TIMEOUT_MS }, options);
   if (!(opts.timeoutMs > 0)) opts.timeoutMs = PROBE_TIMEOUT_MS;
@@ -238,7 +253,17 @@ async function probeBrowser(browserPath, options) {
     const info = await cdp.send('Browser.getVersion');
     const { name, version } = versionOf(info.product);
     if (!version) return { ok: false, name: null, version: null, product: info.product || null, reason: 'the browser gave no version' };
-    return { ok: true, name, version, product: info.product, reason: '' };
+    const out = { ok: true, name, version, product: info.product, reason: '' };
+    if (opts.url) {
+      try {
+        await reach(cdp, String(opts.url), opts.reachMs > 0 ? opts.reachMs : opts.timeoutMs);
+        Object.assign(out, { reach: true, reachReason: '' });
+      } catch (err) {
+        force = true;
+        Object.assign(out, { reach: false, reachReason: 'the browser cannot open ' + opts.url + ' (' + (err.reason || String(err.message)) + ')' });
+      }
+    }
+    return out;
   } catch (err) {
     force = true;
     return { ok: false, name: null, version: null, product: null, reason: err.reason || String(err.message) };

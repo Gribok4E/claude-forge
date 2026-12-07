@@ -376,6 +376,60 @@ test('review-check: add takes the result file of the deep attack run (actor, ab,
   assert.ok(strict.lines.includes('finding 1: no file:line. Give "file" and "line" of a file that exists at HEAD.'), strict.text);
 });
 
+test('review-check: add --source attack records the attacker pass as attack.passed', async (t) => {
+  const s = setup(t);
+  const none = await s.call('add', s.file({ findings: [] }), '--source', 'attack');
+  assert.strictEqual(none.code, 0, none.text);
+  assert.ok(none.lines.includes('attack pass recorded: phase spec, round 1, 0 proposed, 0 open: green for this code'), none.text);
+  assert.strictEqual(none.lines[none.lines.length - 1], 'next: forgectl done');
+  const tree = s.ctx.live.tree();
+  assert.deepStrictEqual(s.events('attack.passed').map((event) => event.data), [{ phase: 'spec', round: 1, proposed: 0, confirmed: 0, rejected: 0, ok: true, tree }]);
+
+  const file = s.file({ findings: [good({ severity: 'minor' })] });
+  const found = await s.call('add', file, '--source', 'attack');
+  assert.strictEqual(found.code, 0, found.text);
+  assert.ok(found.lines.includes('attack pass recorded: phase spec, round 1, 1 proposed, 1 open: not green. Close each finding, then add the file again for the fixed code.'), found.text);
+  assert.strictEqual(s.events('attack.passed')[1].data.ok, false);
+
+  const again = await s.call('add', file, '--source', 'attack');
+  assert.strictEqual(s.events('attack.passed')[2].data.ok, false, again.text + ': a finding that is still open keeps the pass red');
+  assert.strictEqual((await s.call('close', 'FD-001', '--rejected', 'the test is green now')).code, 0);
+  const green = await s.call('add', file, '--source', 'attack');
+  assert.deepStrictEqual(s.events('attack.passed')[3].data, { phase: 'spec', round: 2, proposed: 1, confirmed: 0, rejected: 1, ok: true, tree }, green.text);
+
+  const bad = await s.call('add', s.file({ findings: [{ severity: 'major', title: 'No place', evidence: 'short' }] }), '--source', 'attack');
+  assert.strictEqual(bad.code, 1);
+  assert.ok(bad.lines.includes('attack pass not recorded: 1 rejected, 0 without a result. Repair the file and add it again.'), bad.text);
+  assert.strictEqual(s.events('attack.passed').length, 4);
+
+  const review = await s.call('add', s.file({ findings: [] }), '--source', 'human');
+  assert.strictEqual(review.code, 0);
+  assert.strictEqual(s.events('attack.passed').length, 4, 'only the source attack records a pass');
+});
+
+test('review-check: close names the verify of the open round, and only when its evidence is not fresh', async (t) => {
+  const s = setup(t);
+  await s.call('pack', '--scope', 'milestone', '--milestone', 'M1');
+  await reportRound(s, { all: [good({ severity: 'minor' }), good({ severity: 'minor', title: 'Second small thing', line: 4 })] });
+  const stale = await s.call('close', 'FD-001', '--rejected', 'style only');
+  assert.strictEqual(stale.lines[stale.lines.length - 1], 'next: forgectl verify --milestone M1, then forgectl review-check round');
+  s.ctx.append('verify.recorded', { scope: 'milestone', milestone: 1, verdict: 'green', ok: true, tree: s.ctx.live.tree() });
+  const fresh = await s.call('close', 'FD-002', '--rejected', 'style only');
+  assert.strictEqual(fresh.lines[fresh.lines.length - 1], 'next: forgectl review-check round');
+});
+
+test('review-check: close in a final round names forgectl verify --final until the final evidence is fresh', async (t) => {
+  const s = setup(t);
+  await s.call('pack', '--scope', 'branch');
+  const lens = store.lastEvent(s.ctx, 'review.started').data.lenses[0];
+  await reportRound(s, { [lens]: [good({ severity: 'minor' }), good({ severity: 'minor', title: 'Second small thing', line: 4 })] });
+  const stale = await s.call('close', 'FD-001', '--rejected', 'style only');
+  assert.strictEqual(stale.lines[stale.lines.length - 1], 'next: forgectl verify --final, then forgectl review-check round');
+  s.green();
+  const fresh = await s.call('close', 'FD-002', '--rejected', 'style only');
+  assert.strictEqual(fresh.lines[fresh.lines.length - 1], 'next: forgectl review-check round');
+});
+
 test('review-check: close refuses a --cause that is not in rules/causes.json', async (t) => {
   const s = setup(t);
   await s.call('add', s.file({ findings: [{ severity: 'minor', title: 'Please rename the endpoint', evidence: 'The reviewer says the name does not fit the API guide.' }] }), '--source', 'human');

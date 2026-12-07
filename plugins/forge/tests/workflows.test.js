@@ -13,7 +13,7 @@ const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 const LONG = 'x'.repeat(900);
 
 function source(name) {
-  return fs.readFileSync(path.join(DIR, name + '.js'), 'utf8').replace(/\r\n/g, '\n');
+  return fs.readFileSync(path.join(DIR, deep.toolName(name) + '.js'), 'utf8').replace(/\r\n/g, '\n');
 }
 
 function metaText(text) {
@@ -112,13 +112,27 @@ function flood(prompt, opts) {
 
 test('workflows: the folder holds every script of the workflow table', () => {
   const files = fs.readdirSync(DIR).filter((file) => file.endsWith('.js')).map((file) => file.slice(0, -3));
-  for (const name of OWN) assert.ok(files.includes(name), `workflows/${name}.js exists`);
+  for (const name of OWN) assert.ok(files.includes(deep.toolName(name)), `workflows/${deep.toolName(name)}.js exists`);
+});
+
+test('workflows: no workflow has the name of a skill, in the file name and in meta.name', () => {
+  const skills = fs.readdirSync(path.join(DIR, '..', 'skills'));
+  assert.ok(skills.includes('review') && skills.includes('attack'));
+  const files = fs.readdirSync(DIR).filter((file) => file.endsWith('.js')).map((file) => file.slice(0, -3));
+  assert.deepStrictEqual(files.filter((file) => skills.includes(file)), []);
+  for (const file of files) {
+    const meta = vm.runInNewContext('(' + metaText(fs.readFileSync(path.join(DIR, file + '.js'), 'utf8').replace(/\r\n/g, '\n')) + ')', Object.create(null));
+    assert.ok(!skills.includes(meta.name), `meta.name ${meta.name} of workflows/${file}.js is the name of a skill`);
+    assert.strictEqual(meta.name, file);
+  }
+  assert.deepStrictEqual(OWN.map((name) => deep.toolName(name)), ['prep', 'design-options', 'deep-review', 'deep-attack', 'final-verify', 'ui-screens', 'ui-review']);
+  assert.throws(() => deep.toolName('wave'), { code: 'EDEEP_UNKNOWN' });
 });
 
 for (const name of OWN) {
   test(`workflows: ${name}: meta is a pure literal with the file name, a description and the phases`, () => {
     const meta = metaOf(name);
-    assert.strictEqual(meta.name, name);
+    assert.strictEqual(meta.name, deep.toolName(name));
     assert.ok(typeof meta.description === 'string' && meta.description.length > 10 && meta.description.length <= 120);
     assert.ok(Array.isArray(meta.phases) && meta.phases.length > 0);
     for (const item of meta.phases) assert.ok(item.title && item.detail);

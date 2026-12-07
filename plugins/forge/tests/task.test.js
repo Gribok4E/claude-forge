@@ -218,3 +218,24 @@ test('cards/task: the next step in the build phase and the resume line', async (
   assert.ok(lines.some((line) => line.includes('All tasks are done: `forgectl verify --final`')), 'the tier S block of the guide');
   assert.ok(!lines.some((line) => line.includes('forgectl brief test-author')), 'no test author in tier S');
 });
+
+test('guides: tier S build names no plan.md card edit and no decisions.md; the milestone guide names real commands', () => {
+  const guides = require('../scripts/lib/guides');
+  const ctxOf = (tier, repoType) => ({ pluginRoot: path.join(__dirname, '..'), feature: { control: { tier, depth: 'standard', repoType, ui: false } } });
+  const small = guides.read(ctxOf('S', 'existing'), 'build').lines.join('\n');
+  assert.match(small, /^Exit: forgectl guide milestone \(tier S: forgectl guide finish\)$/m);
+  assert.match(small, /^6\. A needed file is outside the card: remove the change\. If the file is really needed, the user types `\/forge:change`\./m);
+  assert.match(small, /^7\. .*the part "Decisions" of `spec\.md`/m);
+  assert.ok(!/add the path to the card in `plan\.md`|into `decisions\.md`|held test would overwrite/.test(small), small);
+  const full = guides.read(ctxOf('M', 'existing'), 'build').lines.join('\n');
+  assert.match(full, /^6\. A needed file is outside the card: add the path to the card in `plan\.md`/m);
+  assert.match(full, /^7\. .*into `decisions\.md`/m);
+  assert.strictEqual((full.match(/^6\. /gm) || []).length, 1);
+
+  const close = guides.read(ctxOf('M', 'existing'), 'milestone').lines.join('\n');
+  assert.match(close, /`forgectl review-check pack --scope milestone --milestone <M>`/);
+  assert.ok(!/`forgectl review-check`|brief reviewer --range/.test(close), 'no command that only prints its usage');
+  assert.match(close, /`forgectl coldstart --if-needed`/);
+  assert.match(close, /`forgectl rules lint` and `forgectl signals lint`/);
+  assert.ok(!/coldstart --if-needed/.test(guides.read(ctxOf('M', 'new'), 'milestone').lines.join('\n')), 'a new product always has a launcher');
+});

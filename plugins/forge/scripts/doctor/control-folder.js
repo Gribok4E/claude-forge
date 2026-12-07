@@ -103,7 +103,7 @@ function run(ctx) {
   try {
     reg = registry.read(root);
   } catch (err) {
-    return { status: 'fail', line: `registry.json is damaged: ${err.message}`, fix: `${ADOPT}. The broken file is ${path.join(root, 'registry.json')}` };
+    return { status: 'fail', line: `registry.json is damaged: ${err.message}`, fix: `forgectl doctor --repair. The broken file is ${path.join(root, 'registry.json')}` };
   }
   const branches = Object.keys(reg.branches).sort();
   const features = [...new Set(branches.map((branch) => reg.branches[branch].feature))].sort();

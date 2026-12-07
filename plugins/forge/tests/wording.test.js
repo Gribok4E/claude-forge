@@ -19,7 +19,7 @@ function kinds(result) {
 }
 
 function sample() {
-  return new Proxy({}, { get: (target, key) => (key === Symbol.toPrimitive ? () => 'x' : 'x') });
+  return new Proxy({}, { get: (target, key) => (key === Symbol.toPrimitive ? () => 'x' : typeof 'x'[key] === 'function' ? 'x'[key].bind('x') : 'x') });
 }
 
 function textsOf(messages) {

@@ -179,7 +179,7 @@ test('ui-handoff: needsCheck names a data need without a target', (t) => {
 test('ui-handoff: planCheck names a cell without a milestone', (t) => {
   const w = world(t);
   const plan = (extra) => ['# Plan', '', '## M1 Kit and list', '', '| AC | Level | Screen |', '|---|---|---|', '| AC-001.1 | e2e | SC-012 |', '| FL-001, AC-001.3 | e2e | SC-012 |', '',
-    '## M2 Edit', '', '| AC-002.1 | e2e | SC-014 |', ...(extra || []), '', '## Verify', '', '```', 'forgectl ui check --product', 'forgectl ui gen --product --check', 'forgectl ui check --built --base-url http://127.0.0.1:5000', '```',
+    '## M2 Edit', '', '| AC-002.1 | e2e | SC-014 |', ...(extra || []), '', '## Verify', '', '```', 'forgectl ui check --built --base-url http://127.0.0.1:5000', '```',
     'Tests: one per row of handoff/authz.md, one per formatter row of formats.json.', ''].join('\n');
   w.repo.write('docs/inv/plan.md', plan());
   const red = handoff.planCheck(w.ctx);
@@ -188,8 +188,13 @@ test('ui-handoff: planCheck names a cell without a milestone', (t) => {
   assert.deepStrictEqual(handoff.planCheck(w.ctx).problems, ['the cells of SC-012 are in 2 milestones (M1, M2); a cell has exactly one']);
   w.repo.write('docs/inv/plan.md', plan(['| AC-003.1 | e2e | SC-020 |']));
   assert.deepStrictEqual(handoff.planCheck(w.ctx), { ok: true, problems: [] });
-  w.repo.write('docs/inv/plan.md', plan(['| AC-003.1 | e2e | SC-020 |']).replace('forgectl ui check --product\n', '').replace('FL-001, ', '').replace('handoff/authz.md', 'the rules'));
-  assert.deepStrictEqual(handoff.planCheck(w.ctx).problems, ['flow FL-001 has no coverage row', 'the rows of handoff/authz.md have no test row (the plan does not name authz)', 'the verify commands lack: forgectl ui check --product']);
+  w.repo.write('docs/inv/plan.md', plan(['| AC-003.1 | e2e | SC-020 |']).replace('forgectl ui check --built', 'forgectl ui check --kit').replace('FL-001, ', '').replace('handoff/authz.md', 'the rules'));
+  assert.deepStrictEqual(handoff.planCheck(w.ctx).problems, ['flow FL-001 has no coverage row', 'the rows of handoff/authz.md have no test row (the plan does not name authz)', 'the verify commands lack: forgectl ui check --built']);
+  w.repo.write('docs/inv/plan.md', plan(['| AC-003.1 | e2e | SC-020 |']).replace('forgectl ui check --built', 'forgectl ui check --product\nforgectl ui gen --product --check\nforgectl ui check --built'));
+  assert.deepStrictEqual(handoff.planCheck(w.ctx).problems, [
+    'the verify commands hold "forgectl ui check --product". It is not built in this version and is never green: remove it',
+    'the verify commands hold "forgectl ui gen --product". It is not built in this version and is never green: remove it',
+  ], 'a command that always exits 1 must not be a verify command');
   assert.strictEqual(handoff.generate(w.ctx).written > 0, true);
   w.repo.write('docs/inv/plan.md', plan(['| AC-003.1 | e2e | SC-020 |']));
   handoff.generate(w.ctx);

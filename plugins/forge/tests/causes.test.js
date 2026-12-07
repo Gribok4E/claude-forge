@@ -177,7 +177,8 @@ test('findRule: the first rule that fits wins; events that are no incident give 
   assert.strictEqual(name('sabotage.run', { milestone: 1, survived: 1 }), 'sabotage-survivor');
   assert.strictEqual(name('sabotage.run', { milestone: 1, survived: 0 }), null);
   assert.strictEqual(name('wave.merged', { wave: 'w1', result: 'conflict' }), 'wave-failed');
-  assert.strictEqual(name('agent.stopped', { role: 'builder', status: 'BLOCKED' }), 'agent-stuck');
+  assert.strictEqual(name('agent.stopped', { role: 'builder', status: 'BLOCKED' }), null, 'no hook writes this status: the guide asks for forgectl incident');
+  assert.strictEqual(name('agent.stopped', { role: 'builder', status: 'NEEDS_CONTEXT' }), null);
   assert.strictEqual(name('agent.stopped', { role: 'builder', task: 'T-001', status: 'no-green', blocked: true }), 'agent-stuck');
   assert.strictEqual(name('agent.stopped', { role: 'builder', status: 'ok', blocked: false }), null);
   assert.strictEqual(name('finding.closed', { id: 'FD-007', end: 'fixed', missedBy: 'review', cause: 'test.missing', source: 'human' }), 'finding-human-closed');

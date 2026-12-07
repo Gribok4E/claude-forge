@@ -128,13 +128,17 @@ function entryRefusal(ctx, needs) {
   return null;
 }
 
-function checkRefusal(ctx, name, needs) {
+function isAdoptProposal(ctx, name, args) {
+  return name === 'propose' && args[0] === 'adopt' && Boolean(ctx.feature);
+}
+
+function checkRefusal(ctx, name, needs, args) {
   if (needs.alive === 'never') return null;
   const block = (code) => ctx.check.find((item) => item.code === code && item.level === 'block');
   const newer = block('K01');
   if (newer) return [1, 'forgectl: ' + newer.line];
   const damaged = block('K02');
-  if (damaged && !DAMAGE_OK.has(name)) return [1, 'forgectl: ' + damaged.line];
+  if (damaged && !DAMAGE_OK.has(name) && !isAdoptProposal(ctx, name, args)) return [1, 'forgectl: ' + damaged.line];
   if (ctx.lookup && ctx.lookup.ambiguous) {
     return [1, `forgectl: two features fit this checkout: ${(ctx.lookup.candidates || []).join(', ')}. Run /forge:doctor`];
   }
@@ -190,7 +194,7 @@ async function runCommand(name, mod, args) {
     const first = entryRefusal(ctx, needs);
     if (first) return leave(ctx, refuse(first[0], first[1]));
     ctx.check = require('./lib/check').run(ctx);
-    const second = checkRefusal(ctx, name, needs);
+    const second = checkRefusal(ctx, name, needs, args);
     if (second) return leave(ctx, refuse(second[0], second[1]));
     printCheckLines(ctx, name);
   } catch (err) {

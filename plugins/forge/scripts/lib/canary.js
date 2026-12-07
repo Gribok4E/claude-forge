@@ -15,6 +15,8 @@ const targets = require('./targets');
 const STANDARD_STEPS = ['format', 'lint', 'test'];
 const CONTROL_TIMEOUT_MS = 20 * 60 * 1000;
 const MIN_TIMEOUT_MS = 60 * 1000;
+const PREPARE_TAIL_LINES = 5;
+const PREPARE_TAIL_CHARS = 400;
 const SECRET_FILES = ['forge-canary.env', '.env'];
 const SKIP_LINES = ["it.skip('forge canary', () => {});", '[Fact(Skip = "forge canary")]', '@pytest.mark.skip(reason="forge canary")'];
 const STEP_ALIASES = { test: ['test', 'unit-tests'], 'unit-tests': ['test', 'unit-tests'] };
@@ -75,11 +77,13 @@ function due(ctx) {
 
 // #region Run
 
-function gateSteps(ctx) {
+/** The modes of the approved quality profile: Map of check -> { mode, reason }, or null when there is no approved profile. */
+function profileModes(ctx) {
   try {
     const found = approved.textOf(ctx, `${ctx.feature.docsRel}/design.md`);
-    if (!found) return null;
-    return (quality.parseProfile(found.text).rows || []).filter((row) => row.mode === 'gate').map((row) => row.check);
+    const rows = found ? quality.parseProfile(found.text).rows || [] : [];
+    if (rows.length === 0) return null;
+    return new Map(rows.map((row) => [row.check, quality.modeOf(row.mode)]));
   } catch (err) {
     return null;
   }
@@ -89,13 +93,34 @@ function isStandard(step) {
   return (STEP_ALIASES[step] || [step]).some((name) => STANDARD_STEPS.includes(name));
 }
 
+/**
+ * The canaries to plant and the steps left out: { plant, skipped: [{ step, mode, reason }] }.
+ * @remarks A check that the approved profile names with a mode other than gate gets no canary: the pipeline does not have to fail on it.
+ */
 function wanted(ctx, canaries, depth) {
   const valid = canaries.filter((c) => c && typeof c.step === 'string' && typeof c.file === 'string' && typeof c.content === 'string'
     && !path.isAbsolute(c.file) && !c.file.split(/[\\/]/).includes('..'));
-  if (depth !== 'deep') return valid.filter((c) => isStandard(c.step));
-  const gates = gateSteps(ctx);
-  if (gates === null) return valid;
-  return valid.filter((c) => (STEP_ALIASES[c.step] || [c.step]).some((name) => gates.includes(name)) || isStandard(c.step));
+  const modes = profileModes(ctx);
+  const out = { plant: [], skipped: [] };
+  for (const c of valid) {
+    const row = modes === null ? null : (STEP_ALIASES[c.step] || [c.step]).map((name) => modes.get(name)).find(Boolean) || null;
+    if (row && row.mode !== 'gate') {
+      if (isStandard(c.step) || depth === 'deep') out.skipped.push({ step: c.step, mode: row.mode || 'unknown', reason: row.reason || '' });
+    } else if (isStandard(c.step) || (depth === 'deep' && (modes === null || row !== null))) {
+      out.plant.push(c);
+    }
+  }
+  return out;
+}
+
+function tailOf(r) {
+  const text = `${r.stdout || ''}\n${r.stderr || ''}`.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-PREPARE_TAIL_LINES).join(' | ');
+  if (secretscan.scanText(text).length > 0) return '(output hidden: it looks like a secret)';
+  return text.length > PREPARE_TAIL_CHARS ? text.slice(-PREPARE_TAIL_CHARS) : text;
+}
+
+function skippedText(item) {
+  return `canary: the check "${item.step}" is not a gate in the quality profile (${item.mode}${item.reason ? ': ' + item.reason : ''}). No canary was planted for it.`;
 }
 
 function nameOf(file) {
@@ -154,13 +179,15 @@ async function run(ctx, options) {
   const guard = targets.guard(ctx, 'attack');
   if (!guard.ok) throw fail('ETARGETS', 'canary: data targets are not all local (forgectl targets). No run.');
   const rec = sabotage.recipe(ctx);
-  const canaries = wanted(ctx, Array.isArray(rec.canaries) ? rec.canaries : [], depth);
+  const picked = wanted(ctx, Array.isArray(rec.canaries) ? rec.canaries : [], depth);
+  const canaries = picked.plant;
   const env = sabotage.runEnv(ctx, info, guard);
   const cwdOf = (dir) => path.join(dir, ...String(info.cwd || '').split('/').filter(Boolean));
   const done = await sabotage.withWorktree(ctx, 'canary', rec.worktreeLinks, async (dir) => {
     const prepare = Array.isArray(rec.worktreePrepare) && rec.worktreePrepare.length > 0 ? rec.worktreePrepare : null;
-    if (prepare && (await proc.runAsync(prepare[0], prepare.slice(1), { cwd: dir, env, timeoutMs: CONTROL_TIMEOUT_MS })).code !== 0) {
-      return { control: { state: 'prepare-failed', exit: null, ms: 0 }, steps: [] };
+    const prepared = prepare ? await proc.runAsync(prepare[0], prepare.slice(1), { cwd: dir, env, timeoutMs: CONTROL_TIMEOUT_MS }) : null;
+    if (prepared && prepared.code !== 0) {
+      return { control: { state: 'prepare-failed', exit: prepared.code, ms: 0, command: prepare.join(' '), tail: tailOf(prepared) }, steps: [] };
     }
     const first = await proc.runAsync(info.fast[0], info.fast.slice(1), { cwd: cwdOf(dir), env, timeoutMs: opts.controlTimeoutMs || info.timeoutMs || CONTROL_TIMEOUT_MS });
     const control = { state: first.timedOut ? 'timeout' : first.code === 0 ? 'green' : 'red', exit: first.code, ms: first.durationMs };
@@ -172,13 +199,18 @@ async function run(ctx, options) {
   });
   if (done.value.control.state !== 'green') {
     ctx.append('canary.run', { tree: ctx.live.tree(), ok: false, protectedHash: null, control: done.value.control.state, steps: {} });
-    throw fail('ECONTROL', `canary: the control run is not green (${done.value.control.state}). Fix the pipeline first. No canary was planted.`, { state: done.value.control.state });
+    const c = done.value.control;
+    const what = c.state === 'prepare-failed'
+      ? ` The prepare command of the recipe failed in the throwaway copy: "${c.command}" (exit ${c.exit}).${c.tail ? ` Last output: ${c.tail}.` : ''}`
+      : c.state === 'red' ? ` The task line "${info.fastText || info.fast.join(' ')}" failed in a clean copy of HEAD (exit ${c.exit}).` : '';
+    throw fail('ECONTROL', `canary: the control run is not green (${c.state}).${what} Fix the pipeline first. No canary was planted.`, { state: c.state, command: c.command || null, tail: c.tail || '' });
   }
   const steps = done.value.steps.concat(builtIn(ctx));
   const hash = protectedHash(ctx, info);
   const result = {
     ok: done.mainUntouched && steps.every((s) => s.state !== 'green'), control: done.value.control, steps, protectedHash: hash,
     mainUntouched: done.mainUntouched, worktreeRemoved: done.removed, depth,
+    skipped: picked.skipped, notVerified: picked.skipped.map(skippedText),
   };
   const byStep = {};
   for (const s of steps) byStep[s.step] = s.state;
@@ -200,6 +232,7 @@ function lines(result) {
   const out = [`canary: control green. ${result.steps.length} canaries: ${result.steps.length - green.length} red as expected: ${result.ok ? 'PASS' : 'RED'}`];
   for (const s of result.steps.slice(0, 30)) out.push(stepLine(s));
   for (const s of green.slice(0, 4)) out.push(`canary: step "${s.step}" did not fail on a planted violation. The step proves nothing. Fix the pipeline.`);
+  for (const item of (result.skipped || []).slice(0, 6)) out.push(`  ${String(item.step).padEnd(8)}${'-'.padEnd(22)}not planted (profile mode ${item.mode}): listed under Not verified`);
   if (!result.mainUntouched) out.push('canary: the main tree changed during the run. Stop and report this to the user.');
   return out;
 }

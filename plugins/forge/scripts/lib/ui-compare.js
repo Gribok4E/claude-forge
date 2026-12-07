@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const png = require('./ui-png');
 const probe = require('./ui-probe');
 
 const LEVELS = ['contract', 'text', 'structure', 'style', 'geometry'];
@@ -10,6 +11,8 @@ const STYLE = ['color', 'background-color', 'border-top-color', 'border-top-widt
   'font-size', 'font-weight', 'line-height', 'padding-left', 'padding-top', 'min-height'];
 const LOOPBACK = ['127.0.0.1', 'localhost', '[::1]', '::1'];
 const MAX_GROUPS = 10;
+const PIXEL_RATIO = 0.001;
+const PRODUCT_NOT_BUILT = ['product token and text files (forgectl ui gen --product) and the lint of product UI files (forgectl ui check --product): not built in this version'];
 const AX_SKIP = new Set(['generic', 'none', 'InlineTextBox', 'StaticText', 'LineBreak', 'paragraph', 'LayoutTable', 'LayoutTableRow', 'LayoutTableCell', 'rowgroup', 'RootWebArea']);
 const RUN_LINE = 'forgectl ui check --built --base-url <loopback url>';
 
@@ -300,11 +303,24 @@ async function capture(session, url, width) {
   return print;
 }
 
-async function shot(session, file) {
-  const picture = await session.call('Page.captureScreenshot', { format: 'png' });
-  if (!picture || !picture.data) return;
+async function picture(session) {
+  const got = await session.call('Page.captureScreenshot', { format: 'png' });
+  return got && got.data ? Buffer.from(got.data, 'base64') : null;
+}
+
+function save(file, bytes) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, Buffer.from(picture.data, 'base64'));
+  fs.writeFileSync(file, bytes);
+}
+
+/** The pixel flag of one view: { flag } or { notRun: reason }. A flag is more than PIXEL_RATIO of the pixels changed. It never changes the verdict. */
+function pixelFlag(approved, built) {
+  if (!approved || !built) return { notRun: 'the browser gave no picture' };
+  try {
+    return { flag: png.diff(approved, built).ratio > PIXEL_RATIO };
+  } catch (err) {
+    return { notRun: String(err.message).split('\n')[0] };
+  }
 }
 
 function builtUrl(baseUrl, cell) {
@@ -400,7 +416,9 @@ function milestoneLint(ctx, options) {
   for (const entry of (record.groups || []).filter((item) => item.accepted)) {
     lines.push(`UI deviation ${entry.accepted}: ${entry.component} ${entry.property} ${entry.delta} (${entry.cells} cell(s))`);
   }
-  return { ok: true, lines };
+  const flagged = Array.isArray(record.mustLook) ? record.mustLook.length : 0;
+  if (flagged > 0) lines.push(`UI pixels: the picture of ${flagged} built cell(s) differs from the approved picture. Look at them: forgectl ui page --built`);
+  return { ok: true, lines, notVerified: PRODUCT_NOT_BUILT.concat((record.notRun || []).map((item) => 'UI compare: ' + item)) };
 }
 
 function verdictOf(groups, sabotage) {
@@ -455,6 +473,8 @@ async function compareBuilt(ctx, opts) {
   const differences = [];
   const pairs = [];
   const source = {};
+  const flagged = new Set();
+  const noPicture = [];
   let session = null;
   let sabotage = null;
   try {
@@ -465,8 +485,13 @@ async function compareBuilt(ctx, opts) {
       source[cell.id] = (options.sources && options.sources[cell.id]) || 'cells-route';
       for (const width of widths) {
         const approved = await capture(session, probe.cellUrl(uiDir, cell, options), width);
+        const before = await picture(session);
         const built = await capture(session, url, width);
-        if (options.shotsDir) await shot(session, path.join(options.shotsDir, probe.shotName(cell.id, width)));
+        const after = await picture(session);
+        if (options.shotsDir && after) save(path.join(options.shotsDir, probe.shotName(cell.id, width)), after);
+        const pixels = pixelFlag(before, after);
+        if (pixels.notRun) noPicture.push(`${cell.id}@${width}: ${pixels.notRun}`);
+        else if (pixels.flag) flagged.add(cell.id);
         pairs.push({ approved, built, builtUrl: url, width });
         for (const item of compare(approved, built, options)) differences.push(Object.assign({ cell: cell.id, width }, item));
       }
@@ -483,8 +508,9 @@ async function compareBuilt(ctx, opts) {
   const levels = Object.fromEntries(LEVELS.map((level) => [level, differences.filter((item) => item.level === level).length]));
   const record = {
     v: 1, t: ctx.now().toISOString(), tree, designHash: designHash(uiDir), milestone, all: options.all === true, browser: got.label,
-    os: `${os.platform()} ${os.release().split('.')[0]}`, source, cells: scope.length, levels, flags: { pixels: null },
-    groups, sabotage, wiringNotVerified: [], cellHashes: hashes, notRun: ['pixels: not built in this version'],
+    os: `${os.platform()} ${os.release().split('.')[0]}`, source, cells: scope.length, levels, flags: { pixels: flagged.size },
+    mustLook: [...flagged], groups, sabotage, wiringNotVerified: [], cellHashes: hashes,
+    notRun: noPicture.length > 0 ? [`pixels: no compare for ${noPicture.length} view(s): ${noPicture[0]}`] : [],
     verdict: verdictOf(groups, sabotage),
   };
   if (groups.length > MAX_GROUPS) record.notRun.push(`more than ${MAX_GROUPS} groups of differences: align the kit first`);
@@ -494,5 +520,5 @@ async function compareBuilt(ctx, opts) {
 
 module.exports = {
   compareBuilt, compare, group, accept, PLANTS, parityState, milestoneLint, sabotagePrints, capture, snapshot, isLoopback, builtUrl,
-  lastRecord, deviations, LEVELS, STYLE, MAX_GROUPS,
+  lastRecord, deviations, pixelFlag, LEVELS, STYLE, MAX_GROUPS, PIXEL_RATIO, PRODUCT_NOT_BUILT,
 };

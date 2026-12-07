@@ -268,8 +268,19 @@ test('diffcheck: CI line of the plan', () => {
     const next = diffcheck.run(fresh(), { scope: 'milestone' });
     assert.deepStrictEqual(next.red, []);
     assert.deepStrictEqual(kinds(next.weakened), ['protected-changed']);
+    const item = { kind: 'ci-line-mismatch', file: 'README.md', want: './dev verify' };
     const final = diffcheck.run(fresh(), { scope: 'final' });
-    assert.deepStrictEqual(final.red, [{ kind: 'ci-line-mismatch', file: 'README.md', want: './dev verify' }]);
+    assert.deepStrictEqual([final.ok, final.red, final.warn.filter((w) => w.kind === item.kind)], [true, [], [item]], 'existing repo: a missing README line is a warning');
+    assert.strictEqual(diffcheck.itemLine(item), 'ci-line-mismatch  README.md  must hold the line: ./dev verify');
+    const asNew = fresh();
+    asNew.feature.control.repoType = 'new';
+    assert.deepStrictEqual(diffcheck.run(asNew, { scope: 'final', record: false }).red, [item], 'new repo: red');
+    repo.write('README.md', '# app\n\n    ./dev verify\n');
+    repo.commit('docs: the verify line');
+    const done = fresh();
+    done.feature.control.repoType = 'new';
+    const clean = diffcheck.run(done, { scope: 'final', record: false });
+    assert.deepStrictEqual([clean.red, clean.warn.filter((w) => w.kind === item.kind)], [[], []]);
   });
 });
 

@@ -22,15 +22,17 @@ function packetNumber(part) {
 }
 
 /**
- * Read `--part`: { k, all, role, second }. Forms: `<n>`, `packet-<n>`, `all`, each with an optional `role:<id>` word and an optional word `second`.
- * @remarks A role id with other characters than letters, digits, dot, dash and underscore is dropped. `second` marks the second reviewer of a packet (deep depth).
+ * Read `--part`: { k, all, role, second, round }. Forms: `<n>`, `packet-<n>`, `all`, each with an optional `role:<id>` word, an optional word `second` and an optional `round:<n>` word.
+ * @remarks A role id with other characters than letters, digits, dot, dash and underscore is dropped. `second` marks the second reviewer of a packet (deep depth). `round:<n>` names another review round than the stored one; a value that is not a whole number above 0 is dropped.
  */
 function partOf(part) {
   const words = String(part || '').trim().split(/\s+/).filter(Boolean);
   const roleWord = words.find((word) => word.startsWith('role:'));
   const id = roleWord ? roleWord.slice('role:'.length) : '';
-  const first = words.find((word) => !word.startsWith('role:') && word !== SECOND) || '';
-  return { k: packetNumber(first), all: first === 'all', role: ROLE_ID.test(id) ? id : null, second: words.includes(SECOND) };
+  const roundWord = words.find((word) => word.startsWith('round:'));
+  const n = roundWord && /^[1-9]\d{0,3}$/.test(roundWord.slice('round:'.length)) ? Number(roundWord.slice('round:'.length)) : null;
+  const first = words.find((word) => !word.startsWith('role:') && !word.startsWith('round:') && word !== SECOND) || '';
+  return { k: packetNumber(first), all: first === 'all', role: ROLE_ID.test(id) ? id : null, second: words.includes(SECOND), round: n };
 }
 
 function fileTag(role) {
@@ -135,8 +137,8 @@ function build(ctx, args) {
   const mode = (args && args.mode) || (review ? 'final' : 'review');
   if (!MODES.includes(mode) && !DEEP_MODES.includes(mode)) throw fail(mode);
   const ui = uiOf(ctx);
-  const round = Number.isInteger(ui.round) && ui.round > 0 ? ui.round : 1;
   const part = partOf(args && args.part);
+  const round = part.round || (Number.isInteger(ui.round) && ui.round > 0 ? ui.round : 1);
   const k = part.k;
   const roundDir = `${ctx.feature.docsRel}/ui/review/round-${round}`;
   const packet = `${roundDir}/packet-${k}`;

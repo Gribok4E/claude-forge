@@ -211,6 +211,7 @@ test('control-folder: fail on a damaged ledger, a missing ledger and a broken re
     const r = check('control-folder').run(ctx);
     assert.strictEqual(r.status, 'fail');
     assert.match(r.line, /^registry\.json is damaged: /);
+    assert.match(r.fix, /^forgectl doctor --repair\. The broken file is .+registry\.json$/);
   });
 });
 

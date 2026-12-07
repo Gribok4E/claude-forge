@@ -49,7 +49,7 @@ module.exports = {
       if (err.code === 'EGUIDE') throw refusal(1, `forgectl guide: the guide "${name}" has a broken filter block (${err.message})`);
       throw err;
     }
-    ctx.out.lines(guide.cut ? guide.lines.slice(0, guides.MAX_LINES - 1) : guide.lines);
+    ctx.out.longLines(guide.cut ? guide.lines.slice(0, guides.MAX_LINES - 1) : guide.lines);
     if (guide.cut) ctx.out.line(`... the guide "${name}" is longer than ${guides.MAX_LINES} lines and was cut`);
     return 0;
   },

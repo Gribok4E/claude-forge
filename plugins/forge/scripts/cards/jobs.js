@@ -34,7 +34,7 @@ function statusLine(jobs) {
     const list = jobs.filter((item) => item.state === state);
     if (list.length > 0) parts.push(`${list.length} ${WORD[state]} (${names(list)})`);
   }
-  return ['jobs: ' + parts.join(' | ')];
+  return parts.length === 0 ? [] : ['jobs: ' + parts.join(' | ')];
 }
 
 function logOf(ctx, job) {

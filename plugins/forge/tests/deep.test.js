@@ -383,7 +383,7 @@ test('deep start review: prints the exact tool call and records deep.started', a
   const inline = '  args: ' + JSON.stringify(args);
   assert.deepStrictEqual(w.lines, [
     'Call the Workflow tool once:',
-    '  name: forge:review',
+    '  name: forge:deep-review',
     inline.length <= 240 ? inline : `  args: the JSON object in the file "${argsFile}" (read it and pass it unchanged)`,
     'It runs in the background. When its result arrives: forgectl deep done review --file <output-file of the notification>',
     'If the tool is missing or the call is refused: forgectl guide deep   (part "Fallback")',
@@ -397,6 +397,19 @@ test('deep start: short args are printed in the line', () => {
   const lines = command.startLines('prep', { args: { gate: 'spec' }, argsFile: '/x/prep.args.json', scriptPath: null }, []);
   assert.strictEqual(lines[1], '  name: forge:prep');
   assert.strictEqual(lines[2], '  args: {"gate":"spec"}');
+});
+
+test('deep start attack --copy: the tool name and the copied file are deep-attack, the command name stays attack', async (t) => {
+  const w = world(t);
+  assert.deepStrictEqual(await run(w, ['start', 'attack', '--mode', 'spec', '--copy']), { code: 0, message: null });
+  const copy = path.join(w.ctx.feature.dir, 'wf', 'deep-attack.js');
+  assert.strictEqual(w.lines[1], '  scriptPath: ' + copy);
+  assert.strictEqual(fs.readFileSync(copy, 'utf8'), fs.readFileSync(path.join(__dirname, '..', 'workflows', 'deep-attack.js'), 'utf8'));
+  assert.ok(w.lines.some((line) => line.includes('forgectl deep done attack --file')));
+  assert.strictEqual(store.lastEvent(w.ctx, 'deep.started').data.workflow, 'attack');
+  w.lines.length = 0;
+  assert.deepStrictEqual(await run(w, ['start', 'attack', '--mode', 'spec']), { code: 0, message: null });
+  assert.strictEqual(w.lines[1], '  name: forge:deep-attack');
 });
 
 test('deep start --copy: the script goes into the control folder and the call names scriptPath', async (t) => {
@@ -514,6 +527,8 @@ test('deep: buildArgs ui-review needs the packets of the round and gives two bri
   const args = deep.buildArgs(w.ctx, 'ui-review', {});
   assert.deepStrictEqual(args.packets.map((item) => item.id), ['packet-1', 'packet-2']);
   for (const item of args.packets) assert.ok(item.second && item.second !== item.brief && fs.existsSync(item.second));
+  assert.ok(briefText(args.packets[0].brief).includes('findings-review-1.txt') && !briefText(args.packets[0].brief).includes('findings-review-1-second.txt'));
+  assert.ok(briefText(args.packets[0].second).includes('findings-review-1-second.txt') && briefText(args.packets[1].second).includes('findings-review-2-second.txt'));
   assert.ok(briefText(args.packets[1].brief).includes('round-1/packet-2/'));
   assert.deepStrictEqual(args.walks.map((item) => [item.id, item.role, item.device]), [['walk-clerk', 'clerk', 'desktop'], ['walk-admin', 'admin', 'desktop']]);
   assert.ok(briefText(args.walks[0].brief).includes('Mode: walk.') && briefText(args.refute.brief).includes('Mode: refute.'));

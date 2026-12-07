@@ -99,10 +99,50 @@ test('canary: a pipeline that ignores a step is caught', async () => {
   assert.ok(lines.includes('canary: step "lint" did not fail on a planted violation. The step proves nothing. Fix the pipeline.'));
 });
 
+function approveProfile(w, rows) {
+  const table = ['# Design', '', '## Quality profile', '', '| check | mode | source | command | threshold | report |', '|---|---|---|---|---|---|']
+    .concat(rows.map(([check, mode]) => `| ${check} | ${mode} | repo | node check.js | - | - |`)).join('\n') + '\n';
+  const copy = path.join(w.ctx.feature.paths.approved, 'design', 'docs', 'feat', 'design.md');
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  fs.writeFileSync(copy, table);
+}
+
+test('canary: a check that the approved profile does not gate gets no canary and is listed as not verified', async () => {
+  const w = world();
+  approveProfile(w, [['format', 'none (no tool in this repo)'], ['lint', 'report'], ['unit-tests', 'gate'], ['audit', 'gate']]);
+  setPipeline(w, 'format,lint');
+  const result = await canary.run(w.ctx, { depth: 'standard' });
+  assert.deepStrictEqual(states(result), { test: 'red', secret: 'red' });
+  assert.strictEqual(result.ok, true);
+  assert.deepStrictEqual(result.skipped, [{ step: 'format', mode: 'none', reason: 'no tool in this repo' }, { step: 'lint', mode: 'report', reason: '' }]);
+  assert.deepStrictEqual(result.notVerified, [
+    'canary: the check "format" is not a gate in the quality profile (none: no tool in this repo). No canary was planted for it.',
+    'canary: the check "lint" is not a gate in the quality profile (report). No canary was planted for it.',
+  ]);
+  const lines = canary.lines(result);
+  assert.strictEqual(lines[0], 'canary: control green. 2 canaries: 2 red as expected: PASS');
+  assert.ok(lines.some((line) => /^ {2}format .*not planted \(profile mode none\)/.test(line)));
+
+  const deep = await canary.run(w.ctx, { depth: 'deep' });
+  assert.deepStrictEqual(Object.keys(states(deep)), ['test', 'audit', 'secret'], 'deep: the gate rows only');
+
+  approveProfile(w, [['format', 'gate'], ['lint', 'gate'], ['unit-tests', 'gate']]);
+  const strict = await canary.run(w.ctx, { depth: 'standard' });
+  assert.deepStrictEqual([states(strict).format, states(strict).lint, strict.ok, strict.notVerified], ['green', 'green', false, []], 'a gate row is still planted');
+});
+
+test('canary: a failed prepare command is named with its last output', async () => {
+  const prepare = [process.execPath, '-e', "console.error('npm error: no lock file'); process.exit(7)"];
+  const w = world({ recipe: { steps: [], canaries: CANARIES, worktreeLinks: [], worktreePrepare: prepare } });
+  await assert.rejects(canary.run(w.ctx, {}), (err) => err.code === 'ECONTROL' && err.state === 'prepare-failed'
+    && /^canary: the control run is not green \(prepare-failed\)\. The prepare command of the recipe failed in the throwaway copy: ".+ -e .+" \(exit 7\)\. Last output: npm error: no lock file\. Fix the pipeline first\./.test(err.message)
+    && err.tail === 'npm error: no lock file');
+});
+
 test('canary: a red control run plants nothing', async () => {
   const w = world();
   setPipeline(w, 'red');
-  await assert.rejects(canary.run(w.ctx, {}), (err) => err.code === 'ECONTROL' && err.state === 'red' && /^canary: the control run is not green \(red\)/.test(err.message));
+  await assert.rejects(canary.run(w.ctx, {}), (err) => err.code === 'ECONTROL' && err.state === 'red' && /^canary: the control run is not green \(red\)\. The task line "node check\.js" failed in a clean copy of HEAD \(exit 4\)\./.test(err.message));
   assert.strictEqual(store.lastEvent(w.ctx, 'canary.run').data.ok, false);
   assert.strictEqual(created.list(w.ctx).filter((item) => item.kind === 'worktree').length, 0);
 });

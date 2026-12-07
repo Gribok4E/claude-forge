@@ -23,12 +23,24 @@ function missingGates(control, lock) {
   return list.length > 0 ? list : [lock.gate].filter(Boolean);
 }
 
-/** One fact line about the code lock. */
-function gateLine(ctx, role) {
+function openChange(ctx, load) {
+  try {
+    const changeimpact = typeof load === 'function' ? load('changeimpact') : null;
+    const record = changeimpact && typeof changeimpact.current === 'function' ? changeimpact.current(ctx) : null;
+    return record && record.state === 'open' ? record : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+/** One fact line about the code lock. load(name) gives an optional lib module or null. */
+function gateLine(ctx, role, load) {
   const lock = require('../lib/store').lockState(ctx);
   if (lock.code !== 'locked') {
     return 'Gate: code is open.' + (role === 'builder' ? ' Frozen tests of your task must not change.' : '');
   }
+  const change = lock.why === 'stale' ? openChange(ctx, load) : null;
+  if (change) return `Gate: code is locked: ${change.id ? 'change ' + change.id : 'a change'} is open (${lock.doc || 'a document'} of gate ${lock.gate}). It opens when the user approves gate ${lock.gate} again.`;
   if (lock.why === 'stale') return `Gate: code is locked again: ${lock.doc || 'a document'} changed after the user approved gate ${lock.gate}.`;
   if (LOCK_WHY[lock.why] || !ctx.feature) return `Gate: code is locked (${LOCK_WHY[lock.why] || 'no single feature fits'}).`;
   return `Gate: code is locked until the user approves: ${missingGates(ctx.feature.control, lock).join(', ')}.`;
@@ -71,7 +83,7 @@ function build(h, ctx, load) {
   const roleText = role ? roles.text(role, h.pluginRoot) : '';
   if (roleText) head.push(roleText);
   if (h.armed.state === 'unregistered') head.push('Worktree: not registered. First run: forgectl wt sync <sha from your prompt>');
-  head.push(gateLine(ctx, role));
+  else head.push(gateLine(ctx, role, load));
   const tail = role ? pointer(role) : '';
   const fixed = head.concat(tail ? [tail] : []).join('\n');
   const lessons = cut(lessonText(h, ctx, role, load), MAX_CHARS - fixed.length - 1);

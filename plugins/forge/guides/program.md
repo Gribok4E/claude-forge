@@ -23,7 +23,7 @@ A program has four documents in `docs/<program>/`: `product.md` (what the produc
    - `active`: a feature record exists and its finish gate is open.
    - `waiting-for-merge`: its finish gate is approved, but the base branch does not hold it yet. The user merges it.
    - `done`: `verify.md` of the feature, with a `finish` row, is on the base branch. This also holds after a squash merge.
-   Then run the intake for the item: `forgectl intake arm --item F-nn --tier <S|M of the item> ...` with a slug that ends with the title of the item in small letters (item "Invoices": `2026-12-07-invoices` or `FIN-12-invoices`). Forge finds a finished item by that name. The command makes the feature branch and checks the start.
+   Then run the intake for the item: `forgectl intake arm --item F-nn --tier <S|M of the item> ...` with a slug that ends with the title of the item in small letters (item "Invoices": `20261207-invoices` or `fin-12-invoices`). Forge finds a finished item by that name. The command makes the feature branch and checks the start.
    - Refused with `depends on F-nn, which is not on <base> yet`: tell the user. The user merges the dependency first, or allows a stacked start.
    - Stacked start (only when the user said yes): switch to the branch of the dependency, then start the item there. After the dependency is merged, `forgectl status` prints one command for the user: `git rebase --onto <base> <tip> <feature branch>`. A plain rebase conflicts after a squash merge. This form does not.
    - Refused with `changed after the approval of the gate product`: do step 7 first.

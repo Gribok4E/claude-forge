@@ -36,7 +36,7 @@ const INIT = { MODES: ['none', 'S-text', 'S', 'flows-only', 'M-existing', 'M'], 
 
 test('ui-command: usage', async (t) => {
   const w = world(t);
-  assert.deepStrictEqual(await run(w, []), { code: 2, lines: ['forgectl ui: usage: forgectl ui init | gen | check | shots | page | feedback'], refused: true });
+  assert.deepStrictEqual(await run(w, []), { code: 2, lines: ['forgectl ui: usage: forgectl ui init | gen | check | shots | page | feedback | needs-design'], refused: true });
   assert.strictEqual((await run(w, ['paint'])).code, 2);
   assert.strictEqual((await run(w, ['gen', '--fast'])).code, 2);
   assert.strictEqual((await run(w, ['gen', '--stubs', '--handoff'])).code, 2);
@@ -106,8 +106,10 @@ test('ui-command: U06, U07 and the other refusals of check --built', async (t) =
   assert.deepStrictEqual((await run(w, ['check', '--built', '--base-url', 'http://[::1]:5000'])).lines, ['ui check --built: no approved ui-flows set for this hash. The user types: /forge:approve ui-flows']);
   const product = await run(w, ['gen', '--product']);
   assert.strictEqual(product.code, 1);
-  assert.match(product.lines[0], /^ui gen --product: not run: /, 'a step that is not built is printed as not run, with exit 1');
-  assert.match((await run(w, ['check', '--product'])).lines[0], /^ui check --product: not run: /);
+  assert.match(product.lines[0], /^ui gen --product: not run: .+ is not built in this version\. It is not a verify command of the plan\. /, 'a step that is not built is printed as not run, with exit 1');
+  const check = await run(w, ['check', '--product']);
+  assert.strictEqual(check.code, 1);
+  assert.match(check.lines[0], /^ui check --product: not run: .+ is not built in this version\. It is not a verify command of the plan\. /);
 });
 
 test('ui-command: check --built with a compare module', async (t) => {
@@ -127,6 +129,15 @@ test('ui-command: check --built with a compare module', async (t) => {
   assert.deepStrictEqual(asked, { baseUrl: 'http://127.0.0.1:5000', all: true, sabotage: false, milestone: null, shotsDir: path.join(w.ui, 'review', 'built') });
   assert.strictEqual(green.lines[0], 'ui check --built: GREEN  3 cells on Chrome 158');
   assert.deepStrictEqual(store.lastEvent(w.ctx, 'ui.parity-recorded').data, { ok: true, tree: 'c10335', designHash: null, milestone: null, verdict: 'green', groups: 1, sabotage: '3/5' });
+  assert.strictEqual(store.events(w.ctx, { type: 'ui.deviation-accepted' }).length, 0, 'an open group is no accepted deviation');
+  record.groups = [{ component: 'table', property: 'padding-left', delta: '+4px', cells: 3, accepted: 'DV-01' }, { component: 'table', property: 'padding-top', delta: '+4px', cells: 3, accepted: 'DV-01' }];
+  record.mustLook = ['SC-012?state=default'];
+  const accepted = await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000']);
+  assert.ok(accepted.lines.includes('pixels: the picture of 1 cell differs from the approved picture (a flag, not a difference): SC-012?state=default. Look at them: forgectl ui page --built'));
+  await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000']);
+  assert.deepStrictEqual(store.events(w.ctx, { type: 'ui.deviation-accepted' }).map((event) => event.data), [{ id: 'DV-01', milestone: null }], 'one event per deviation and milestone, also after a second run');
+  record.groups = [{ component: 'table', property: 'padding-left', delta: '+4px', cells: 3 }];
+  delete record.mustLook;
   const before = store.events(w.ctx, { type: 'ui.parity-recorded' }).length;
   w.ctx.uiDeps['ui-compare'] = { compareBuilt: async () => ({ verdict: 'not-run', notRun: ['built compare: no Chrome-family browser found'] }) };
   assert.deepStrictEqual(await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000']), { code: 1, lines: ['ui check --built: not run: built compare: no Chrome-family browser found. No parity record was written.'] });
@@ -173,6 +184,21 @@ test('ui-command: the parity event of check --built proves the done-list items u
   record.verdict = 'red';
   assert.strictEqual((await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000'])).code, 1);
   assert.strictEqual(states('c10335')[0], 'open');
+});
+
+test('ui-command: needs-design records the event and names the next steps', async (t) => {
+  const w = world(t);
+  const usage = 'forgectl ui: usage: forgectl ui needs-design --task <T-nnn> --screen <SC-nnn> --what "<text>"';
+  for (const argv of [[], ['--task', 'T-014', '--screen', 'SC-016'], ['--task', '14', '--screen', 'SC-016', '--what', 'x'], ['--task', 'T-014', '--screen', 'upload', '--what', 'x'], ['--task', 'T-014', '--screen', 'SC-016', '--what', ' '], ['x', '--task', 'T-014', '--screen', 'SC-016', '--what', 'x']]) {
+    assert.deepStrictEqual(await run(w, ['needs-design'].concat(argv)), { code: 2, lines: [usage], refused: true }, argv.join(' '));
+  }
+  assert.strictEqual(store.events(w.ctx, { type: 'ui.needs-design' }).length, 0);
+  const done = await run(w, ['needs-design', '--task', 'T-014', '--screen', 'SC-016', '--what', 'no state for  a failed upload ' + 'x'.repeat(300)]);
+  assert.strictEqual(done.code, 0);
+  assert.match(done.lines[0], /^ui needs-design: recorded for SC-016 \(task T-014\): no state for a failed upload x+$/);
+  assert.strictEqual(done.lines[1], 'The builder does not invent UI. Run: forgectl incident. Then the user types: /forge:change "add UI: <what>"');
+  const data = store.lastEvent(w.ctx, 'ui.needs-design').data;
+  assert.deepStrictEqual([data.task, data.screen, data.what.length, data.what.slice(0, 30)], ['T-014', 'SC-016', 200, 'no state for a failed upload x']);
 });
 
 test('ui-command: init', async (t) => {
@@ -342,6 +368,11 @@ test('ui-command: page', async (t) => {
   assert.match(first.lines[1], /^open: http:\/\/127\.0\.0\.1:47811\/review\/index\.html\?t=0123 /);
   assert.match(first.lines[2], /^fallback: file:\/\/\/.+\/docs\/inv\/ui\/review\/index\.html {2}\(feedback by "Copy feedback"\)$/);
   assert.strictEqual(first.lines[3], 'The page waits for you. Send your comments on the page, then tell Claude "sent".');
+  assert.strictEqual(first.lines.length, 4, 'with no ui.inited event there is no start to measure from');
+  assert.strictEqual(store.events(w.ctx, { type: 'ui.step-done' }).length, 0);
+  w.ctx.append('ui.inited', { mode: 'M', kitOrigin: 'seed', surfaces: {}, browser: null, fallback: 1 });
+  w.ctx.append('agent.started', { agent: 'forge:designer' });
+  w.ctx.append('agent.started', { agent: 'forge:ui-reviewer' });
   const manifest = JSON.parse(fs.readFileSync(path.join(w.control, 'rounds', '1', 'manifest.json'), 'utf8'));
   assert.strictEqual(manifest.gate, 'ui-kit');
   assert.strictEqual(manifest.cells, 3);
@@ -353,6 +384,11 @@ test('ui-command: page', async (t) => {
   w.repo.write(UI + 'kit/components/button.css', '.kit-button { color: var(--color-text); }\n');
   const second = await run(w, ['page']);
   assert.strictEqual(second.lines[0], 'ui page: round 2 of gate ui-kit, 3 cells, must look 1, changed since round 1: 3');
+  assert.strictEqual(second.lines[4], 'measured: round 2 took less than 1 min and 2 agent starts');
+  const done = store.lastEvent(w.ctx, 'ui.step-done').data;
+  assert.deepStrictEqual([done.round, done.agents, typeof done.ms, done.ms >= 0], [2, 2, 'number', true]);
+  await run(w, ['page']);
+  assert.strictEqual(store.events(w.ctx, { type: 'ui.step-done' }).length, 1, 'a round that is shown again is not measured twice');
   assert.strictEqual(store.lastEvent(w.ctx, 'ui.round-opened').data.round, 2);
   assert.strictEqual(store.control(w.ctx).extra.ui.round, 2);
   w.ctx.uiDeps['ui-server'].start = async () => { throw Object.assign(new Error('EPERM: bind'), { code: 'EUIPORT' }); };

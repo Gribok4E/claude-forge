@@ -43,7 +43,9 @@ test('parallel-rules: every key exists; every gate name is a gate of C7; every j
 
   const commands = cat.commands.map((row) => row.name);
   for (const row of allJobs()) {
-    assert.deepStrictEqual(Object.keys(row), ['gate', 'job', 'argv', 'when'], row.job);
+    assert.deepStrictEqual(Object.keys(row).filter((key) => !['needs', 'green'].includes(key)), ['gate', 'job', 'argv', 'when'], row.job);
+    if (row.needs !== undefined) assert.ok(bg.NEEDS.includes(row.needs), `${row.job}: needs ${row.needs}`);
+    if (row.green !== undefined) assert.ok(require('../scripts/lib/events').isValidType(row.green), `${row.job}: green ${row.green}`);
     assert.match(row.job, /^[a-z][a-z0-9-]*$/);
     assert.ok(bg.WHENS.includes(row.when), `${row.job}: when ${row.when}`);
     assert.ok(Array.isArray(row.argv) && row.argv.length > 0 && row.argv.every((arg) => typeof arg === 'string' && arg !== ''), row.job);
@@ -55,7 +57,7 @@ test('parallel-rules: every key exists; every gate name is a gate of C7; every j
   }
   const ctx = { pluginRoot: ROOT, repo: null };
   for (const gate of ['spec', 'design', 'm1', 'finish', 'product']) {
-    for (const row of bg.pickGateJobs(ctx, gate, { facts: { targetsConfirmed: true, hasStack: true } })) {
+    for (const row of bg.pickGateJobs(ctx, gate, { facts: { targetsConfirmed: true, hasStack: true, verifyBlock: true } })) {
       const built = fs.existsSync(path.join(ROOT, 'scripts', 'commands', row.argv[0] + '.js'));
       assert.strictEqual(row.skip, built ? null : 'no-command', `${gate}: ${row.job}`);
     }
@@ -75,6 +77,7 @@ test('parallel-rules: the job table is the table of the spec', () => {
     finish: ['clean --check (always)'],
     product: ['facts (always)'],
   });
+  assert.deepStrictEqual(allJobs().filter((row) => row.needs !== undefined || row.green !== undefined).map((row) => [row.gate, row.job, row.needs, row.green]), [['design', 'baseline', 'verifyBlock', 'baseline.recorded']]);
   for (const glob of ['*.csproj', '**/Program.cs', '**/Migrations/**', 'package.json', 'dev', 'dev.cmd', '.github/**', 'CLAUDE.md']) assert.ok(rules.hot.includes(glob), glob);
   assert.deepStrictEqual(rules.protected, [
     '.husky/**', '.vscode/**', '.devcontainer/**', '.mcp.json', '.envrc', '.claude/**', '.idea/**', '.npmrc', '.pre-commit-config.yaml', '.gitattributes', '.gitignore',

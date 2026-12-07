@@ -116,7 +116,8 @@ test('T10: more than one gate or a bad token', async () => {
   const text = 'takes only names and IDs. Example: /forge:approve design';
   refused(await call(w, ['approve', ...samples.data.typedTokens.twoGates]), 'T10', text);
   for (const token of samples.data.typedTokens.bad) refused(await call(w, ['approve', token]), 'T10', text);
-  refused(await call(w, ['pause', 'now']), 'T10', 'takes only names and IDs. Example: /forge:pause');
+  refused(await call(w, ['pause', 'now']), 'T10', 'pause takes no argument. Type: /forge:pause');
+  refused(await call(w, ['pause', 'a;b']), 'T10', 'takes only names and IDs. Example: /forge:pause');
   refused(await call(w, ['lessons', 'accept', 'a;b']), 'T10', 'takes only names and IDs. Example: /forge:lessons accept 14');
 });
 

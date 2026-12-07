@@ -50,10 +50,36 @@ test('hook: a subagent and every permission mode get the same deny', () => {
 });
 
 test('hook: other forge skills and skills of other plugins pass with no output', () => {
-  for (const skill of ['forge:start', 'forge:status', 'forge:approve-all', 'other:approve', 'approve', '']) {
+  for (const skill of ['forge:start', 'forge:status', 'forge:approve-all', 'other:approve', 'approve', 'pause', 'lessons', '']) {
     const r = hook(skill);
     assert.deepStrictEqual([skill, r.status, r.stdout, r.stderr], [skill, 0, '', '']);
   }
+});
+
+test('hook: the short names approve, pause and lessons are denied in a checkout that forge knows', () => {
+  const item = harness.armedRepo();
+  try {
+    for (const skill of ['approve', 'pause', 'lessons', '/Approve', ' pause ']) {
+      const r = harness.runHook('pre-skill', { session_id: 's-1', prompt_id: 'p-1', cwd: item.top, hook_event_name: 'PreToolUse', permission_mode: 'default', tool_name: 'Skill', tool_input: { skill, args: 'spec' } }, { env: item.env });
+      assert.deepStrictEqual([skill, r.status, r.stdout, r.stderr], [skill, 2, '', K_SKILL + '\n']);
+    }
+    for (const skill of ['start', 'approve-all', 'other:approve', 'other:pause']) {
+      const r = harness.runHook('pre-skill', { session_id: 's-1', prompt_id: 'p-1', cwd: item.top, hook_event_name: 'PreToolUse', permission_mode: 'default', tool_name: 'Skill', tool_input: { skill } }, { env: item.env });
+      assert.deepStrictEqual([skill, r.status, r.stdout, r.stderr], [skill, 0, '', '']);
+    }
+  } finally {
+    item.cleanup();
+  }
+});
+
+test('isTypedOnly: the short name counts only when the checkout is known', () => {
+  assert.strictEqual(preSkill.isTypedOnly('forge:approve', false), true);
+  assert.strictEqual(preSkill.isTypedOnly('approve', false), false);
+  assert.strictEqual(preSkill.isTypedOnly('approve', true), true);
+  assert.strictEqual(preSkill.isTypedOnly('LESSONS', true), true);
+  assert.strictEqual(preSkill.isTypedOnly('other:approve', true), false);
+  assert.strictEqual(preSkill.isTypedOnly('status', true), false);
+  assert.strictEqual(preSkill.isTypedOnly(null, true), false);
 });
 
 test('run: upper case, spaces and a leading slash name the same command; no skill name passes', () => {

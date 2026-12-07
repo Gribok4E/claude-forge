@@ -518,6 +518,7 @@ function plan(ctx, options) {
   };
   for (const entry of entries) {
     const found = gate(ctx, w, entry) || judge(ctx, w, entry, { force: entry.kind === 'image' && opts.images === true });
+    if (found.action === 'remove' || found.action === 'gone') drop.delete(entry.id);
     if (found.action === 'remove') {
       if (entry.kind === 'worktree') w.removing.add(paths.canon(entry.ref));
       if (typeof found.bytes === 'number') entry.bytes = found.bytes;

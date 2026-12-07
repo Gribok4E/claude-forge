@@ -278,6 +278,9 @@ test('guides: the flags they name are the flags of the contracts file', () => {
   for (const span of ['`forgectl signals lint --gate spec`', '`forgectl signals lint --gate design`', '`forgectl signals lint --gate plan`', '`forgectl signals observe`', '`forgectl signals drill`', '`forgectl signals trace <trace-id>`', '`/forge:change`']) {
     assert.ok(obs.includes(span), span);
   }
+  for (const span of obs.match(/`forgectl trace --tests[^`]*`/g) || ['']) {
+    assert.match(span, /--tests (?:--ids \S+|--all)/, span);
+  }
   const flags = (stack + obs).match(/`forgectl (?:coldstart|stacklint|signals)[^`]*`/g).join(' ').match(/--[a-z-]+/g);
   for (const flag of flags) assert.ok(['--level', '--if-needed', '--gate'].includes(flag), flag);
 });

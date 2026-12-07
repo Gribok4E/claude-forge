@@ -172,6 +172,16 @@ test('hasher "rules": live.hashKey reads the key form docs/domain.md#rules:<ids>
   assert.strictEqual(live.hashKey(w.repo.top, 'docs/domain.md#rules:x'), null);
 });
 
+test('hasher "rules": an id with no block in the file gives null, so a key of a deleted rule locks', () => {
+  const w = world();
+  const key = 'docs/domain.md#rules:BR-014,BR-017';
+  assert.match(live.hashKey(w.repo.top, key), /^sha256:/);
+  assert.strictEqual(live.hashKey(w.repo.top, 'docs/domain.md#rules:BR-999'), null, 'an unknown id');
+  assert.strictEqual(rulesHasher.hash(w.repo.top, 'docs/domain.md', 'BR-014,BR-999'), null, 'one known and one unknown id');
+  fs.writeFileSync(path.join(w.repo.top, 'docs', 'domain.md'), base.domain.replace(/- BR-017[^\n]*\n[^\n]*\n/, ''));
+  assert.strictEqual(live.hashKey(w.repo.top, key), null, 'a deleted rule');
+});
+
 test('diffIds: added, removed and changed IDs', () => {
   const next = base.spec
     .replace('### R-002 Voided invoices', '### R-002 Voided and cancelled invoices')

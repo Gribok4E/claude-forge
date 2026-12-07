@@ -231,13 +231,15 @@ function stepList(events) {
     if (!steps.has(name)) steps.set(name, { step: name, starts: 0, yield: 0 });
     return steps.get(name);
   };
-  const confirmed = {};
+  const valid = new Map();
   let green = 0;
   for (const event of events) {
     const d = dataOf(event);
-    if (event.type === 'finding.judged' && d.verdict === 'confirmed') {
+    const judged = event.type === 'finding.judged' && d.verdict === 'confirmed';
+    if (judged || (event.type === 'finding.closed' && d.end === 'fixed' && Boolean(d.test))) {
       const source = (facts.get(d.id) || {}).source;
-      confirmed[source] = (confirmed[source] || 0) + 1;
+      if (!valid.has(source)) valid.set(source, new Set());
+      valid.get(source).add(d.id);
     } else if (event.type === 'task.green' && d.verdict === 'pass') {
       green += 1;
     } else if (CHECK_EVENTS[event.type] && !(event.type === 'coldstart.run' && d.mode === 'level')) {
@@ -253,7 +255,7 @@ function stepList(events) {
     if (role !== 'builder' && !AGENT_YIELD[role]) continue;
     const item = step(`agent:${role}@${d.phase || 'any'}`);
     item.starts += 1;
-    item.yield = role === 'builder' ? green : confirmed[AGENT_YIELD[role]] || 0;
+    item.yield = role === 'builder' ? green : (valid.get(AGENT_YIELD[role]) || new Set()).size;
   }
   return Array.from(steps.values());
 }

@@ -94,7 +94,55 @@ test('gate-milestone: canApprove is false after a code change, also for an untra
   const changed = gate.canApprove(gateCtx(toy));
   assert.strictEqual(changed.ok, false);
   assert.match(changed.reason, /no green verify for the current code/);
-  assert.match(changed.reason, /ac-tests: stale \(trace\.run is for another code tree\)/);
+  assert.match(changed.reason, /ac-tests: stale\. Run: forgectl verify --milestone M1/);
+  assert.ok(changed.lines.includes('ac-tests: stale (trace.run is for another code tree). Run: forgectl verify --milestone M1'), changed.lines.join('\n'));
+});
+
+test('gate-milestone: each open item names the command that gives its proof, and the refusal text keeps whole commands', () => {
+  const toy = make();
+  const rows = [
+    ['rules-by-example', 'stale', 'rules.linted is for another text of spec.md'],
+    ['signals', 'open', 'no signals.linted'],
+    ['cold-start', 'open', 'no coldstart.run with mode full'],
+    ['follows-design', 'stale', 'diffcheck.run is for another code tree'],
+    ['review', 'open', 'no review.checked'],
+    ['coverage-and-faults', 'open', 'no sabotage.run'],
+  ];
+  const donelist = {
+    load: () => ({}),
+    itemsFor: () => rows.map(([key], index) => ({ item: { id: index + 1, key, title: key }, mode: 'yes' })),
+    proofDetail: (item) => {
+      const row = rows.find(([key]) => key === item.key);
+      return { state: row[1], parts: [{ state: row[1], reason: row[2] }] };
+    },
+  };
+  const modules = { donelist, canary: null, coldstart: null, rules: null, signals: null, launcher: null };
+  const ctx = gateCtx(toy);
+  assert.deepStrictEqual(gate.standardsCheck(ctx, 1, { stage: 2, modules }).lines, [
+    'rules-by-example: stale (rules.linted is for another text of spec.md). Run: forgectl rules lint',
+    'signals: open (no signals.linted). Run: forgectl signals lint',
+    'cold-start: open (no coldstart.run with mode full). Run: forgectl coldstart',
+    'follows-design: stale (diffcheck.run is for another code tree). Run: forgectl verify --milestone M1',
+    'review: open (no review.checked). Run: forgectl guide review',
+    'coverage-and-faults: open (no sabotage.run). Run: forgectl guide sabotage',
+  ]);
+  for (const name of ['dev', 'dev.cmd']) fs.rmSync(`${toy.top}/${name}`, { force: true });
+  assert.ok(gate.standardsCheck(ctx, 1, { stage: 2, modules }).lines.includes('cold-start: open (no coldstart.run with mode full). Run: forgectl coldstart --if-needed'), 'an existing repo without a launcher');
+  toy.repo.git(['checkout', '-q', '--', '.']);
+
+  const before = Object.assign({}, gate.deps);
+  Object.assign(gate.deps, { stage: 2, modules });
+  try {
+    const cannot = gate.canApprove(ctx);
+    assert.strictEqual(cannot.ok, false);
+    assert.ok(cannot.reason.length <= 220, String(cannot.reason.length));
+    assert.match(cannot.reason, /^no green verify for the current code\. Run: forgectl verify --milestone M1; rules-by-example: stale\. Run: forgectl rules lint; signals: open\. Run: forgectl signals lint; and 4 more \(then: forgectl propose m1\)$/);
+    assert.strictEqual(cannot.lines.length, 7, 'every reason in full, one per line');
+    assert.ok(cannot.lines.includes('signals: open (no signals.linted). Run: forgectl signals lint'));
+  } finally {
+    delete gate.deps.modules;
+    Object.assign(gate.deps, before);
+  }
 });
 
 test('gate-milestone: the summary and a real proposal', async () => {

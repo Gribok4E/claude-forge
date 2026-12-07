@@ -40,7 +40,7 @@ function recordChecks(ctx, list) {
   }
   if (c.damaged) {
     list.push(item('K02', 'block',
-      `the record of "${ctx.feature.name}" is damaged (${c.damaged.why}). Code stays locked. The user types: /forge:approve adopt`,
+      `the record of "${ctx.feature.name}" is damaged (${c.damaged.why}). Code stays locked. Run: forgectl propose adopt ${ctx.feature.name}. Then the user types: /forge:approve adopt`,
       '/forge:approve adopt', { feature: ctx.feature.name, why: c.damaged.why }));
     return false;
   }
@@ -197,8 +197,8 @@ function run(ctx) {
     list.push(item('K13', 'warn', 'config.json in the personal folder cannot be read. Defaults are used. Run /forge:doctor', '/forge:doctor'));
   }
   if (ctx.lookup.error) {
-    list.push(item('K02', 'block', `the record of "registry" is damaged (${ctx.lookup.error}). Code stays locked. The user types: /forge:approve adopt`,
-      '/forge:approve adopt', { feature: null, why: ctx.lookup.error }));
+    list.push(item('K02', 'block', `the record of "registry" is damaged (${ctx.lookup.error}). Code stays locked. Run: forgectl doctor --repair`,
+      'forgectl doctor --repair', { feature: null, why: ctx.lookup.error }));
     return list;
   }
   if (!ctx.feature) {

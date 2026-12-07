@@ -45,11 +45,13 @@ function targetOf(ctx, given) {
   return state.phase === 'finish' || ctx.feature.control.tier === 'S' ? 'finish' : null;
 }
 
-function nextLines(m, label) {
+function nextLines(m, label, control) {
   if (m === 'finish') {
+    const last = Number(control.milestones) || 0;
+    const where = control.tier === 'S' || last === 0 ? 'in the part "Plan" of spec.md' : `below the marker in plan.md: milestone M${last}, the last milestone`;
     return [
       'next:',
-      ' 1 add a task card for the case of the user (tier S: in the part "Plan" of spec.md)',
+      ` 1 add a task card for the case of the user (${where})`,
       ' 2 forgectl task start <T>   write a test that fails for the case of the user   forgectl task red <T>',
       ' 3 fix, forgectl task green <T>, commit',
       ' 4 forgectl verify --final, then forgectl propose finish',
@@ -83,7 +85,7 @@ function run(ctx, argv) {
   ctx.append('rework.started', { milestone: m, reason: reason.slice(0, REASON_CHARS), count });
   const lines = [`${label} rework ${count} recorded. Evidence of ${label} is stale. The proposal of gate ${gate} is withdrawn.`];
   if (count >= MAX_REWORKS) lines.push(`STOP: three rejections of ${label}. Do not patch again. Ask the user what is wrong at the root.`);
-  else lines.push(...nextLines(m, label));
+  else lines.push(...nextLines(m, label, control));
   try {
     require('../lib/verifymd').write(ctx);
   } catch (err) {

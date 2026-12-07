@@ -230,7 +230,7 @@ test('entry status: prints the status block', () => {
     'tasks: none | notes 0 | denied 0',
     'limits: none',
     'check: none',
-    'next (claude): forgectl next',
+    'next (claude): finish discover, write the documents of gate spec, then forgectl propose spec',
   ]);
 });
 
@@ -241,7 +241,7 @@ test('entry: a skill without an entry module gets the card of next', () => {
   assert.deepStrictEqual(r.lines.slice(4), [
     'forge: inv-export | phase discover | tier M, standard',
     'code: locked (spec not approved) | hooks: alive',
-    'next (claude): forgectl next',
+    'next (claude): finish discover, write the documents of gate spec, then forgectl propose spec',
     '# Discover',
     'discover text',
   ]);

@@ -419,6 +419,10 @@ function newWarnings(logText, added, baselineCount, patterns) {
   return out;
 }
 
+/**
+ * The final verify line must stand in each CI file and, at scope final, in README.md.
+ * @remarks The README part is red only in a new repo. In an existing repo it is a warning.
+ */
 function ciLine(w, out) {
   const final = w.contract && w.contract.verify ? w.contract.verify.final : null;
   const lines = (Array.isArray(final) ? final : [final]).filter((line) => typeof line === 'string' && line.trim() !== '').map((line) => line.trim());
@@ -433,7 +437,10 @@ function ciLine(w, out) {
   const readme = names.find((name) => /^readme(\.md)?$/i.test(name));
   const readmeText = readme ? textOf(readme) : '';
   const missing = lines.find((line) => !readmeText.includes(line));
-  if (missing) out.red.push({ kind: 'ci-line-mismatch', file: readme || 'README.md', want: missing });
+  if (!missing) return;
+  const item = { kind: 'ci-line-mismatch', file: readme || 'README.md', want: missing };
+  if (w.existingRepo) out.warn.push(item);
+  else out.red.push(item);
 }
 
 // #endregion
@@ -506,6 +513,7 @@ function worldOf(ctx, scope, task, range, options) {
   const diffs = collect(ctx.repo.top, range, docsRel, scope === 'task' || scope === 'worktree');
   return Object.assign(diffs, docs, {
     top: ctx.repo.top, scope, range, docsRel, data,
+    existingRepo: Boolean(ctx.feature) && ctx.feature.control.repoType !== 'new',
     isTest: diff.anyGlob(data.testGlobs),
     isBuild: diff.anyGlob(data.buildOutput),
     isMigration: diff.anyGlob(data.migrations),
@@ -577,7 +585,7 @@ function check(w, out) {
 /** One item of red, weakened or warn as a line: "<kind> <rule or name>  <file>:<line>  <note>". */
 function itemLine(item) {
   const name = item.rule || item.name || item.host || '';
-  const extra = item.note || (item.other ? `clashes with ${item.other}` : '') || (item.commit ? `commit ${item.commit}` : '') || (item.count && item.kind === 'test-removed' ? `${item.count} removed` : '');
+  const extra = item.note || (item.want ? `must hold the line: ${item.want}` : '') || (item.other ? `clashes with ${item.other}` : '') || (item.commit ? `commit ${item.commit}` : '') || (item.count && item.kind === 'test-removed' ? `${item.count} removed` : '');
   return `${item.kind}${name ? ' ' + name : ''}  ${where(item)}${extra ? '  ' + extra : ''}`;
 }
 

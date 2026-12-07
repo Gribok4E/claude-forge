@@ -106,13 +106,13 @@ test('briefs-ui: every mode of the reviewer', (t) => {
 test('briefs-ui: walk per role, right-to-left run and refute of the whole round', (t) => {
   const w = makeWorld(t);
   assert.deepStrictEqual(reviewer.DEEP_MODES, ['rtl']);
-  assert.deepStrictEqual(reviewer.partOf('2 role:clerk'), { k: 2, all: false, role: 'clerk', second: false });
-  assert.deepStrictEqual(reviewer.partOf('role:Back.Office packet-3'), { k: 3, all: false, role: 'Back.Office', second: false });
-  assert.deepStrictEqual(reviewer.partOf('all'), { k: 1, all: true, role: null, second: false });
-  assert.deepStrictEqual(reviewer.partOf('2 role:../x'), { k: 2, all: false, role: null, second: false }, 'a role id with a path part is dropped');
-  assert.deepStrictEqual(reviewer.partOf(null), { k: 1, all: false, role: null, second: false });
-  assert.deepStrictEqual(reviewer.partOf('3 second'), { k: 3, all: false, role: null, second: true });
-  assert.deepStrictEqual(reviewer.partOf('second packet-3'), { k: 3, all: false, role: null, second: true });
+  assert.deepStrictEqual(reviewer.partOf('2 role:clerk'), { k: 2, all: false, role: 'clerk', second: false, round: null });
+  assert.deepStrictEqual(reviewer.partOf('role:Back.Office packet-3'), { k: 3, all: false, role: 'Back.Office', second: false, round: null });
+  assert.deepStrictEqual(reviewer.partOf('all'), { k: 1, all: true, role: null, second: false, round: null });
+  assert.deepStrictEqual(reviewer.partOf('2 role:../x'), { k: 2, all: false, role: null, second: false, round: null }, 'a role id with a path part is dropped');
+  assert.deepStrictEqual(reviewer.partOf(null), { k: 1, all: false, role: null, second: false, round: null });
+  assert.deepStrictEqual(reviewer.partOf('3 second'), { k: 3, all: false, role: null, second: true, round: null });
+  assert.deepStrictEqual(reviewer.partOf('second packet-3'), { k: 3, all: false, role: null, second: true, round: null });
   const text = (mode, part) => {
     const brief = reviewer.build(w.ctx, { mode, part });
     checkShape(brief, mode);
@@ -124,6 +124,10 @@ test('briefs-ui: walk per role, right-to-left run and refute of the whole round'
   assert.ok(text('walk', '2 role:Back.Office').includes('findings-walk-2-back-office.txt'), 'the file name fits the write limit of the reviewer');
   assert.ok(!text('walk', '2').includes('Walk only as the role') && text('walk', '2').includes('findings-walk-2.txt'));
   assert.ok(!text('review', '2 role:clerk').includes('clerk'), 'only mode walk takes a role');
+  assert.deepStrictEqual(reviewer.partOf('2 second round:3'), { k: 2, all: false, role: null, second: true, round: 3 });
+  assert.deepStrictEqual([reviewer.partOf('2 round:0').round, reviewer.partOf('round:x 2').round, reviewer.partOf('round:x 2').k], [null, null, 2], 'a round that is no whole number above 0 is dropped');
+  const other = text('review', '2 round:3');
+  assert.ok(other.includes('docs/inv/ui/review/round-3/packet-2/') && other.includes('docs/inv/ui/review/round-3/findings-review-2.txt') && !other.includes('round-1/'), 'the word round:<n> wins over the stored round');
   const second = text('review', '2 second');
   assert.ok(second.includes('Write only the output file: docs/inv/ui/review/round-1/findings-review-2-second.txt') && second.includes('packet-2/'), 'the second reviewer of a packet has its own file');
   assert.ok(!second.includes('findings-review-2.txt'));

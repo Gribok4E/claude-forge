@@ -128,6 +128,26 @@ test('note: empty text is a usage error and writes no note', () => {
   assert.strictEqual(eventsOf(ctx).filter((event) => event.type === 'note.added').length, 0);
 });
 
+test('note: a text that starts with -- is a usage error; after the separator -- it is saved', () => {
+  const { repo, ctx } = armed();
+  for (const args of [['note', '--help'], ['note', '--zzz'], ['note', '--zzz', 'more words']]) {
+    touchAlive(repo);
+    const r = forgectl(plugin, repo.top, args);
+    assert.strictEqual(r.code, 2, args.join(' '));
+    assert.strictEqual(r.err, 'forgectl note: usage: forgectl note "<text>"\n');
+    assert.strictEqual(r.out, '');
+  }
+  assert.strictEqual(eventsOf(ctx).filter((event) => event.type === 'note.added').length, 0);
+  touchAlive(repo);
+  assert.strictEqual(forgectl(plugin, repo.top, ['note', '--', '--json is the flag to check']).out, 'note 1 saved\n');
+  touchAlive(repo);
+  assert.strictEqual(forgectl(plugin, repo.top, ['note', 'the flag --json is checked']).out, 'note 2 saved\n');
+  touchAlive(repo);
+  assert.strictEqual(forgectl(plugin, repo.top, ['note', '--']).code, 2);
+  const notes = eventsOf(ctx).filter((event) => event.type === 'note.added').map((event) => event.data.text);
+  assert.deepStrictEqual(notes, ['--json is the flag to check', 'the flag --json is checked']);
+});
+
 test('note: 500 characters pass, 501 are refused with the count', () => {
   const { repo, ctx } = armed();
   assert.strictEqual(forgectl(plugin, repo.top, ['note', 'a'.repeat(500)]).code, 0);

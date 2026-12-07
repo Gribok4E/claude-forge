@@ -84,7 +84,32 @@ test('a worktree that is not registered: the text names forgectl wt sync', () =>
   item.repo.git(['worktree', 'add', '-q', '-b', 'worktree-agent-a1', agentTop]);
   const lines = textOf(item, { cwd: agentTop }).split('\n');
   assert.strictEqual(lines[1], 'Worktree: not registered. First run: forgectl wt sync <sha from your prompt>');
-  assert.ok(lines[2].startsWith('Gate: code is locked until the user approves: spec'));
+  assert.ok(!lines.some((line) => line.startsWith('Gate:')), 'no lock fact before wt sync: the documents of this checkout are not the ones of the feature');
+  assert.ok(lines[2].startsWith('Task card: '));
+});
+
+test('a worktree at an older commit that is not registered: no "locked again" line', () => {
+  const item = armed();
+  for (const gate of ['spec', 'design', 'plan']) require('./helpers/store').approveFixture(item.ctx, gate, [`docs/feat/${gate}.md`]);
+  const base = item.repo.git(['rev-list', '--max-parents=0', 'HEAD']).split('\n')[0].trim();
+  const agentTop = path.join(item.top, '.claude', 'worktrees', 'agent-a2');
+  item.repo.git(['worktree', 'add', '-q', '-b', 'worktree-agent-a2', agentTop, base]);
+  const text = textOf(item, { cwd: agentTop, agent_type: 'forge:test-author' });
+  assert.ok(text.includes('Worktree: not registered. First run: forgectl wt sync <sha from your prompt>'), text);
+  assert.ok(!text.includes('locked again') && !text.includes('Gate:'), text);
+});
+
+test('a changed document while a change is open: the lock fact names the change', () => {
+  const item = armed();
+  for (const gate of ['spec', 'design', 'plan']) require('./helpers/store').approveFixture(item.ctx, gate, [`docs/feat/${gate}.md`]);
+  item.repo.write('docs/feat/spec.md', '# Spec\n\nchanged\n');
+  const change = { current: () => ({ id: 'D-005', state: 'open' }) };
+  const closed = { current: () => ({ id: 'D-005', state: 'closed' }) };
+  const line = (lib) => handler.gateLine(require('../scripts/lib/resume').ctxOf(session.hOf('subagent-start', session.sample('SubagentStart', item.top), item), 'subagent-start'), 'builder', (name) => (name === 'changeimpact' ? lib : null));
+  assert.strictEqual(line(change), 'Gate: code is locked: change D-005 is open (docs/feat/spec.md of gate spec). It opens when the user approves gate spec again.');
+  assert.strictEqual(line(closed), 'Gate: code is locked again: docs/feat/spec.md changed after the user approved gate spec.');
+  assert.strictEqual(line(null), 'Gate: code is locked again: docs/feat/spec.md changed after the user approved gate spec.');
+  assert.strictEqual(line({ current: () => { throw new Error('x'); } }), 'Gate: code is locked again: docs/feat/spec.md changed after the user approved gate spec.');
 });
 
 test('hook process: exactly one JSON object; no output when not armed or paused', () => {

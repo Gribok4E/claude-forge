@@ -8,6 +8,7 @@ const BLOCKING = {
   'session-start': false, 'pre-compact': false, 'subagent-start': false, 'subagent-stop': false, stop: false, 'post-agent': false,
 };
 const NO_REPO_EVENTS = new Set(['pre-skill-shell', 'pre-skill']);
+const TYPED_SHORT = new Set(['approve', 'pause', 'lessons']);
 const BUDGET_MS = 8000;
 const pluginRoot = path.resolve(__dirname, '..');
 
@@ -100,7 +101,7 @@ function commandOf(input) {
 
 function isSpecial(command) {
   const text = slashed(command);
-  return ['forgectl', 'typed.js', '.git/forge', '.claude/forge', slashed(pluginRoot)].some((part) => text.includes(part));
+  return ['forge', 'typed.js', '.git', '.claude', slashed(pluginRoot)].some((part) => text.includes(part)) || /forge/i.test(command.replace(/["'\\]/g, ''));
 }
 
 function skillExit(event, input) {
@@ -108,7 +109,8 @@ function skillExit(event, input) {
     return !slashed(commandOf(input)).includes('/scripts/typed.js') && !String(input.command_name || '').startsWith('forge:');
   }
   const skill = input.tool_input && typeof input.tool_input === 'object' ? input.tool_input.skill : '';
-  return !String(skill || '').startsWith('forge:');
+  const name = String(skill || '').trim().replace(/^\/+/, '').toLowerCase();
+  return !name.startsWith('forge:') && !TYPED_SHORT.has(name);
 }
 
 function writeScope(input, cwd, personalDir) {

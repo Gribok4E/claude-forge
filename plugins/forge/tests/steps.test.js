@@ -149,6 +149,38 @@ test('steps: the adapters give the argument shapes and read the result shapes of
   assert.deepStrictEqual([ui.status, ui.reasons], ['red', ['ui parity: no record for this code']]);
 });
 
+test('steps: the ui step gives the scope to the parity check', async () => {
+  const ctx = ctxOf({ ui: true });
+  const seen = [];
+  const record = { milestone: 1, all: false };
+  const lint = (c, options) => {
+    seen.push(options);
+    if (options && options.finish) return record.all ? { ok: true, lines: [] } : { ok: false, lines: ['ui parity: the last record does not cover all cells'] };
+    if (options && options.milestone !== null && options.milestone !== record.milestone) return { ok: false, lines: ['ui parity: no record for this milestone'] };
+    return { ok: true, lines: [] };
+  };
+  const run = (env) => steps.runStep(ctx, { id: 'ui', kind: 'adapter' }, Object.assign({ stage: 4, tier: 'M', modules: { 'ui-compare': { milestoneLint: lint } } }, env));
+  const final = await run({ scope: 'final', milestone: null });
+  assert.deepStrictEqual([final.status, final.reasons], ['red', ['ui parity: the last record does not cover all cells']]);
+  const second = await run({ scope: 'milestone', milestone: 2 });
+  assert.deepStrictEqual([second.status, second.reasons], ['red', ['ui parity: no record for this milestone']]);
+  assert.strictEqual((await run({ scope: 'milestone', milestone: 1 })).status, 'green');
+  assert.deepStrictEqual(seen, [{ milestone: null, finish: true }, { milestone: 2, finish: false }, { milestone: 1, finish: false }]);
+});
+
+test('steps: the cold start of an existing repo without a launcher is skipped and listed, not refused', async () => {
+  const seen = [];
+  const coldstart = { runColdstart: async (c, o) => { seen.push(o); return o.ifNeeded ? { kind: 'coldstart', result: 'skipped', reason: 'no launcher', steps: [], notVerified: [] } : { kind: 'coldstart', result: 'green', ok: true, steps: [] }; } };
+  const run = (control, inCommit) => steps.runStep(ctxOf(control), { id: 'coldstart', kind: 'adapter' }, {
+    stage: 4, scope: 'final', milestone: null, tier: 'M', modules: { coldstart, launcher: { launcherInCommit: () => inCommit } },
+  });
+  const none = await run({ repoType: 'existing' }, false);
+  assert.deepStrictEqual([none.status, none.notVerified], ['skipped', ['the step "coldstart" did not measure: no launcher']]);
+  assert.strictEqual((await run({ repoType: 'existing' }, true)).status, 'green');
+  assert.strictEqual((await run({ repoType: 'new' }, false)).status, 'green');
+  assert.deepStrictEqual(seen, [{ mode: 'full', ifNeeded: true }, { mode: 'full' }, { mode: 'full' }]);
+});
+
 test('steps: an attack line gets the variables of attack.runEnv, and does not run without them', async () => {
   const plan = steps.plan(ctxOf(), 'milestone', { contract: contractOf({ attack: [process.execPath + ' -e 0'] }), modules: NONE });
   const step = plan.find((item) => item.id === 'attack');

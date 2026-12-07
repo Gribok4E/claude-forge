@@ -9,5 +9,6 @@
   "McpNoPath": { "tool_name": "mcp__serena__replace_symbol_body", "tool_input": { "name_path": "App/Run", "body": "return 1;" } },
   "McpMove": { "tool_name": "mcp__files__move_file", "tool_input": { "source": "docs/feat/spec.md", "destination": "src/spec.cs" } },
   "McpRemote": { "tool_name": "mcp__github__create_or_update_file", "tool_input": { "owner": "o", "repo": "r", "path": "src/app.cs", "content": "x" } },
+  "McpPush": { "tool_name": "mcp__github__push_files", "tool_input": { "owner": "o", "repo": "r", "branch": "main", "files": [] } },
   "McpShell": { "tool_name": "mcp__ide__execute_terminal_command", "tool_input": { "command": "ls" } }
 }

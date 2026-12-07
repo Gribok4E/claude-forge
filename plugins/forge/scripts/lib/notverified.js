@@ -8,6 +8,7 @@ const FIXED = [
   'A clean machine: caches of this machine were warm.',
   'Other operating systems than this one.',
 ];
+const FIXED_FACTS = [/^(the )?ci run\b/i, /^(a )?clean machine\b/i, /^other operating systems\b/i];
 const MAX_PER_GROUP = 20;
 const MAX_TEXT = 300;
 
@@ -34,6 +35,11 @@ function safe(fn, fallback) {
   } catch (err) {
     return fallback;
   }
+}
+
+/** Is the text one of the three fixed facts in other words? The fixed line already says it. */
+function isFixedFact(text) {
+  return FIXED.includes(text) || FIXED_FACTS.some((re) => re.test(String(text).trim()));
 }
 
 function entry(source, text, check, ids) {
@@ -101,7 +107,7 @@ function stepLines(records) {
   const out = [];
   const seen = new Set();
   const add = (text) => {
-    if (typeof text !== 'string' || text === '' || seen.has(text)) return;
+    if (typeof text !== 'string' || text === '' || seen.has(text) || isFixedFact(text)) return;
     seen.add(text);
     out.push(entry('step', text.slice(0, MAX_TEXT), null, []));
   };
@@ -116,7 +122,7 @@ function area(ctx, mods) {
   const signals = pick(mods, 'signals');
   if (!signals || typeof signals.notVerifiedEntries !== 'function') return [];
   const lines = safe(() => signals.notVerifiedEntries(ctx), []);
-  return (Array.isArray(lines) ? lines : []).filter((text) => typeof text === 'string' && text !== '' && !FIXED.includes(text)).map((text) => entry('area', text.slice(0, MAX_TEXT), null, []));
+  return (Array.isArray(lines) ? lines : []).filter((text) => typeof text === 'string' && text !== '' && !isFixedFact(text)).map((text) => entry('area', text.slice(0, MAX_TEXT), null, []));
 }
 
 function approvedHashes(control) {
@@ -152,6 +158,7 @@ function notes(ctx) {
 /**
  * The "not verified" list of the feature: list(ctx) -> [{ source, text, check, ids }].
  * The order of the sources is fixed: mark, skipped-step, flaky, baseline, step, area, done, note, fixed. The three fixed lines are always there.
+ * @remarks One line per fact: a step or area line that names a fixed fact in other words is left out.
  * options.modules: { baseline, signals, donelist } replaces a provider module (tests; null = not installed).
  */
 function list(ctx, options) {

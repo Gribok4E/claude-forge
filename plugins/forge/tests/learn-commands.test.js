@@ -202,6 +202,48 @@ test('retro-flow: print, queue for a slot, close, close again', () => {
   assert.match(next.lines[0], /^retro m2: no incidents since seq \d+\. Closed\.$/);
 });
 
+function featureRecords(repo) {
+  const file = path.join(repo.root, 'forge-home', 'metrics.jsonl');
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((item) => item.rec === 'feature');
+}
+
+test('retro-scope-early: scope finish and fix are refused before finish and write no feature record', () => {
+  const { repo, ctx } = world(false);
+  const fix = forgectl(repo, ['retro', '--scope', 'fix']);
+  assert.strictEqual(fix.code, 1, fix.out + fix.err);
+  assert.match(fix.err, /retro: --scope fix needs an open fix \(\/forge:fix\)/);
+  const finish = forgectl(repo, ['retro', '--scope', 'finish']);
+  assert.strictEqual(finish.code, 1, finish.out + finish.err);
+  assert.match(finish.err, /retro: --scope finish needs a feature at finish; this one is in phase discover/);
+  assert.strictEqual(forgectl(repo, ['retro', 'close', '--to', '1', '--scope', 'finish']).code, 1);
+  assert.strictEqual(events(ctx, 'retro.done').length, 0);
+  assert.deepStrictEqual(featureRecords(repo), []);
+  assert.doesNotMatch(forgectl(repo, ['metrics']).out, /\b1 feature\b/);
+
+  const plain = forgectl(repo, ['retro']);
+  assert.strictEqual(plain.code, 0, plain.err);
+  assert.match(plain.lines[0], /^retro gate:spec: no incidents since seq 0\. Closed\.$/);
+  assert.deepStrictEqual(featureRecords(repo), []);
+});
+
+test('retro-scope-reached: an open fix and a proposed finish gate write the feature record', () => {
+  const fixed = world(false);
+  store.append(fixed.ctx, 'fix.opened', { n: 1, kind: 'human' });
+  const fix = forgectl(fixed.repo, ['retro', '--scope', 'fix']);
+  assert.strictEqual(fix.code, 0, fix.out + fix.err);
+  assert.match(fix.lines[0], /^retro fix: no incidents since seq 0\. Closed\.$/);
+  assert.strictEqual(featureRecords(fixed.repo).length, 1);
+  store.append(fixed.ctx, 'fix.closed', { n: 1, findings: [] });
+  assert.strictEqual(forgectl(fixed.repo, ['retro', '--scope', 'fix']).code, 1, 'a closed fix is no open fix');
+
+  const done = world(false);
+  store.append(done.ctx, 'gate.proposed', { gate: 'finish', hashes: {}, tree: null });
+  const finish = forgectl(done.repo, ['retro', '--scope', 'finish']);
+  assert.strictEqual(finish.code, 0, finish.out + finish.err);
+  assert.strictEqual(featureRecords(done.repo).length, 1);
+});
+
 test('retro-stale-print: a slot is refused when an incident was explained after the print', () => {
   const { repo } = world(true);
   const print = forgectl(repo, ['retro']);

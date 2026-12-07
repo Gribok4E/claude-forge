@@ -34,7 +34,7 @@ test('danger.json: shape, unique ids, known decisions, a text for every rule', (
   }
   assert.deepStrictEqual(RULES.always.map((rule) => rule.id), ['typed-js', 'control-folder', 'personal-folder', 'plugin-folder']);
   const deny = RULES.rules.filter((rule) => rule.decision === 'deny').map((rule) => rule.id).sort();
-  assert.deepStrictEqual(deny, ['git-add-all', 'git-add-commit', 'git-no-verify', 'git-push', 'git-push-force']);
+  assert.deepStrictEqual(deny, ['git-add-all', 'git-add-commit', 'git-no-verify', 'git-push', 'git-push-force', 'git-push-other']);
 });
 
 test('danger.json: the exact texts of the spec', () => {

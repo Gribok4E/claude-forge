@@ -170,6 +170,39 @@ test('verify: a lock of a dead process is taken over', () => {
   assert.strictEqual(fs.existsSync(dir), false);
 });
 
+test('verify: a lock folder without a pid file is held while it is young; only its holder releases a lock', () => {
+  const toy = make();
+  const ctx = ctxFor(toy.repo);
+  const dir = path.join(ctx.feature.dir, 'verify.lock');
+  fs.mkdirSync(dir, { recursive: true });
+  assert.throws(() => command.takeLock(ctx), (err) => err.code === 'EREFUSED' && err.message === 'verify is already running (it starts now). Wait for it.');
+  assert.strictEqual(fs.existsSync(dir), true, 'the lock of the other taker stays');
+  const past = new Date(Date.now() - 60000);
+  fs.utimesSync(dir, past, past);
+  const release = command.takeLock(ctx);
+  assert.match(fs.readFileSync(path.join(dir, 'pid'), 'utf8'), new RegExp(`^${process.pid} `));
+  assert.strictEqual(fs.existsSync(dir + '.break'), false);
+
+  fs.writeFileSync(path.join(dir, 'pid'), '1 2026-12-06T14:02:11.000Z\n');
+  release();
+  assert.strictEqual(fs.existsSync(dir), true, 'a lock that another process took over is not removed');
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('verify: a run that stops before its first command line still writes the log it prints; agent worktrees are no uncommitted code', async () => {
+  const toy = ready({ milestoneLines: ['./dev check'] });
+  toy.repo.git(['worktree', 'add', '--detach', '-q', path.join(toy.top, '.claude', 'worktrees', 'agent-ta1'), 'HEAD']);
+  const modules = Object.assign({}, walk.NO_MODULES, { diffcheck: { run: () => ({ red: [{ kind: 'ci-line-mismatch', file: 'README.md' }], weakened: [], warn: [] }) } });
+  const red = await verify(toy, ['--milestone', 'M1'], { modules, stage: 2 });
+  assert.strictEqual(red.code, 1, red.error || red.lines.join('\n'));
+  assert.ok(red.lines.some((line) => /^RESULT: red at step diffcheck\./.test(line)), red.lines.join('\n'));
+  const last = red.lines[red.lines.length - 1];
+  assert.match(last, /^log: \.git\/forge\/toy\/evidence\/r-\d{4}\.log$/);
+  const text = fs.readFileSync(path.join(toy.top, ...last.slice(5).split('/')), 'utf8');
+  assert.match(text, /diffcheck\s+RED\s+ci-line-mismatch README\.md/);
+  assert.match(text, /RESULT: red at step diffcheck\./);
+});
+
 test('verify: old result files are ignored, and a run with no result file is red', async () => {
   const toy = ready({ milestoneLines: ['./dev quiet', './dev down'] });
   const old = path.join(toy.top, 'out', 'toy.xml');

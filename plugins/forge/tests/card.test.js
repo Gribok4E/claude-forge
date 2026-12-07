@@ -83,7 +83,7 @@ test('statusLines: the block of a feature in build, milestone 2 of 3', () => {
     'tasks: 1 green, 1 red (T-002), 1 started | notes 1 | denied 1',
     'limits: none',
     'check: none',
-    'next (claude): forgectl next',
+    'next (claude): finish the open tasks, then forgectl verify --milestone',
   ]);
 });
 
@@ -133,10 +133,10 @@ test('statusLines: at most 9 lines; "all" prints every check line', () => {
   ctx.check.push({ code: 'K12', level: 'info', line: null, action: null });
   const short = card.statusLines(ctx);
   assert.strictEqual(short.length, 9);
-  assert.deepStrictEqual(short.slice(5), ['limits: none', 'check: mismatch 1', 'check: 4 more: run forgectl status', 'next (claude): forgectl next']);
+  assert.deepStrictEqual(short.slice(5), ['limits: none', 'check: mismatch 1', 'check: 4 more: run forgectl status', 'next (claude): finish the open tasks, then forgectl verify --milestone']);
   const all = card.statusLines(ctx, { all: true });
   assert.strictEqual(all.filter((line) => line.startsWith('check: ')).length, 5);
-  assert.strictEqual(all[all.length - 1], 'next (claude): forgectl next');
+  assert.strictEqual(all[all.length - 1], 'next (claude): finish the open tasks, then forgectl verify --milestone');
 });
 
 test('statusLines: limits, a paused feature and a quick record', () => {
@@ -194,7 +194,7 @@ test('resumeLines: the card of a bound session holds facts from the files', () =
     'current task: T-014 (red) | evidence m1: none',
     'last events: task.red T-014 (4 min ago) | task.started T-014 | note "split T-013 in two"',
     'check: none',
-    'next: forgectl next',
+    'next: finish the open tasks, then forgectl verify --milestone',
   ]);
 });
 
@@ -253,7 +253,7 @@ test('nextLines: three head lines, then the guide of the phase after the tier fi
   assert.deepStrictEqual(card.nextLines(ctx), [
     'forge: feat | phase build, milestone 1 of 3 | tier M, standard',
     'code: open | evidence m1: none | hooks: alive',
-    'next (claude): forgectl next',
+    'next (claude): finish the open tasks, then forgectl verify --milestone',
     '# Build',
     'build for all',
     'build full',
@@ -342,7 +342,7 @@ test('nextLines: a damaged record prints the adopt line and no guide', () => {
   const lines = card.nextLines(ctx);
   assert.strictEqual(lines[0], 'forge: feat | record damaged | code locked');
   assert.match(lines[1], /^check: the record of "feat" is damaged/);
-  assert.deepStrictEqual(lines.slice(2), ['The user types: /forge:approve adopt', 'Stop here. Do not edit code.']);
+  assert.deepStrictEqual(lines.slice(2), ['The user types: /forge:approve adopt', 'First run: forgectl propose adopt feat', 'Stop here. Do not edit code.']);
 });
 
 test('nextLines: an edited approved document stops with the check line, without a guide', () => {
@@ -391,11 +391,11 @@ const CARDS = {
 test('card modules: status lines come after the block, in order, 2 per module, inside the 9 lines', () => {
   const { ctx } = inBuild({ plugin: makePlugin(GUIDES, CARDS) });
   const all = card.statusLines(ctx, { all: true });
-  assert.strictEqual(all[all.length - 4], 'next (claude): forgectl next');
+  assert.strictEqual(all[all.length - 4], 'next (claude): finish the open tasks, then forgectl verify --milestone');
   assert.deepStrictEqual(all.slice(-3), ['change: open D-007', 'change: line 2', 'task: status line']);
   const short = card.statusLines(ctx);
   assert.strictEqual(short.length, 9);
-  assert.deepStrictEqual(short.slice(-2), ['next (claude): forgectl next', 'change: open D-007'], 'the block has 8 lines here: room for one');
+  assert.deepStrictEqual(short.slice(-2), ['next (claude): finish the open tasks, then forgectl verify --milestone', 'change: open D-007'], 'the block has 8 lines here: room for one');
   assert.deepStrictEqual(card.extraLines(ctx, 'status'), ['change: open D-007', 'change: line 2', 'task: status line']);
 });
 
@@ -430,7 +430,7 @@ test('card modules: resume lines only for a bound session, 3 per module, inside 
   const { ctx } = inBuild({ plugin: makePlugin(GUIDES, CARDS) });
   assert.strictEqual(card.resumeLines(ctx, { bound: false }).length, 2);
   const lines = card.resumeLines(ctx, { bound: true });
-  assert.strictEqual(lines[lines.length - 4], 'next: forgectl next');
+  assert.strictEqual(lines[lines.length - 4], 'next: finish the open tasks, then forgectl verify --milestone');
   assert.deepStrictEqual(lines.slice(-3), ['task: resume 1', 'task: resume 2', 'task: resume 3']);
   ctx.check = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ code: 'K0' + n, level: 'warn', line: 'mismatch ' + n, action: null }));
   assert.ok(card.resumeLines(ctx, { bound: true }).length <= 15);
@@ -449,9 +449,71 @@ test('card modules: resume lines only for a bound session, 3 per module, inside 
 test('nextLines: a done feature asks for the guide fix; tier S gets no small guide there', () => {
   const { ctx } = inBuild({ tier: 'S' });
   approveFixture(ctx, 'finish', {}, { tree: 't' });
+  const after = card.nextLines(ctx);
+  assert.strictEqual(after[2], 'next (claude): commit verify.md, then forgectl pr and forgectl pr --body');
+  assert.deepStrictEqual(after.slice(3), ['Show the push command and the pull request text, each in one code block. Do not type the push command into the shell. Then stop.', 'The full step: forgectl guide finish, step 13.']);
+  assert.strictEqual(card.statusLines(ctx).pop(), 'next (claude): commit verify.md, then forgectl pr and forgectl pr --body');
+  store.append(ctx, 'pr.printed', { mode: 'command' });
   const lines = card.nextLines(ctx);
+  assert.strictEqual(lines[2], 'next (user): push and open the pull request');
   assert.deepStrictEqual(lines.slice(-2), ['# Fix', 'fix text']);
   assert.ok(!lines.includes('# Small'));
+});
+
+test('the line "next" names the real step in every phase and never forgectl next', () => {
+  const fresh = armed({ tier: 'S' });
+  const lineOf = (ctx) => card.nextLines(ctx).find((line) => line.startsWith('next ('));
+  assert.strictEqual(lineOf(fresh.ctx), 'next (claude): finish discover, write the documents of gate spec, then forgectl propose spec');
+  store.append(fresh.ctx, 'playback.confirmed', {});
+  assert.strictEqual(lineOf(fresh.ctx), 'next (claude): write the documents of gate spec, then forgectl propose spec');
+  approveDocs(fresh.ctx);
+  assert.strictEqual(lineOf(fresh.ctx), 'next (claude): finish the open tasks, then forgectl verify --final');
+  store.append(fresh.ctx, 'verify.recorded', { scope: 'final', verdict: 'green', tree: fresh.ctx.live.tree() });
+  assert.strictEqual(fresh.ctx.state().phase, 'finish');
+  assert.strictEqual(lineOf(fresh.ctx), 'next (claude): forgectl done; when it prints READY: forgectl propose finish');
+  assert.strictEqual(card.statusLines(fresh.ctx).pop(), 'next (claude): forgectl done; when it prints READY: forgectl propose finish');
+  const full = inBuild();
+  assert.strictEqual(lineOf(full.ctx), 'next (claude): finish the open tasks, then forgectl verify --milestone');
+  for (const made of [fresh, full]) {
+    for (const lines of [card.statusLines(made.ctx, { all: true }), card.resumeLines(made.ctx, { bound: true }), card.nextLines(made.ctx).slice(0, 3)]) {
+      assert.ok(!lines.some((line) => /^next.*: forgectl next$/.test(line)), lines.join('\n'));
+    }
+  }
+});
+
+test('statusLines: without a feature the card modules add their status lines; a damaged registry names the repair command', () => {
+  const cards = { 'program.js': "'use strict';\nmodule.exports = { name: 'program', status: () => ['program: roadmap line 1', 'program: roadmap line 2', 'program: line 3'] };\n" };
+  const repo = makeRepo({ files: { 'a.txt': 'a\n' } });
+  repos.push(repo);
+  const ctx = ctxFor(repo, { pluginRoot: makePlugin(GUIDES, cards) });
+  assert.deepStrictEqual(card.statusLines(ctx, { all: true }), [
+    'forge 1.0.0 | no feature on branch "main". The user starts one with /forge:start <idea>', 'program: roadmap line 1', 'program: roadmap line 2',
+  ]);
+  const made = armed({ plugin: makePlugin(GUIDES, cards) });
+  fs.writeFileSync(path.join(made.ctx.controlRoot, 'registry.json'), '{"v":1,"branches":');
+  made.ctx.reload();
+  made.ctx.check = require('../scripts/lib/check').run(made.ctx);
+  const lines = card.statusLines(made.ctx, { all: true });
+  assert.strictEqual(lines[0], 'forge 1.0.0 | the registry of this repository is damaged. Run: forgectl doctor --repair');
+  assert.match(lines[1], /^check: the record of "registry" is damaged \(.+\)\. Code stays locked\. Run: forgectl doctor --repair$/);
+  assert.strictEqual(lines.length, 2, 'no card module line for a damaged registry');
+  const next = card.nextLines(made.ctx);
+  assert.deepStrictEqual(next.slice(-2), ['Run: forgectl doctor --repair', 'Stop here. Do not edit code.']);
+});
+
+test('printNext: guide lines are printed whole, the head lines are cut at 240 characters', () => {
+  const long = '2. ' + 'step '.repeat(70) + 'the last words are `files`, `lines`.';
+  const made = inBuild({ plugin: makePlugin(Object.assign({}, GUIDES, { build: '# Build\n' + long + '\n' })) });
+  const written = [];
+  const ctx = ctxFor(made.repo, { pluginRoot: made.ctx.pluginRoot, maxLines: 150, stream: { write: (text) => written.push(text) } });
+  ctx.check = [{ code: 'K99', level: 'warn', line: 'x'.repeat(300) }];
+  card.printNext(ctx);
+  ctx.out.finish();
+  const printed = written.join('').split('\n').slice(0, -1);
+  assert.deepStrictEqual(printed.slice(-2), ['# Build', long]);
+  assert.ok(long.length > 240);
+  assert.strictEqual(printed[3], 'check: ' + 'x'.repeat(230) + '...');
+  assert.deepStrictEqual(printed.map((line) => line.replace(/\.\.\.$/, '')).length, card.nextLines(ctx).length);
 });
 
 test('lostDocsLines and resumeLines: one warning when verify.md exists and no record does', () => {

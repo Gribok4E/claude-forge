@@ -87,7 +87,7 @@ function impactLines(ctx, result) {
   lines.push(`tasks affected: ${listText(impact.tasks.map(taskText))}${needed}`);
   const frozenNow = Object.keys(state.frozen(ctx.feature.control));
   for (const file of impact.frozenTests.slice(0, 5)) {
-    if (frozenNow.includes(file)) lines.push(`test to rewrite (frozen): ${file}  -> forgectl task reopen-test ${file} --reason "${record.id}"`);
+    if (frozenNow.includes(file)) lines.push(`test to rewrite (frozen): ${file}  -> forgectl task reopen-test ${file} --reason "change ${record.id}"`);
     else lines.push(`test to rewrite: ${file}`);
   }
   if (impact.frozenTests.length > 5) lines.push(`... and ${impact.frozenTests.length - 5} more tests: forgectl change status`);

@@ -19,6 +19,7 @@ const SUITES = ['fast', 'attack'];
 const LOGIC = { standard: 5, deep: 10 };
 const LOGIC_SLOW = { standard: 3, deep: 5 };
 const PER_FILE = 2;
+const FINISH = 'finish';
 const MAX_ATTACK = 3;
 const SLOW_CONTROL_MS = 3 * 60 * 1000;
 const MIN_TIMEOUT_MS = 60 * 1000;
@@ -129,9 +130,24 @@ function suiteInfo(ctx) {
   };
 }
 
+/** The scope of a run: { label, finish, last } or null. In phase finish the label is "finish" and the range starts at the last milestone gate. */
+function scopeOf(ctx) {
+  const state = ctx.state();
+  if (Number.isInteger(state.milestone) && state.milestone > 0) return { label: `M${state.milestone}`, finish: false, last: null };
+  const count = ctx.feature.control.milestones;
+  if (state.phase === 'finish' && Number.isInteger(count) && count > 0) return { label: FINISH, finish: true, last: count };
+  return null;
+}
+
 function milestoneLabel(ctx) {
-  const n = ctx.state().milestone;
-  return Number.isInteger(n) && n > 0 ? `M${n}` : null;
+  const scope = scopeOf(ctx);
+  return scope ? scope.label : null;
+}
+
+function finishBase(ctx, last) {
+  const event = store.lastEvent(ctx, 'gate.approved', (item) => Boolean(item.data) && item.data.gate === 'm' + last);
+  const base = ctx.feature.control.base;
+  return (event && event.head) || (base && base.sha) || null;
 }
 
 /**
@@ -139,6 +155,12 @@ function milestoneLabel(ctx) {
  * @remarks An unknown range falls back to the feature base. This only makes the range larger.
  */
 function rangeOf(ctx) {
+  const scope = scopeOf(ctx);
+  if (scope && scope.finish) {
+    const from = finishBase(ctx, scope.last);
+    if (!from) throw fail('ENOMILESTONE', 'the feature has no base commit');
+    return { from, to: 'HEAD' };
+  }
   let r = null;
   try {
     r = require('./diffcheck').rangeOf(ctx, 'milestone');
@@ -199,7 +221,7 @@ function guardsDue(ctx, added, lastMilestone) {
   return GUARD_KINDS.filter((kind) => (present.includes(kind) && !earlier.has(kind)) || (lastMilestone && (present.includes(kind) || earlier.has(kind))));
 }
 
-/** What the saboteur must deliver for the open milestone. Read-only. */
+/** What the saboteur must deliver for the open milestone, or in phase finish for the commits after the last milestone gate. Read-only. */
 function plan(ctx) {
   const control = ctx.feature.control;
   const state = ctx.state();
@@ -221,7 +243,7 @@ function plan(ctx) {
   return {
     milestone: label,
     logic: Math.min(wanted, PER_FILE * files.length),
-    guards: guardsDue(ctx, added, state.milestones !== null && state.milestone === state.milestones),
+    guards: guardsDue(ctx, added, label !== FINISH && state.milestones !== null && state.milestone === state.milestones),
     files,
     suites: { fast: info.fast, attack: info.attack },
     fastText: info.fastText,
@@ -236,7 +258,12 @@ function plan(ctx) {
 /** The text of forgectl sabotage plan. */
 function planLines(p) {
   if (p.logic === 0 && p.guards.length === 0) {
-    return [`sabotage plan ${p.milestone || '-'}: 0 faults${p.reason ? ` (${p.reason})` : ''}. Nothing is due.`];
+    if (p.reason || !p.milestone) return [`sabotage plan ${p.milestone || '-'}: 0 faults${p.reason ? ` (${p.reason})` : ''}. Nothing is due.`];
+    const since = p.milestone === FINISH ? 'the last milestone gate' : 'the start of the milestone';
+    return [
+      `sabotage plan ${p.milestone}: 0 faults (no code file changed since ${since}). Start no saboteur.`,
+      'record the proof for this code tree: forgectl sabotage run',
+    ];
   }
   const lines = [`sabotage plan ${p.milestone}: ${p.logic} logic faults, ${p.guards.length} guard faults`];
   if (p.logic > 0) {
@@ -584,7 +611,7 @@ function record(ctx, result, guards) {
 async function run(ctx, options) {
   const opts = options || {};
   const label = milestoneLabel(ctx);
-  if (!label) throw fail('ENOMILESTONE', 'sabotage: no open milestone.');
+  if (!label) throw fail('ENOMILESTONE', 'sabotage: no open milestone and not in phase finish.');
   const p = plan(ctx);
   if (p.reason) throw fail('ENOMILESTONE', `sabotage: ${p.reason}.`);
   const info = suiteInfo(ctx);
@@ -678,11 +705,16 @@ function resultLines(result) {
   return lines;
 }
 
+function orderOf(name) {
+  const n = parseInt(name.slice(10), 10);
+  return Number.isInteger(n) ? n : Number.MAX_SAFE_INTEGER;
+}
+
 /** The "Planted faults" table for verify.md. */
 function mdSection(ctx) {
   let names = [];
   try {
-    names = fs.readdirSync(ctx.feature.paths.evidence).filter((name) => /^sabotage-M\d+\.json$/.test(name)).sort((a, b) => parseInt(a.slice(10), 10) - parseInt(b.slice(10), 10));
+    names = fs.readdirSync(ctx.feature.paths.evidence).filter((name) => /^sabotage-(M\d+|finish)\.json$/.test(name)).sort((a, b) => orderOf(a) - orderOf(b));
   } catch (err) {
     names = [];
   }

@@ -8,6 +8,7 @@ const gitlib = require('./git');
 const CI_LINE = 'CI was not run before this push.';
 const PROGRAM_LINE = 'not verified together with the other features of the program';
 const NO_FINAL = 'no green final verify for the current code. Claude runs: forgectl verify --final';
+const OTHER_CONTRACT = 'the green final verify is for another approved plan or baseline. Claude runs: forgectl verify --final';
 const MAX_CELL = 80;
 const MAX_EXTRA = 20;
 const MAX_ROWS = 60;
@@ -68,6 +69,33 @@ function treeOf(ctx) {
 // #endregion
 
 // #region Facts
+
+/**
+ * The green final record of the current code tree, the approved contract and the baseline, or null.
+ * <remarks>The same rule as the milestone gate: a record of another contract hash or baseline hash is no proof.</remarks>
+ */
+function finalRecord(ctx) {
+  const evidence = require('./evidence');
+  let contract = null;
+  try {
+    contract = require('./plandoc').loadContract(ctx, { approved: true });
+  } catch (err) {
+    if (err.code !== 'EPLAN_NOFILE') throw err;
+    return null;
+  }
+  const baseline = require('./baseline');
+  const base = baseline.read(ctx);
+  return evidence.findGreen(ctx, {
+    scope: 'final', tree: ctx.live.tree(), contract: contract.hash, baseline: base ? require('./hash').fileDocHash(baseline.file(ctx)) : null,
+  });
+}
+
+/** The state of the final evidence as the gate finish reads it: 'none', 'red', 'stale', 'other-contract' or 'fresh'. */
+function finalEvidence(ctx) {
+  const state = store.evidenceState(ctx, { final: true });
+  if (state !== 'fresh') return state;
+  return quiet(() => finalRecord(ctx), null) ? 'fresh' : 'other-contract';
+}
 
 /** The open fix of the feature: { n, kind, ref, seq } or null. */
 function openFix(ctx) {
@@ -155,7 +183,7 @@ function notVerifiedTexts(ctx) {
     const text = oneLine(row && row.text !== undefined ? row.text : row, 200);
     if (text !== '' && !out.includes(text)) out.push(text);
   }
-  if (!out.includes(CI_LINE)) out.push(CI_LINE);
+  if (!out.some((text) => /\bCI\b/.test(text))) out.push(CI_LINE);
   if (ctx.feature.control.program && !out.includes(PROGRAM_LINE)) out.push(PROGRAM_LINE);
   return out;
 }
@@ -188,7 +216,7 @@ function facts(ctx) {
     all,
     shown: fix ? all.filter((f) => f.fix === fix.n) : all,
     tree,
-    evidence: quiet(() => store.evidenceState(ctx, { final: true }), 'none'),
+    evidence: quiet(() => finalEvidence(ctx), 'none'),
     round: quiet(() => findings.roundState(ctx, { scope: fix ? 'fix' : 'branch' }), null),
     clean: cleanState(ctx),
     done: quiet(() => doneOpen(ctx), null),
@@ -213,6 +241,7 @@ function verifyText(f) {
   const tree = shortTree(f.tree);
   if (f.evidence === 'fresh') return `green for tree ${tree}`;
   if (f.evidence === 'stale') return 'stale: the code changed after the last green run';
+  if (f.evidence === 'other-contract') return 'stale: the approved plan or the baseline changed after the last green run';
   if (f.evidence === 'red') return `red for tree ${tree}`;
   return 'missing';
 }
@@ -364,4 +393,4 @@ function sections(ctx) {
 
 // #endregion
 
-module.exports = { summary, sections, facts, openFix, doneOpen, forkOf, lib, shortTree, deps, CI_LINE, PROGRAM_LINE, NO_FINAL };
+module.exports = { summary, sections, facts, openFix, doneOpen, finalEvidence, finalRecord, forkOf, lib, shortTree, deps, CI_LINE, PROGRAM_LINE, NO_FINAL, OTHER_CONTRACT };

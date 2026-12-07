@@ -37,15 +37,55 @@ function approvedHashes(control) {
   return out;
 }
 
-/** Facts of the feature that the done list asks for. A fact that is not known is left out: the item then stays in the list. */
-function facts(ctx) {
+function tryFact(read) {
+  try {
+    return read();
+  } catch (err) {
+    return undefined;
+  }
+}
+
+function designText(ctx) {
+  try {
+    return fs.readFileSync(path.join(ctx.feature.docsAbs, 'design.md'), 'utf8');
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
+ * Facts of the feature that the done list asks for (the conditions of rules/done.json). A fact that is not known is left out: the item then stays in the list.
+ * @remarks `sensitive` and `has-matrix` come from area 09b (rules.doneFacts), the start-up and stack facts from the launcher of area 09a, `has-alert-signal` from the signal table of design.md.
+ */
+function facts(ctx, modules) {
   const control = ctx.feature.control;
   const top = ctx.repo.top;
-  return {
+  const kind = (control.extra || {}).productKind;
+  const out = {
     'has-ui': control.ui === true,
     'existing-repo': control.repoType === 'existing',
     'has-launcher': fs.existsSync(path.join(top, 'dev')) || fs.existsSync(path.join(top, 'dev.cmd')),
+    service: kind !== 'cli' && kind !== 'library',
   };
+  const rules = pick(modules, 'rules');
+  if (rules && typeof rules.doneFacts === 'function') Object.assign(out, tryFact(() => rules.doneFacts(ctx)));
+  const launcher = pick(modules, 'launcher');
+  const base = control.base && control.base.sha;
+  if (base && launcher && typeof launcher.changedFiles === 'function' && typeof launcher.groupsOf === 'function') {
+    const groups = tryFact(() => launcher.changedFiles(top, base).flatMap((rel) => launcher.groupsOf(rel)));
+    if (groups) {
+      out['stack-changed'] = groups.includes('stack');
+      out['startup-changed'] = groups.includes('stack') || groups.includes('launcher');
+    }
+  }
+  const signals = pick(modules, 'signals');
+  const design = designText(ctx);
+  if (design !== null && signals && typeof signals.designSignals === 'function') {
+    const table = tryFact(() => signals.designSignals(ctx, design));
+    if (table) out['has-alert-signal'] = (table.alerts || []).length > 0 || (table.rows || []).some((row) => Boolean(row.alert));
+  }
+  for (const key of Object.keys(out)) if (typeof out[key] !== 'boolean') delete out[key];
+  return out;
 }
 
 /**
@@ -59,7 +99,7 @@ function options(ctx, gate, given) {
   const catalogue = guarded('./catalogue');
   const stage = Number.isInteger(opts.stage) ? opts.stage : catalogue ? catalogue.pluginStage(ctx.pluginRoot) : 0;
   const out = {
-    tier: control.tier, depth: control.depth, facts: facts(ctx), gate, tree: ctx.live.tree(), approvedHashes: approvedHashes(control),
+    tier: control.tier, depth: control.depth, facts: facts(ctx, opts.modules), gate, tree: ctx.live.tree(), approvedHashes: approvedHashes(control),
     gates: rows.map((row) => row.gate), approvedGates: rows.filter((row) => row.own === 'approved').map((row) => row.gate),
   };
   if (stage > 0) out.stage = stage;

@@ -56,6 +56,69 @@ function write(controlRoot, fn) {
   }, { timeoutMs: 5000, staleMs: 30000 });
 }
 
+function rank(row) {
+  if (row.kind === 'quick') return 0;
+  return row.state === 'armed' ? 2 : 1;
+}
+
+function rowsFromLedgers(controlRoot, since) {
+  const control = require('./control');
+  const { validFeatureName } = require('./paths');
+  const branches = {};
+  const skipped = [];
+  let names = [];
+  try {
+    names = fs.readdirSync(controlRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  } catch (err) {
+    names = [];
+  }
+  for (const name of names) {
+    if (!validFeatureName(name) || !fs.existsSync(path.join(controlRoot, name, 'ledger.jsonl'))) continue;
+    let c = null;
+    try {
+      c = control.load(path.join(controlRoot, name));
+    } catch (err) {
+      c = null;
+    }
+    if (!c || c.feature !== name || typeof c.branch !== 'string' || c.branch === '') {
+      skipped.push(name);
+      continue;
+    }
+    const kind = c.kind || 'feature';
+    const row = { feature: name, kind, state: c.state || (kind === 'quick' ? 'quick' : 'armed'), home: c.home || null, since };
+    const taken = branches[c.branch];
+    if (taken && rank(taken) >= rank(row)) skipped.push(name);
+    else {
+      if (taken) skipped.push(taken.feature);
+      branches[c.branch] = row;
+    }
+  }
+  return { branches, skipped };
+}
+
+/**
+ * Rebuild a damaged registry.json from the ledgers of the feature folders: { rebuilt, branches, skipped, kept }.
+ * <remarks>A registry that reads is not changed. The damaged file is kept as registry.damaged-<time>.json. Rows of kind child are not restored. A feature with a damaged ledger keeps its row, so its branch stays locked.</remarks>
+ */
+function rebuild(controlRoot, now) {
+  const { withLockSync } = require('./lock');
+  const file = path.join(controlRoot, FILE);
+  const at = now instanceof Date ? now : new Date();
+  return withLockSync(path.join(controlRoot, 'registry.lock'), () => {
+    try {
+      read(controlRoot);
+      return { rebuilt: false, branches: {}, skipped: [], kept: null };
+    } catch (err) {
+      if (err.code !== 'EDAMAGED') throw err;
+    }
+    const found = rowsFromLedgers(controlRoot, at.toISOString());
+    const kept = path.join(controlRoot, `registry.damaged-${at.getTime()}.json`);
+    fs.renameSync(file, kept);
+    writeJsonAtomic(file, { v: 1, branches: found.branches });
+    return { rebuilt: true, branches: found.branches, skipped: found.skipped, kept };
+  }, { timeoutMs: 5000, staleMs: 30000 });
+}
+
 /** Branch of a checkout; during a rebase or bisect the name of the branch that is worked on; null when there is none. */
 function effectiveBranch(repo) {
   if (!repo || !repo.head) return null;
@@ -161,4 +224,4 @@ function lookup(repo) {
   return resolve(registry, repo, branch);
 }
 
-module.exports = { read, write, lookup, effectiveBranch, mainBranchOf };
+module.exports = { read, write, rebuild, lookup, effectiveBranch, mainBranchOf };

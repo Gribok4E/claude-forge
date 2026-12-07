@@ -97,6 +97,14 @@ function scopeTask(env) {
   return env.scope === 'milestone' && env.milestone !== null && env.milestone !== undefined ? `M${env.milestone}` : undefined;
 }
 
+/** True in an existing repo whose HEAD holds no launcher: the cold start is then recorded as skipped, not refused. */
+function noLauncher(ctx, env) {
+  if (ctx.feature.control.repoType !== 'existing') return false;
+  const launcher = load(env.modules, 'launcher');
+  if (!launcher || typeof launcher.launcherInCommit !== 'function') return false;
+  return !launcher.launcherInCommit(ctx.repo.top, 'HEAD');
+}
+
 /**
  * One entry per check of another area: { owner, lib, stage, repoCode, call(mod, ctx, env) }.
  * `repoCode` marks a check that runs code of the repo: the code tree id is compared after it.
@@ -141,7 +149,7 @@ const ADAPTERS = {
   'rules-routes': { owner: '09b', lib: 'rules', stage: 2, repoCode: true, call: (mod, ctx) => mod.routesCheck(ctx) },
   ui: {
     owner: '10', lib: 'ui-compare', stage: 3, repoCode: true,
-    call: (mod, ctx) => mod.milestoneLint(ctx),
+    call: (mod, ctx, env) => mod.milestoneLint(ctx, { milestone: env.scope === 'milestone' ? env.milestone : null, finish: env.scope === 'final' }),
   },
   guide: {
     owner: '05', lib: 'httpfile', stage: 2, repoCode: true,
@@ -173,8 +181,8 @@ const ADAPTERS = {
   },
   coldstart: {
     owner: '09a', lib: 'coldstart', stage: 2, repoCode: true,
-    call: async (mod, ctx) => {
-      const r = await mod.runColdstart(ctx, { mode: 'full' });
+    call: async (mod, ctx, env) => {
+      const r = await mod.runColdstart(ctx, noLauncher(ctx, env) ? { mode: 'full', ifNeeded: true } : { mode: 'full' });
       const bad = (r.steps || []).filter((step) => step.ok === false && !step.levelOnly).map((step) => `cold start step "${step.name}" is red${step.exit === undefined || step.exit === null ? '' : ` (exit ${step.exit})`}`);
       const outside = (r.outsideHome || []).map((dir) => `cold start wrote a build cache outside the temp home: ${dir}`);
       return Object.assign({}, r, { problems: bad.concat(outside) });

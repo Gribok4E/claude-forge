@@ -6,13 +6,20 @@ const K_SKILL = 'forge: /forge:approve, /forge:pause and /forge:lessons work onl
 function skillOf(input) {
   const toolInput = input && input.tool_input !== null && typeof input.tool_input === 'object' ? input.tool_input : {};
   const name = typeof toolInput.skill === 'string' ? toolInput.skill : '';
-  return name.trim().replace(/^\/+/, '').toLowerCase();
+  return name;
+}
+
+/** True for a typed-only command. The short name (no "forge:") counts only in a checkout that forge knows. */
+function isTypedOnly(skill, known) {
+  const name = String(typeof skill === 'string' ? skill : '').trim().replace(/^\/+/, '').toLowerCase();
+  if (name.startsWith('forge:')) return TYPED_ONLY.has(name);
+  return known === true && !name.includes(':') && TYPED_ONLY.has('forge:' + name);
 }
 
 /** PreToolUse for the Skill tool: the model may not call a typed-only forge command. */
 function run(h) {
-  if (TYPED_ONLY.has(skillOf(h.input))) return h.out.deny(K_SKILL);
+  if (isTypedOnly(skillOf(h.input), Boolean(h.armed) && h.armed.state !== 'none')) return h.out.deny(K_SKILL);
   return h.out.pass();
 }
 
-module.exports = { blocking: true, scope: 'always', run, messages: { 'K-SKILL': K_SKILL }, TYPED_ONLY };
+module.exports = { blocking: true, scope: 'always', run, messages: { 'K-SKILL': K_SKILL }, TYPED_ONLY, isTypedOnly };

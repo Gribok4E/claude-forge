@@ -97,6 +97,13 @@ test('ui-cdp: probeBrowser reports name and version, or a reason, and never thro
   assert.deepStrictEqual({ ok: ok.ok, name: ok.name, version: ok.version, reason: ok.reason }, { ok: true, name: 'Chrome', version: '158', reason: '' });
   const hang = await cdp.probeBrowser(fakeBrowser(dir, { hang: true }, 'hang.js'), { timeoutMs: 200 });
   assert.deepStrictEqual({ ok: hang.ok, reason: hang.reason }, { ok: false, reason: 'timeout' });
+  const browser = fakeBrowser(dir, { noLoad: ['127.0.0.1:9'] }, 'reach.js');
+  const reached = await cdp.probeBrowser(browser, { url: 'http://127.0.0.1:8/_cells/SC-001' });
+  assert.deepStrictEqual([reached.ok, reached.reach, reached.reachReason], [true, true, '']);
+  const blocked = await cdp.probeBrowser(browser, { url: 'http://127.0.0.1:9/_cells/SC-001', reachMs: 200 });
+  assert.deepStrictEqual([blocked.ok, blocked.reach], [true, false], 'the browser starts, the address gives no page');
+  assert.match(blocked.reachReason, /^the browser cannot open http:\/\/127\.0\.0\.1:9\/_cells\/SC-001 \(timeout\)$/);
+  assert.strictEqual(ok.reach, undefined, 'no address asked, no reach answer');
   const none = await cdp.probeBrowser(path.join(dir, 'none'));
   assert.deepStrictEqual({ ok: none.ok, reason: none.reason }, { ok: false, reason: 'browser file not found' });
   assert.deepStrictEqual(cdp.versionOf('Edg/131.0.1'), { name: 'Edg', version: '131' });

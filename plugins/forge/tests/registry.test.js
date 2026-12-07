@@ -214,3 +214,56 @@ test('rule 5: HEAD refs/heads/.invalid asks git once, only when the registry has
   const got = registry.lookup(fake);
   assert.deepStrictEqual([got.armed, got.feature, got.branch, got.via], [true, 'inv-export', 'main', 'branch']);
 });
+
+test('rebuild: a damaged registry is made again from the ledgers; a registry that reads is not changed', () => {
+  const { armFixture, isolateGit } = require('./helpers/store');
+  const store = require('../scripts/lib/store');
+  isolateGit();
+  const repo = makeRepo({ files: { 'a.txt': 'a\n' }, branch: 'feature/one' });
+  repos.push(repo);
+  const ctx = armFixture(repo, { feature: 'one' });
+  const root = ctx.controlRoot;
+  const file = path.join(root, 'registry.json');
+  const before = registry.read(root);
+  assert.deepStrictEqual(registry.rebuild(root), { rebuilt: false, branches: {}, skipped: [], kept: null });
+  assert.deepStrictEqual(registry.read(root), before);
+
+  store.append(ctx, 'feature.paused', {});
+  fs.mkdirSync(path.join(root, 'logs'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'empty-folder'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'lost'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'lost', 'ledger.jsonl'), 'garbage\n');
+  fs.writeFileSync(file, '{"v":1,"branches":{"main":');
+  assert.throws(() => look(repo.top), { code: 'EDAMAGED' });
+  const now = new Date('2026-02-03T04:05:06.000Z');
+  const result = registry.rebuild(root, now);
+  assert.strictEqual(result.rebuilt, true);
+  assert.deepStrictEqual(result.skipped, ['lost']);
+  assert.strictEqual(result.kept, path.join(root, `registry.damaged-${now.getTime()}.json`));
+  assert.strictEqual(fs.readFileSync(result.kept, 'utf8'), '{"v":1,"branches":{"main":');
+  const after = registry.read(root);
+  assert.deepStrictEqual(Object.keys(after.branches), ['feature/one']);
+  assert.deepStrictEqual(after.branches['feature/one'], {
+    feature: 'one', kind: 'feature', state: 'paused', home: before.branches['feature/one'].home, since: now.toISOString(),
+  });
+  const found = look(repo.top);
+  assert.deepStrictEqual([found.feature, found.state, found.armed], ['one', 'paused', false]);
+});
+
+test('rebuild: a feature with a damaged ledger keeps its row, so the branch stays locked', () => {
+  const { armFixture, isolateGit } = require('./helpers/store');
+  isolateGit();
+  const repo = makeRepo({ files: { 'a.txt': 'a\n' }, branch: 'feature/two' });
+  repos.push(repo);
+  const ctx = armFixture(repo, { feature: 'two' });
+  const ledger = ctx.feature.paths.ledger;
+  fs.writeFileSync(ledger, fs.readFileSync(ledger, 'utf8') + 'garbage line\n{"v":1}\n');
+  fs.rmSync(ctx.feature.paths.control, { force: true });
+  fs.writeFileSync(path.join(ctx.controlRoot, 'registry.json'), 'not json');
+  const result = registry.rebuild(ctx.controlRoot);
+  assert.strictEqual(result.rebuilt, true);
+  assert.strictEqual(result.branches['feature/two'].state, 'armed');
+  const found = look(repo.top);
+  assert.deepStrictEqual([found.feature, found.armed], ['two', true]);
+  assert.ok(require('../scripts/lib/control').load(ctx.feature.dir).damaged);
+});

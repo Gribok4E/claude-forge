@@ -2,7 +2,7 @@ Used by: phase 5, plan, in tier M and for a feature of a program. Tier S has its
 Reads: the section list of `design.md`, the IDs of AC, AB, S and FL, the last gap choices of the repo
 Exit: forgectl propose plan
 
-1. Run `forgectl trace --ids`. You need every AC, AB, S and FL, and the sections of `design.md`.
+1. Run `forgectl trace --ids AC AB S FL DS`. You need every AC, AB, S and FL, and the sections of `design.md`. A prefix with no ID is listed as `not defined`: this is no error.
 2. Copy `templates/plan.md` of the plugin to `docs/<feature>/plan.md`.
 3. Cut milestones as vertical slices. Each one ends with one demo through the outer interface (`via http`, `ui`, `cli` or `job`) and makes one AC or more fully green from end to end. Put the slice with the highest risk first. Never cut by layer. "Tests pass" is not a demo.
 4. New product: M1 holds the fixed scope (launcher, local stack, seed data, one e2e test, health, telemetry with a view and a tap, the check commands, the CI line, a green cold start, the verify canary; with UI the kit as real components) and one thin business slice. Fill the table "M1 scope". A row the user does not want is `out: <reason>`. It is shown as "Weakened" at the gate. A feature of a program after F-00 has no such table.

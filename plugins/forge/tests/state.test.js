@@ -36,26 +36,30 @@ const small = () => [armed({ tier: 'S' }), ev('playback.confirmed'), prop('spec'
 const liveS = { hashes: { spec: H('spec.md', 's1') }, tree: 't1' };
 const program = () => [armed({ kind: 'program', tier: 'L' })];
 
-const CLAUDE_NEXT = { who: 'claude', cmd: 'forgectl next' };
+const WRITE = (gate, discover) => ({ who: 'claude', cmd: `${discover ? 'finish discover, write' : 'write'} the documents of gate ${gate}, then forgectl propose ${gate}` });
+const TASKS_M = { who: 'claude', cmd: 'finish the open tasks, then forgectl verify --milestone' };
+const TASKS_F = { who: 'claude', cmd: 'finish the open tasks, then forgectl verify --final' };
+const FINISH_STEPS = { who: 'claude', cmd: 'do the steps of the guide finish, then forgectl verify --final' };
+const AFTER_FINISH = { who: 'claude', cmd: 'commit verify.md, then forgectl pr and forgectl pr --body' };
 const CHANGE = { who: 'user', cmd: '/forge:change <what changed>, or undo the edit' };
 
 const rows = [
   [1, 'no record', null, {}, { phase: 'none', lock: 'free', why: 'no-feature', awaited: null, next: { who: 'user', cmd: '/forge:start <idea>' } }],
-  [2, 'armed, nothing else', [armed()], {}, { phase: 'discover', lock: 'locked', awaited: null, next: CLAUDE_NEXT, armed: true }],
-  [3, 'playback confirmed', [armed(), ev('playback.confirmed')], {}, { phase: 'spec', lock: 'locked', awaited: null, next: CLAUDE_NEXT }],
+  [2, 'armed, nothing else', [armed()], {}, { phase: 'discover', lock: 'locked', awaited: null, next: WRITE('spec', true), armed: true }],
+  [3, 'playback confirmed', [armed(), ev('playback.confirmed')], {}, { phase: 'spec', lock: 'locked', awaited: null, next: WRITE('spec') }],
   [4, 'spec proposed, same text', [armed(), prop('spec', H('spec.md', 's1'))], { hashes: { spec: H('spec.md', 's1') } },
     { phase: 'spec', lock: 'locked', why: 'proposed', awaited: 'spec', next: { who: 'user', cmd: '/forge:approve spec' } }],
   [5, 'spec proposed, text changed', [armed(), prop('spec', H('spec.md', 's1'))], { hashes: { spec: H('spec.md', 's2') } },
     { phase: 'spec', lock: 'locked', why: 'redo', awaited: null, next: { who: 'claude', cmd: 'forgectl propose spec' } }],
   [6, 'spec approved, ui false, M', [armed(), prop('spec', H('spec.md', 's1')), appr('spec', H('spec.md', 's1'), { ui: false })],
-    { hashes: { spec: H('spec.md', 's1') } }, { phase: 'design', lock: 'locked', awaited: null, next: CLAUDE_NEXT }],
+    { hashes: { spec: H('spec.md', 's1') } }, { phase: 'design', lock: 'locked', awaited: null, next: WRITE('design') }],
   [7, 'spec approved, ui true, M', [armed(), appr('spec', H('spec.md', 's1'), { ui: true })],
-    { hashes: { spec: H('spec.md', 's1') } }, { phase: 'ui', lock: 'locked', gate: 'ui-kit', awaited: null, next: CLAUDE_NEXT }],
-  [8, 'all document gates approved', docsM(), liveM(), { phase: 'build', milestone: 1, milestones: 2, lock: 'open', why: 'approved', awaited: null, next: CLAUDE_NEXT }],
+    { hashes: { spec: H('spec.md', 's1') } }, { phase: 'ui', lock: 'locked', gate: 'ui-kit', awaited: null, next: WRITE('ui-kit') }],
+  [8, 'all document gates approved', docsM(), liveM(), { phase: 'build', milestone: 1, milestones: 2, lock: 'open', why: 'approved', awaited: null, next: TASKS_M }],
   [9, 'as 8, spec text changed', docsM(), liveM({ hashes: { spec: H('spec.md', 's9') } }),
     { phase: 'spec', reopened: 'spec', stale: ['spec'], blocked: ['design', 'plan'], lock: 'locked', why: 'stale', gate: 'spec', doc: 'docs/f/spec.md', awaited: null, next: CHANGE }],
-  [10, 'as 9, edit undone', docsM(), liveM(), { phase: 'build', lock: 'open', stale: [], blocked: [], reopened: null, next: CLAUDE_NEXT }],
-  [11, 'as 8, task cards changed, contract part same', docsM(), liveM({ hashes: { plan: H('plan.md#contract', 'p1') } }), { phase: 'build', lock: 'open', next: CLAUDE_NEXT }],
+  [10, 'as 9, edit undone', docsM(), liveM(), { phase: 'build', lock: 'open', stale: [], blocked: [], reopened: null, next: TASKS_M }],
+  [11, 'as 8, task cards changed, contract part same', docsM(), liveM({ hashes: { plan: H('plan.md#contract', 'p1') } }), { phase: 'build', lock: 'open', next: TASKS_M }],
   [12, 'as 8, a document is missing', docsM(), liveM({ hashes: { design: H('design.md', null) } }),
     { phase: 'design', lock: 'locked', why: 'stale', gate: 'design', blocked: ['plan'], awaited: null, next: CHANGE }],
   [13, 'as 8 + paused', docsM().concat([ev('feature.paused', {}, 'typed')]), liveM(),
@@ -66,26 +70,30 @@ const rows = [
   [17, 'm1 red', docsM().concat([verify('milestone', 'red', 't1', { milestone: 1 })]), liveM(),
     { phase: 'build', evidence: 'red', lock: 'open', awaited: null, next: { who: 'claude', cmd: 'forgectl verify --milestone' } }],
   [18, 'as 15 + rework.started 1', m1Proposed().concat([ev('rework.started', { milestone: 1, reason: 'wrong totals' })]), liveM(),
-    { phase: 'build', milestone: 1, evidence: 'none', lock: 'open', awaited: null, next: CLAUDE_NEXT }],
-  [19, 'm1 approved', docsM().concat([appr('m1', {}, { tree: 't1' })]), liveM(), { phase: 'build', milestone: 2, lock: 'open', awaited: null, next: CLAUDE_NEXT }],
-  [20, 'all milestones approved', allMilestones(), liveM(), { phase: 'finish', milestone: null, lock: 'open', awaited: null, next: CLAUDE_NEXT }],
+    { phase: 'build', milestone: 1, evidence: 'none', lock: 'open', awaited: null, next: TASKS_M }],
+  [19, 'm1 approved', docsM().concat([appr('m1', {}, { tree: 't1' })]), liveM(), { phase: 'build', milestone: 2, lock: 'open', awaited: null, next: TASKS_M }],
+  [20, 'all milestones approved', allMilestones(), liveM(), { phase: 'finish', milestone: null, lock: 'open', awaited: null, next: FINISH_STEPS }],
   [21, 'final green and finish proposed', allMilestones().concat([verify('final', 'green', 't1'), prop('finish', {}, { tree: 't1' })]), liveM(),
     { phase: 'finish', lock: 'open', awaited: 'finish', next: { who: 'user', cmd: '/forge:approve finish' } }],
-  [22, 'finish approved', finished(), liveM(), { phase: 'done', state: 'done', evidence: 'fresh', lock: 'free', why: 'done', awaited: null, next: { who: 'user', cmd: 'push and open the pull request' } }],
+  [22, 'finish approved', finished(), liveM(), { phase: 'done', state: 'done', evidence: 'fresh', lock: 'free', why: 'done', awaited: null, next: AFTER_FINISH }],
+  ['22b', 'as 22 + pr.printed', finished().concat([ev('pr.printed', { mode: 'command' })]), liveM(),
+    { phase: 'done', evidence: 'fresh', awaited: null, next: { who: 'user', cmd: 'push and open the pull request' } }],
+  ['22c', 'as 22b + feature.reopened: the pull request text is asked again after the next finish', finished().concat([ev('pr.printed', { mode: 'command' }), ev('feature.reopened', {})]), liveM({ tree: null }),
+    { phase: 'finish', next: FINISH_STEPS }],
   [23, 'as 22, code changed', finished(), liveM({ tree: 't5' }), { phase: 'done', evidence: 'stale', lock: 'free', awaited: null, next: { who: 'user', cmd: '/forge:fix' } }],
   [24, 'as 22 + feature.reopened', finished().concat([ev('feature.reopened', { reason: 'review comment' })]), liveM({ tree: null }),
-    { phase: 'finish', state: 'armed', lock: 'open', awaited: null, next: CLAUDE_NEXT }],
-  [25, 'tier S, spec approved', small(), liveS, { phase: 'build', milestone: null, lock: 'open', awaited: null, next: CLAUDE_NEXT }],
-  [26, 'tier S, final green', small().concat([verify('final', 'green', 't1')]), liveS, { phase: 'finish', lock: 'open', awaited: null, next: { who: 'claude', cmd: 'forgectl propose finish' } }],
-  ['27a', 'program, nothing yet', program(), {}, { phase: 'discover', lock: 'free', why: 'program', awaited: null, next: CLAUDE_NEXT }],
-  ['27b', 'program, playback confirmed', program().concat([ev('playback.confirmed')]), {}, { phase: 'product', lock: 'free', awaited: null, next: CLAUDE_NEXT }],
+    { phase: 'finish', state: 'armed', lock: 'open', awaited: null, next: FINISH_STEPS }],
+  [25, 'tier S, spec approved', small(), liveS, { phase: 'build', milestone: null, lock: 'open', awaited: null, next: TASKS_F }],
+  [26, 'tier S, final green', small().concat([verify('final', 'green', 't1')]), liveS, { phase: 'finish', lock: 'open', awaited: null, next: { who: 'claude', cmd: 'forgectl done; when it prints READY: forgectl propose finish' } }],
+  ['27a', 'program, nothing yet', program(), {}, { phase: 'discover', lock: 'free', why: 'program', awaited: null, next: WRITE('product', true) }],
+  ['27b', 'program, playback confirmed', program().concat([ev('playback.confirmed')]), {}, { phase: 'product', lock: 'free', awaited: null, next: WRITE('product') }],
   ['27c', 'program, product proposed', program().concat([prop('product', H('product.md', 'x'))]), { hashes: { product: H('product.md', 'x') } },
     { phase: 'product', lock: 'free', awaited: 'product', next: { who: 'user', cmd: '/forge:approve product' } }],
   ['27d', 'program, product changed after it was presented', program().concat([prop('product', H('product.md', 'x'))]), { hashes: { product: H('product.md', 'y') } },
     { phase: 'product', lock: 'free', awaited: null, next: { who: 'claude', cmd: 'forgectl propose product' } }],
   [28, 'program, product approved', program().concat([appr('product', H('product.md', 'x'))]), { hashes: { product: H('product.md', 'x') } },
     { phase: 'program', lock: 'free', awaited: null, next: { who: 'user', cmd: '/forge:start <feature idea> on a new branch' } }],
-  [30, 'quick record', [armed({ kind: 'quick', tier: 'S' })], {}, { phase: 'quick', state: 'quick', lock: 'free', why: 'quick', awaited: null, next: CLAUDE_NEXT }],
+  [30, 'quick record', [armed({ kind: 'quick', tier: 'S' })], {}, { phase: 'quick', state: 'quick', lock: 'free', why: 'quick', awaited: null, next: { who: 'claude', cmd: 'make the change, then forgectl quick check' } }],
 ];
 
 function assertRow(got, want) {
@@ -242,4 +250,36 @@ test('compute and lock do not change their input', () => {
   state.compute(record, liveM());
   state.lock(record, liveM().hashes);
   assert.strictEqual(JSON.stringify(record), before);
+});
+
+test('own: a newer proposal with a key that the approval does not hold wins over the approval', () => {
+  const ui = 'docs/f/ui/#ui:s';
+  const both = Object.assign(H('spec.md', 's1'), { [ui]: 'u1' });
+  const events = [armed({ tier: 'S' }), ev('playback.confirmed'), prop('spec', H('spec.md', 's1')), appr('spec', H('spec.md', 's1'), { ui: false })];
+  const wider = events.concat([prop('spec', both)]);
+  const gate = (list) => fold(list).gates.spec;
+  assert.strictEqual(state.own(gate(events), both), 'approved', 'no proposal: the approval holds');
+  assert.strictEqual(state.own(gate(wider), both), 'proposed');
+  assert.strictEqual(state.own(gate(wider), Object.assign({}, both, { [ui]: 'u2' })), 'redo', 'the new document changed after it was presented');
+  assert.strictEqual(state.own(gate(wider), { 'docs/f/spec.md': 's2', [ui]: 'u1' }), 'stale');
+  assert.strictEqual(state.own(gate(events.concat([prop('spec', H('spec.md', 's1'))])), both), 'approved', 'the same key set: the approval holds');
+  const got = run(wider, { hashes: { spec: both }, tree: 't1' });
+  assert.deepStrictEqual([got.phase, got.awaited, got.lock.code, got.lock.why], ['spec', 'spec', 'locked', 'proposed']);
+  assert.deepStrictEqual(got.next, { who: 'user', cmd: '/forge:approve spec' });
+  const again = run(wider.concat([appr('spec', both, { ui: true })]), { hashes: { spec: both }, tree: 't1' });
+  assert.deepStrictEqual([again.phase, again.lock.code], ['build', 'open']);
+});
+
+test('limits: task.started resets the failed runs, and a refused check is no failed run', () => {
+  const fail = ev('task.green', { task: 'T-001', verdict: 'fail' });
+  const start = ev('task.started', { task: 'T-001', milestone: 1 });
+  const again = docsM().concat([start, fail, fail, ev('task.green', { task: 'T-001', verdict: 'pass', tree: 't1' }),
+    ev('evidence.staled', { tasks: ['T-001'], milestones: [] }), start, fail]);
+  assert.strictEqual(fold(again).tasks['T-001'].fails, 1);
+  assert.deepStrictEqual(run(again, liveM()).limits, []);
+  const refused = ev('task.green', { task: 'T-001', verdict: 'fail', ok: false, refused: true, reason: 'scope' });
+  const scope = docsM().concat([start, refused, refused, refused, fail]);
+  assert.strictEqual(fold(scope).tasks['T-001'].fails, 1);
+  assert.deepStrictEqual(run(scope, liveM()).limits, []);
+  assert.deepStrictEqual(run(scope.concat([fail, fail]), liveM()).limits, ['task T-001: 3 failed green runs. Stop and ask the user.']);
 });

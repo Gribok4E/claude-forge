@@ -43,10 +43,40 @@ function featureCtx(ctx, name) {
   });
 }
 
+function fixOpen(fctx) {
+  const list = store.events(fctx, { type: ['fix.opened', 'fix.closed'] });
+  return list.length > 0 && list[list.length - 1].type === 'fix.opened';
+}
+
+function atFinish(control) {
+  const gates = control.gates || {};
+  const finish = gates.finish || {};
+  if (control.state === 'done' || finish.proposed || finish.approved || (control.evidence && control.evidence.final)) return true;
+  if (control.tier === 'S' || !Number.isInteger(control.milestones) || control.milestones < 1) return false;
+  for (let k = 1; k <= control.milestones; k += 1) if (!(gates['m' + k] && gates['m' + k].approved)) return false;
+  return true;
+}
+
+/** True when the scope may write the "feature" metric record: finish = the feature is at finish, fix = a fix is open. */
+function closesFeature(fctx, scope) {
+  if (scope === 'fix') return fixOpen(fctx);
+  return scope === 'finish' && atFinish(fctx.feature.control);
+}
+
+/**
+ * Refuse a given --scope finish or fix on this branch when the feature is not there yet. A default scope is never refused.
+ * <remarks>An older feature (--feature) is never refused: its window must close. It only gets no "feature" record.</remarks>
+ */
+function checkScope(ctx, fctx, scope) {
+  if (fctx !== ctx || (scope !== 'finish' && scope !== 'fix') || closesFeature(fctx, scope)) return;
+  if (scope === 'fix') throw refusal(1, 'retro: --scope fix needs an open fix (/forge:fix). Run forgectl retro with no --scope');
+  throw refusal(1, `retro: --scope finish needs a feature at finish; this one is in phase ${ctx.state().phase}. Run forgectl retro with no --scope`);
+}
+
 function defaultScope(ctx, fctx) {
   if (fctx !== ctx) return 'finish';
   const s = ctx.state();
-  if (s.phase === 'done') return 'fix';
+  if (s.phase === 'done') return fixOpen(fctx) ? 'fix' : 'finish';
   if (s.phase === 'build' && s.milestone !== null && s.milestone !== undefined) return 'm' + s.milestone;
   if (s.phase === 'build' || s.phase === 'finish') return 'finish';
   const gate = s.awaited || (s.gates.find((item) => item.own !== 'approved') || {}).gate;
@@ -143,12 +173,13 @@ function closeWindow(ctx, fctx, retro, scope) {
     scope, from: retro.from, to: retro.to, incidents: countOf(retro.incidents), by_model: retro.byModel,
     unexplained: retro.unexplained.length, slots, idle: retro.idle ? retro.idle.step : null,
   });
-  if (scope === 'finish' || scope === 'fix') records.push(metrics.featureRecord(fctx));
+  if (closesFeature(fctx, scope)) records.push(metrics.featureRecord(fctx));
   const warnings = records.map((record) => metrics.append(ctx, record)).filter(Boolean);
   return { slots, warnings: warnings.slice(0, 1) };
 }
 
 function print(ctx, fctx, opts) {
+  if (opts.scope) checkScope(ctx, fctx, opts.scope);
   const scope = opts.scope || defaultScope(ctx, fctx);
   const last = incidents.windowOf(store.events(fctx)).last;
   const retro = incidents.retroFor(fctx, { to: last, scope });
@@ -183,6 +214,7 @@ function close(ctx, fctx, opts) {
   if (to === null || to !== printed) {
     throw refusal(1, `retro: --to must be the seq that the last "forgectl retro" printed (${printed === null ? 'none' : printed}). Run forgectl retro again.`);
   }
+  if (opts.scope) checkScope(ctx, fctx, opts.scope);
   const scope = opts.scope || (window.print && window.print.scope) || defaultScope(ctx, fctx);
   const retro = incidents.retroFor(fctx, { to, scope });
   const done = closeWindow(ctx, fctx, retro, scope);

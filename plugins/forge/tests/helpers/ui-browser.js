@@ -21,6 +21,7 @@ function go(next, sessionId) {
   for (const entry of rules.console || []) {
     if (url.includes(entry.url)) event('Runtime.consoleAPICalled', { type: 'error', args: [{ value: entry.text }] }, sessionId);
   }
+  if ((rules.noLoad || []).some((part) => url.includes(part))) return;
   event('Page.loadEventFired', { timestamp: 1 }, sessionId);
 }
 function answer(message) {
@@ -57,7 +58,7 @@ input.on('end', () => process.exit(0));
 
 /**
  * Write a stand-in browser (a Node script that speaks the pipe protocol) and return its path.
- * rules: { product, exit, hang, png, console: [{ url, text }], clicks: [{ url, to }], evaluate: [{ match, url, value, json }] }.
+ * rules: { product, exit, hang, png, noLoad: [url part], console: [{ url, text }], clicks: [{ url, to }], evaluate: [{ match, url, value, json }] }.
  */
 function fakeBrowser(dir, rules, name) {
   const file = path.join(dir, name || 'fake-browser.js');

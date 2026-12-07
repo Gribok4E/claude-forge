@@ -71,6 +71,13 @@ function doneLint(ctx) {
   });
 }
 
+function evidenceLint(ctx) {
+  return lint('evidence', () => {
+    if (report.finalEvidence(ctx) !== 'other-contract') return green();
+    return red(['evidence: the green final verify is for another approved plan or baseline. Run forgectl verify --final']);
+  });
+}
+
 function reviewLint(ctx) {
   return lint('review', () => {
     const scope = scopeOf(ctx);
@@ -234,10 +241,11 @@ module.exports = {
   lints(ctx) {
     const small = isSmall(ctx);
     const list = [
-      parts.changeLint(ctx), doneLint(ctx), reviewLint(ctx), findingsLint(ctx), fixLint(ctx), cleanLint(ctx), committedLint(ctx),
+      parts.changeLint(ctx), doneLint(ctx), evidenceLint(ctx), reviewLint(ctx), findingsLint(ctx), fixLint(ctx), cleanLint(ctx), committedLint(ctx),
       subjectsLint(ctx), testGuideLint(ctx),
     ];
     if (!small) list.push(readmeLint(ctx), retroLint(ctx));
+    if (ctx.feature.control.ui === true) list.push(...parts.optionalLints(ctx, [{ lib: 'ui-compare', fn: 'milestoneLint', args: [{ finish: true }] }]));
     list.push(baseLint(ctx));
     return list;
   },
@@ -248,7 +256,13 @@ module.exports = {
 
   canApprove(ctx) {
     const reasons = [];
-    if (store.evidenceState(ctx, { final: true }) !== 'fresh') reasons.push(report.NO_FINAL);
+    let evidence = 'none';
+    try {
+      evidence = report.finalEvidence(ctx);
+    } catch (err) {
+      evidence = 'none';
+    }
+    if (evidence !== 'fresh') reasons.push(evidence === 'other-contract' ? report.OTHER_CONTRACT : report.NO_FINAL);
     let round = null;
     try {
       round = findings.roundState(ctx, { scope: scopeOf(ctx) });

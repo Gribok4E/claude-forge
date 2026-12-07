@@ -116,7 +116,40 @@ test('fold: states, frozen entries, the failure count, retry, reopen and stale',
   st = taskloop.fold([e('acceptance.held', { milestone: 2, files: [{ path: 'a' }] }), e('rework.started', { milestone: 2 }), e('rework.started', { milestone: 2 })]);
   assert.deepStrictEqual(st.held, { 2: [{ path: 'a' }] });
   assert.deepStrictEqual(st.reworks, { 2: 2 });
-  assert.deepStrictEqual(taskloop.fold([]), { tasks: {}, frozen: {}, held: {}, reopened: [], reworks: {} });
+  assert.deepStrictEqual(taskloop.fold([]), { tasks: {}, frozen: {}, held: {}, reopened: [], reworks: {}, openRework: {} });
+});
+
+test('testFiles: an ID in the "tests" line is no glob', () => {
+  const card = { tests: 'AC-002.1 div returns 3; AC-003.1 div throws RangeError (BR-001.2, T-002, FD-007)' };
+  assert.deepStrictEqual(taskloop.testFiles(card, ['test/div.test.js', 'src/calc.js']), ['test/div.test.js']);
+  assert.deepStrictEqual(taskloop.testFiles({ tests: 'AC-002.1 in spec/div_check.rb' }, ['spec/div_check.rb', 'test/div.test.js']), ['spec/div_check.rb']);
+  assert.deepStrictEqual(taskloop.testFiles({ tests: 'see checks.rb, version 1.2' }, ['a/checks.rb', 'test/a.test.js']), ['a/checks.rb']);
+});
+
+test('fold: a refused check is no failed run; proven IDs; an open rework', () => {
+  const e = (type, data) => ({ type, data, head: 'h1' });
+  const refused = (reason) => e('task.green', { task: 'T-001', verdict: 'fail', ok: false, refused: true, reason });
+  const start = e('task.started', { task: 'T-001', milestone: 1, checkout: '.' });
+  let st = taskloop.fold([start, refused('scope'), refused('tests-changed'), refused('scope'), refused('scope')]);
+  assert.deepStrictEqual([st.tasks['T-001'].state, st.tasks['T-001'].fails], ['started', 0]);
+
+  const round = [
+    start, e('task.red', { task: 'T-001', run: 'r-0001', acs: ['AC-001.1', 'AC-004.1'] }),
+    e('task.green', { task: 'T-001', verdict: 'pass', ok: true }), e('task.committed', { task: 'T-001', commit: 'abc1234' }),
+  ];
+  st = taskloop.fold(round);
+  assert.deepStrictEqual(st.tasks['T-001'].proven, ['AC-001.1', 'AC-004.1']);
+  st = taskloop.fold(round.concat([e('evidence.staled', { tasks: ['T-001'] }), start]));
+  assert.deepStrictEqual([st.tasks['T-001'].state, st.tasks['T-001'].proven], ['started', ['AC-001.1', 'AC-004.1']], 'a restart keeps the proven IDs');
+  st = taskloop.fold(round.concat([e('change.assessed', { id: 'C-001', changed: ['AC-004'], added: ['AC-004.2'], removed: [] }), start]));
+  assert.deepStrictEqual(st.tasks['T-001'].proven, ['AC-001.1'], 'a changed criterion needs a new red record');
+
+  st = taskloop.fold(round.concat([e('rework.started', { milestone: 1, reason: 'the total is wrong', count: 1 })]));
+  assert.deepStrictEqual(st.openRework, { 1: { count: 1, reason: 'the total is wrong', head: 'h1' } });
+  st = taskloop.fold(round.concat([e('rework.started', { milestone: 1, reason: 'x' }), e('rework.started', { milestone: 'finish', reason: 'y' }), e('task.started', { task: 'T-009', milestone: 2 })]));
+  assert.deepStrictEqual(Object.keys(st.openRework), ['1'], 'a started task closes the rework of its milestone and of finish');
+  st = taskloop.fold(round.concat([e('rework.started', { milestone: 1, reason: 'x' }), e('task.started', { task: 'T-009', milestone: 1 })]));
+  assert.deepStrictEqual(st.openRework, {});
 });
 
 test('taskloop: full cycle (start, red, green, commit settle, next start)', async () => {
@@ -134,9 +167,11 @@ test('taskloop: full cycle (start, red, green, commit settle, next start)', asyn
   assert.match(taskloop.resumeLine(ctx), /^Task T-001 is green .*Next: commit \(subject starts with "T-001"\)$/);
   toy.commit('T-001 contracts');
 
-  assert.strictEqual(taskloop.nextStep(ctx).line, 'Task T-001 is green (0 failed runs). Next: commit (subject starts with "T-001").');
+  assert.strictEqual(taskloop.resumeLine(ctx), null, 'a committed green task has no resume line');
+  assert.strictEqual(taskloop.state(ctx).tasks['T-001'].state, 'green', 'the resume line writes nothing');
+  assert.strictEqual(taskloop.nextStep(ctx).line, 'M1 has no held acceptance tests. Next: forgectl brief test-author --part M1');
+  assert.strictEqual(taskloop.state(ctx).tasks['T-001'].state, 'done', 'the commit of T-001 was settled by the next step');
   assert.match(await message(() => taskloop.start(ctx, 'T-002')), /^M1 has no held acceptance tests\. Run the test author first: forgectl guide build$/);
-  assert.strictEqual(taskloop.state(ctx).tasks['T-001'].state, 'done', 'the commit of T-001 was settled by the refused start');
   assert.strictEqual(taskloop.nextStep(ctx).line, 'M1 has no held acceptance tests. Next: forgectl brief test-author --part M1');
   loop.heldFixture(ctx, 1);
   const second = taskloop.start(ctx, 'T-002');
@@ -255,8 +290,83 @@ test('taskloop: a held test never overwrites a file with other content', async (
   fs.mkdirSync(path.join(ctx.feature.paths.held, 'M1', 'tests'), { recursive: true });
   fs.writeFileSync(path.join(ctx.feature.paths.held, 'M1', 'tests', 'base.cases'), 'other content\n');
   fs.writeFileSync(path.join(ctx.feature.paths.held, 'index.json'), JSON.stringify({ files: [{ milestone: 1, path: 'tests/base.cases', hash: 'sha256:00', task: 'T-001', acs: [] }] }));
-  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-001')), 'held test would overwrite tests/base.cases: the file exists with other content');
+  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-001')), 'held test would overwrite tests/base.cases: the file exists with other content. Run the test author again: forgectl brief test-author --part M1');
   assert.deepStrictEqual(typesOf(ctx), []);
+});
+
+test('taskloop: a held test that extends a test file of the base commit replaces it at start', async () => {
+  const cards = [
+    loop.card('T-001 Store the value', ['milestone: M1', 'covers: AC-001.1, AC-001.2, AC-001.3', 'files: src/**, tests/base.cases', 'tests: AC-001.1 stores; AC-001.2 refuses; AC-001.3 reads']),
+  ].join('\n');
+  const toy = make({ cards });
+  const { ctx } = toy;
+  const author = loop.addWorktree(toy);
+  const extended = 'Base keeps working | src/base.txt | ok\n' + CASES_2 + 'AC-001.3 reads the value | src/read/out.txt | new\n';
+  fs.writeFileSync(path.join(author, 'tests', 'base.cases'), extended);
+  const held = await taskloop.hold(ctx, 'M1', author);
+  assert.match(held.lines[0], /^M1 held: 1 test files/);
+  const file = store.lastEvent(ctx, 'acceptance.held').data.files[0];
+  assert.strictEqual(file.was, require('../scripts/lib/hash').docHash('Base keeps working | src/base.txt | ok\n'));
+
+  const started = taskloop.start(ctx, 'T-001');
+  assert.ok(started.lines.includes('held tests copied and frozen: tests/base.cases'));
+  assert.strictEqual(fs.readFileSync(path.join(toy.top, 'tests', 'base.cases'), 'utf8'), extended);
+  assert.deepStrictEqual(store.lastEvent(ctx, 'task.started').data.replaced, { 'tests/base.cases': file.was });
+  const frozen = taskloop.state(ctx).frozen['tests/base.cases'];
+  assert.deepStrictEqual([frozen.kind, frozen.sha256, frozen.was], ['held', file.hash, file.was]);
+  await taskloop.red(ctx, 'T-001');
+
+  const late = make({ cards });
+  const second = loop.addWorktree(late);
+  fs.writeFileSync(path.join(second, 'tests', 'base.cases'), extended);
+  await taskloop.hold(late.ctx, 'M1', second);
+  late.write('tests/base.cases', 'Base keeps working | src/base.txt | ok\nOne more | src/base.txt | ok\n');
+  late.commit('a later change of the test file');
+  assert.match(await message(() => taskloop.start(late.ctx, 'T-001')), /^held test would overwrite tests\/base\.cases: the file exists with other content\. Run the test author again/);
+});
+
+test('taskloop: files under .claude/worktrees are no uncommitted code', async () => {
+  const toy = make();
+  const { ctx } = toy;
+  const author = path.join(toy.top, '.claude', 'worktrees', 'agent-ta1');
+  toy.repo.git(['worktree', 'add', '--detach', '-q', author, 'HEAD']);
+  fs.writeFileSync(path.join(author, 'tests', 'accept.cases'), CASES_2);
+  const started = taskloop.start(ctx, 'T-001');
+  assert.match(started.lines[0], /^T-001 started/);
+  toy.write('src/contracts/store.txt', 'contract\n');
+  const green = await taskloop.green(ctx, 'T-001');
+  assert.strictEqual(green.lines[1], 'scope: 1 file, all in the card');
+  toy.repo.git(['add', '--', 'src/contracts/store.txt']);
+  toy.repo.git(['commit', '-q', '-m', 'T-001 contracts']);
+  assert.deepStrictEqual(taskloop.settleCommit(ctx), { settled: 'T-001', problem: null });
+});
+
+test('taskloop: a restarted task needs a failing test only for IDs without an earlier red record', async () => {
+  const toy = await redSecond();
+  const { ctx } = toy;
+  writeCode(toy);
+  await taskloop.green(ctx, 'T-002');
+  toy.commit('T-002 store the value');
+  taskloop.settleCommit(ctx);
+  evidence.markStale(ctx, { tasks: ['T-002'], milestones: [1], reason: 'change C-001' });
+  const started = taskloop.start(ctx, 'T-002');
+  assert.ok(started.lines.includes('restart: a failing test is needed only for new or changed IDs: none (one failing test for the new case). Red before: AC-001.1, AC-001.2'), started.lines.join('\n'));
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'T-002 has no test files. Write the failing test first.');
+  toy.write('tests/more.cases', 'Keeps a second value | src/second.txt | new\n');
+  const red = await taskloop.red(ctx, 'T-002');
+  assert.match(red.lines[0], /^T-002 red/);
+  assert.deepStrictEqual(store.lastEvent(ctx, 'task.red').data.acs, []);
+
+  const changed = await redSecond();
+  writeCode(changed);
+  await taskloop.green(changed.ctx, 'T-002');
+  changed.commit('T-002 store the value');
+  taskloop.settleCommit(changed.ctx);
+  evidence.markStale(changed.ctx, { tasks: ['T-002'], milestones: [1], reason: 'change C-001' });
+  changed.ctx.append('change.assessed', { id: 'C-001', gates: [], changed: ['AC-001.2'], added: [], removed: [], staleTasks: ['T-002'], staleMilestones: ['M1'] });
+  taskloop.start(changed.ctx, 'T-002');
+  changed.write('tests/more.cases', 'Keeps a second value | src/second.txt | new\n');
+  assert.strictEqual(await message(() => taskloop.red(changed.ctx, 'T-002')), 'no failing test for: AC-001.2');
 });
 
 test('taskloop: red without a failing test, without an AC test, without results is refused', async () => {
@@ -305,7 +415,15 @@ test('taskloop: frozen test edited, file outside the card, tree change during th
   assert.strictEqual(await loop.withMode('mutate', () => message(() => taskloop.green(ctx, 'T-002'))), 'the code changed during the run. Run it again.');
   const invalid = evidence.list(ctx, { kind: 'task-green' })[0];
   assert.deepStrictEqual([invalid.status, invalid.finished, invalid.tree === invalid.treeEnd], ['invalid', true, false]);
-  assert.deepStrictEqual(store.events(ctx, { type: 'task.green', where: (event) => event.data.task === 'T-002' }), [], 'no refused check is a failed run');
+  const refused = store.events(ctx, { type: 'task.green', where: (event) => event.data.task === 'T-002' }).map((event) => event.data);
+  assert.deepStrictEqual(refused.map((d) => [d.verdict, d.ok, d.refused, d.reason, d.attempt]), [['fail', false, true, 'tests-changed', 0], ['fail', false, true, 'scope', 0]]);
+  assert.match(refused[1].text, /^files outside the card: README\.md, lib\/extra\.txt\./);
+  assert.strictEqual(taskloop.state(ctx).tasks['T-002'].fails, 0, 'no refused check is a failed run');
+  const causes = require('../scripts/lib/causes');
+  const vocab = causes.load(ctx.pluginRoot);
+  const rules = store.events(ctx, { type: 'task.green', where: (event) => event.data.task === 'T-002' }).map((event) => causes.findRule(event, vocab).rule);
+  assert.deepStrictEqual(rules, ['task-tests-changed', 'task-scope'], 'the machine rules of rules/causes.json fire');
+  assert.strictEqual(toy.fresh().feature.control.tasks['T-002'].fails, 0, 'the control record does not count it');
 
   const green = await taskloop.green(ctx, 'T-002');
   assert.match(green.lines[0], /^T-002 green/);
@@ -549,7 +667,14 @@ test('taskloop: tier S short tasks need a red record and no held tests', async (
   await taskloop.red(ctx, 'T-001');
   toy.write('src/value.txt', 'new\n');
   const green = await taskloop.green(ctx, 'T-001');
-  assert.strictEqual(green.lines[2], 'next: commit (one commit, subject starts with "T-001")');
+  assert.strictEqual(green.lines[2], 'next: commit (one commit, subject starts with "T-001"), then: forgectl verify --final');
+  toy.write('other/file.txt', 'x\n');
+  assert.strictEqual(
+    await message(() => taskloop.green(ctx, 'T-001')),
+    'files outside the card: other/file.txt. Remove the change, or the user types /forge:change (the plan part of spec.md is approved).',
+  );
+  fs.rmSync(path.join(toy.top, 'other'), { recursive: true });
+  assert.strictEqual(await message(() => taskloop.retry(ctx, 'T-001', 'D-001')), 'T-001 is not stopped');
   toy.commit('T-001 store the value');
   assert.deepStrictEqual(taskloop.settleCommit(ctx), { settled: 'T-001', problem: null });
   assert.deepStrictEqual(taskloop.nextStep(ctx), { guide: 'build', line: 'All tasks are done. Next: forgectl verify --final' });
@@ -589,9 +714,38 @@ test('hook helpers: commitCheck, builderStop, testAuthorMayWrite, nextStep at th
   only.write('src/contracts/store.txt', 'contract\n');
   await taskloop.green(only.ctx, 'T-001');
   only.commit('T-001 contracts');
-  assert.deepStrictEqual(taskloop.settleCommit(only.ctx), { settled: 'T-001', problem: null });
   assert.deepStrictEqual(taskloop.nextStep(only.ctx), { guide: 'milestone', line: 'All tasks of M1 are done. Next: forgectl guide milestone' });
+  assert.strictEqual(taskloop.state(only.ctx).tasks['T-001'].state, 'done', 'the next step recorded the commit');
+  assert.deepStrictEqual(taskloop.settleCommit(only.ctx), { settled: null, problem: null });
   assert.deepStrictEqual(taskloop.range(only.ctx, 'final'), { from: only.ctx.feature.control.base.sha, to: require('../scripts/lib/git').headSha(only.top), milestone: null });
+
+  only.ctx.append('rework.started', { milestone: 1, reason: 'the stored value is cut after 10 characters', count: 1 });
+  assert.deepStrictEqual(taskloop.nextStep(only.ctx), {
+    guide: 'milestone',
+    line: 'Rework 1 of M1: "the stored value is cut after 10 characters". Next: add a task card for the case of the user (below the marker of plan.md, milestone M1), then: forgectl task start <T>',
+  });
+});
+
+test('taskloop: the next step stays in the milestone and names a stub card', async () => {
+  const cards = [
+    loop.card('T-001 Contracts', ['milestone: M1', 'enabling: T-002', 'files: src/contracts/**', 'tests: none']),
+    '### T-002 Export the value\n- milestone: M2\n',
+  ].join('\n');
+  const toy = make({ cards });
+  const { ctx } = toy;
+  require('./helpers/store').approveFixture(ctx, 'plan', ['docs/toy/plan.md'], { milestones: 2 });
+  ctx.reload();
+  taskloop.start(ctx, 'T-001');
+  toy.write('src/contracts/store.txt', 'contract\n');
+  const green = await taskloop.green(ctx, 'T-001');
+  assert.strictEqual(green.lines[2], 'next: commit (one commit, subject starts with "T-001"), then: forgectl next', 'T-002 belongs to M2');
+  toy.commit('T-001 contracts');
+  assert.strictEqual(taskloop.nextStep(ctx).line, 'All tasks of M1 are done. Next: forgectl guide milestone');
+  loop.approveMilestone(ctx, 1);
+  assert.strictEqual(
+    taskloop.nextStep(ctx).line,
+    'T-002: the card is a stub. Write the full cards of M2 first, below the marker of plan.md (templates/task-card.md). Then: forgectl next',
+  );
 });
 
 test('taskloop: a task of a linked worktree has its own open task and is settled after the merge', async () => {

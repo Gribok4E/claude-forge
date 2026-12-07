@@ -4,11 +4,12 @@ const os = require('node:os');
 const path = require('node:path');
 const doctor = require('../lib/doctor');
 
-const USAGE = 'forgectl doctor [--quick] [--report] [--json]';
-const FLAGS = new Set(['--quick', '--report', '--json']);
+const USAGE = 'forgectl doctor [--quick] [--report] [--json] [--repair]';
+const FLAGS = new Set(['--quick', '--report', '--json', '--repair']);
 const { STATUSES, TIMEOUT_MS } = doctor;
 const MAX_TEXT = 200;
 const MAX_JSON_LINE = 236;
+const ALLOW_RULE_LINE = 'allow rule to add: Bash(forgectl *)';
 
 function cut(text) {
   return text.length > MAX_TEXT ? text.slice(0, MAX_TEXT - 3) + '...' : text;
@@ -109,8 +110,22 @@ function printText(ctx, results, everyLine) {
   }
   if (everyLine) oks.forEach((item) => ctx.out.line(`ok   ${item.name}: ${item.line}`));
   else if (oks.length > 0) ctx.out.line(`ok   ${oks.length} check${oks.length === 1 ? '' : 's'}: ${oks.map((item) => item.name).join(', ')}`);
+  if (!everyLine && !(ctx.config && ctx.config.selfApprove === true)) ctx.out.line(ALLOW_RULE_LINE);
   const count = (status) => results.filter((item) => item.status === status).length;
   ctx.out.line(`doctor: ${count('fail')} fail, ${count('warn')} warn, ${count('ok')} ok`);
+}
+
+/** Rebuild a damaged registry.json from the ledgers. Returns the lines to print. */
+function repair(ctx) {
+  if (!ctx.repo) return ['repair: not inside a git repository. Nothing was changed.'];
+  const result = require('../lib/registry').rebuild(ctx.controlRoot, ctx.now());
+  if (!result.rebuilt) return ['repair: registry.json reads without damage. Nothing was changed.'];
+  const rows = Object.keys(result.branches).sort().map((branch) => `${branch} -> ${result.branches[branch].feature}`);
+  const lines = [`repair: registry.json was rebuilt from the ledgers: ${rows.length > 0 ? rows.join(', ') : 'no feature found'}`];
+  if (result.skipped.length > 0) lines.push(`repair: no row for: ${result.skipped.join(', ')} (no readable ledger, or the branch has another feature)`);
+  lines.push(`repair: the damaged file is kept: ${result.kept}`);
+  ctx.reload();
+  return lines;
 }
 
 async function run(ctx, argv, options) {
@@ -120,6 +135,8 @@ async function run(ctx, argv, options) {
     return 2;
   }
   const report = args.includes('--report');
+  const repaired = args.includes('--repair') ? repair(ctx) : [];
+  if (!args.includes('--json')) ctx.out.lines(report ? repaired.map((line) => redact(ctx, line)) : repaired);
   const results = sorted(await doctor.runAll(ctx, Object.assign({}, options, { quick: args.includes('--quick'), cached: false }))).map((item) => ({
     name: item.name, status: item.status,
     line: cut(report ? redact(ctx, item.line) : item.line),

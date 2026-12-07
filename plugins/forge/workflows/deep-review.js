@@ -1,5 +1,5 @@
 export const meta = {
-  name: 'review',
+  name: 'deep-review',
   description: 'Forge deep mode: one review round with one reviewer per lens and chunk, then one verifier per serious finding',
   phases: [
     { title: 'Lenses', detail: 'one reviewer per lens and chunk' },

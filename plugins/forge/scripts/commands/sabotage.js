@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const sabotage = require('../lib/sabotage');
 
-const USAGE = 'forgectl sabotage plan [--json] | forgectl sabotage run --from <file> [--retry] [--json]';
+const USAGE = 'forgectl sabotage plan [--json] | forgectl sabotage run --from <file> [--retry] [--json] | forgectl sabotage run (only when the plan asks for 0 faults)';
 const REFUSALS = new Set(['ECONTROL', 'EDIRTY', 'ETARGETS', 'EMAINCHANGED', 'EFAULT', 'ECOUNT', 'ERETRY', 'ENOMILESTONE', 'EWORKTREE']);
 
 function refusal(exit, text) {
@@ -28,7 +28,7 @@ function parseRun(argv) {
     else if (argv[i] === '--from' && typeof argv[i + 1] === 'string' && args.from === null) args.from = argv[++i];
     else throw usage();
   }
-  if (args.from === null || args.from === '') throw usage();
+  if (args.from === '' || (args.from === null && args.retry)) throw usage();
   return args;
 }
 
@@ -56,6 +56,19 @@ function readFaults(file, shown) {
   return data.faults;
 }
 
+/** A run with no fault file: only when the plan asks for 0 faults. It runs the control suite and records the proof for the code tree. */
+function noFaults(ctx) {
+  let plan;
+  try {
+    plan = sabotage.plan(ctx);
+  } catch (err) {
+    throw translate(err);
+  }
+  if (plan.reason) throw refusal(1, `sabotage: ${plan.reason}.`);
+  if (plan.logic + plan.guards.length > 0) throw usage();
+  return [];
+}
+
 function showPlan(ctx, argv) {
   if (argv.length > 1 || (argv.length === 1 && argv[0] !== '--json')) throw usage();
   let plan;
@@ -71,15 +84,15 @@ function showPlan(ctx, argv) {
 
 async function runFaults(ctx, argv) {
   const args = parseRun(argv);
-  const file = faultFile(ctx, args.from);
-  const faults = readFaults(file, args.from);
+  const file = args.from === null ? null : faultFile(ctx, args.from);
+  const faults = file === null ? noFaults(ctx) : readFaults(file, args.from);
   let result;
   try {
     result = await sabotage.run(ctx, { faults, retry: args.retry });
   } catch (err) {
     throw translate(err);
   }
-  if (result.ok) fs.rmSync(file, { force: true });
+  if (result.ok && file !== null) fs.rmSync(file, { force: true });
   if (args.json) ctx.out.line(JSON.stringify(result));
   else ctx.out.lines(sabotage.resultLines(result));
   return result.ok ? 0 : 1;

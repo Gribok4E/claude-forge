@@ -2,7 +2,7 @@ Used by: phase 4, design, in tier M and for a feature of a program. Tier S has n
 Reads: `spec.md`, the open rows of `decisions.md`, the tags of `docs/domain.md`, the scout reports; with UI the approved screen list
 Exit: forgectl propose design
 
-1. Run `forgectl trace --ids` for the list of R and AC. Read the open rows of `decisions.md` and the rule tags of `docs/domain.md`.
+1. Run `forgectl trace --ids R AC` for the list of R and AC. Read the open rows of `decisions.md` and the rule tags of `docs/domain.md`.
    With UI: read the approved screen list. Each screen (`SC-`) names the data it needs.
 2. Copy `templates/design.md` of the plugin to `docs/<feature>/design.md`. Keep the 14 sections and their order.
 3. List the costly decisions: every choice whose topic is on the always-ask list (storage, data model, public contract, security, new dependency, new service). For each one write 2 or 3 options with: fit to the patterns, effect on the numbers of the spec, cost of the data change, effort, risk, undo cost.

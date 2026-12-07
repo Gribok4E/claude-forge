@@ -57,7 +57,7 @@ test('notverified: fixed lines and each source', () => withToy({}, (toy, ctx) =>
     r.notVerified = ['the verify budget was used up'];
   });
   record(ctx, { kind: 'final', scope: 'final', milestone: undefined }, (r) => {
-    r.steps = [{ id: 'coldstart', status: 'skipped' }];
+    r.steps = [{ id: 'coldstart', status: 'skipped', notVerified: ['clean machine (tool caches are reused)', 'other operating systems'] }];
     r.flaky = ['e2e :: AC-003.1 export', 'a :: b'];
   });
   record(ctx, { kind: 'task-check', scope: 'task', task: 'T-001', milestone: undefined }, (r) => {
@@ -73,7 +73,7 @@ test('notverified: fixed lines and each source', () => withToy({}, (toy, ctx) =>
   const calls = [];
   const modules = {
     baseline: { read: () => ({ kind: 'run', failed: ['Old.Tests.fails since 2020'], skipped: ['Old.Tests.skipped'], cannotRun: ['tests/Slow'] }) },
-    signals: { notVerifiedEntries: (c) => { calls.push(c === ctx); return ['Production telemetry backend, sampling and alert delivery.', 'Other operating systems than this one.', '']; } },
+    signals: { notVerifiedEntries: (c) => { calls.push(c === ctx); return ['Production telemetry backend, sampling and alert delivery.', 'Other operating systems than this one.', 'clean machine (tool caches are reused)', 'other operating systems', '']; } },
     donelist: {
       load: () => [{ key: 'cold-start', title: 'One command starts the whole product' }, { key: 'ac-tests', title: 'Every AC has a test' }],
       itemsFor: (list, options) => { calls.push(options.tier); return list.map((item) => ({ item, mode: 'yes' })); },

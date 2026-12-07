@@ -114,6 +114,7 @@ function build(ctx, args) {
       limits: [
         `Write only test files of the task cards of ${name}: ${cards.length > 0 ? cards.map((card) => card.id).join(', ') : 'no card yet'}.`,
         'Change no code file. Write no product code and no document.',
+        'A test file that exists: add your tests to it. Do not change or remove a test that is there.',
         `Do not write under ${ctx.feature.docsRel}/. Do not commit.`,
       ],
       output: shared.outputBlock(ctx, 'test-author'),

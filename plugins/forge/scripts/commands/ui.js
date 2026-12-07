@@ -8,13 +8,14 @@ const packet = require('../lib/ui-packet');
 const feedback = require('../lib/ui-feedback');
 const handoff = require('../lib/ui-handoff');
 
-const USAGE = 'forgectl ui init | gen | check | shots | page | feedback';
+const USAGE = 'forgectl ui init | gen | check | shots | page | feedback | needs-design';
 const USAGES = {
   init: 'forgectl ui init [--extract] [--mode <mode>]',
   gen: 'forgectl ui gen [--stubs | --handoff | --product] [--check]',
   check: 'forgectl ui check --map | --kit | --flows | --files <paths> | --findings <round> | --impact | --product | --built [--all] [--sabotage] --base-url <url> [--json]',
   shots: 'forgectl ui shots [--round <n>] [--cells <list>] [--built --base-url <url>] [--no-canary] [--url <loopback url>]',
   page: 'forgectl ui page [--text | --stop | --built | --round <n>]',
+  'needs-design': 'forgectl ui needs-design --task <T-nnn> --screen <SC-nnn> --what "<text>"',
   feedback: 'forgectl ui feedback list | import [<file>] | verify | withdraw <FD> --reason "<text>" | revert <cell> | cards',
 };
 const MODES = ['none', 'S-text', 'S', 'flows-only', 'M-existing', 'M', 'L'];
@@ -22,6 +23,8 @@ const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const MAX_PROBLEMS = 30;
 const LOOKS = ['a', 'b', 'c'];
 const NOT_BUILT = 'is not in this plugin copy';
+const NOT_IN_VERSION = 'It is not a verify command of the plan. The step "ui" of verify lists it under "Not verified".';
+const MAX_WHAT = 200;
 
 function refusal(exit, text) {
   return Object.assign(new Error(text), { exit });
@@ -276,7 +279,7 @@ function runGen(ctx, argv) {
   if (form === 'product') {
     needGate(ctx, 'gen --product', 'plan');
     ctx.append('ui.generated', { form: 'product', files: 0, cells: 0, notRun: true });
-    ctx.out.line(`ui gen --product: not run: the token and text output for the product needs the recipe of the stack, and it ${NOT_BUILT}.`);
+    ctx.out.line(`ui gen --product: not run: the token and text output for the product is not built in this version. ${NOT_IN_VERSION}`);
     return 1;
   }
   if (form === 'stubs') {
@@ -491,6 +494,26 @@ function checkImpact(ctx) {
   return 0;
 }
 
+function pastEvents(ctx, type) {
+  const store = packet.dep(ctx, 'store');
+  if (!store || typeof store.events !== 'function') return null;
+  try {
+    return store.events(ctx, { type });
+  } catch (err) {
+    return null;
+  }
+}
+
+/** Append `ui.deviation-accepted` once for each accepted deviation of a parity record in a milestone. */
+function acceptedDeviations(ctx, record, milestone) {
+  const ids = [...new Set(list(record.groups).map((group) => group.accepted).filter((id) => typeof id === 'string' && id))];
+  if (ids.length === 0) return;
+  const past = pastEvents(ctx, 'ui.deviation-accepted') || [];
+  for (const id of ids) {
+    if (!past.some((event) => event.data && event.data.id === id && event.data.milestone === milestone)) ctx.append('ui.deviation-accepted', { id, milestone });
+  }
+}
+
 async function checkBuilt(ctx, args) {
   needGate(ctx, 'check --built', 'plan');
   if (!args['base-url']) throw usage('check');
@@ -522,7 +545,10 @@ async function checkBuilt(ctx, args) {
   ctx.out.line(`ui check --built: ${green ? 'GREEN' : 'RED'}  ${record.cells || 0} cells on ${record.browser || 'no browser'}`);
   ctx.out.line(`levels: ${Object.keys(levels).map((key) => `${key} ${levels[key]}`).join(', ') || 'none'}; groups: ${list(record.groups).length}`);
   for (const group of list(record.groups).slice(0, 10)) ctx.out.line(`group: ${group.component} ${group.property} ${group.delta} (${group.cells} cells)${group.accepted ? ' accepted ' + group.accepted : ''}`);
+  const flagged = list(record.mustLook);
+  if (flagged.length > 0) ctx.out.line(`pixels: the picture of ${count(flagged.length, 'cell')} differs from the approved picture (a flag, not a difference): ${flagged.slice(0, 5).join(', ')}${flagged.length > 5 ? ', ...' : ''}. Look at them: forgectl ui page --built`);
   for (const item of list(record.notRun)) ctx.out.line(`not run: ${item}`);
+  acceptedDeviations(ctx, record, milestone);
   const sabotage = record.sabotage;
   if (args.sabotage && sabotage && sabotage.found < sabotage.planted) {
     ctx.out.line(`ui check --built --sabotage: the compare missed ${sabotage.planted - sabotage.found} of ${sabotage.planted} planted changes: ${list(sabotage.missed).join(', ') || 'see the record'}. The parity record is red.`);
@@ -544,8 +570,8 @@ async function runCheck(ctx, argv) {
   if (scope === 'built') return checkBuilt(ctx, args);
   if (scope === 'product') {
     needGate(ctx, 'check --product', 'plan');
-    ctx.append('ui.checked', { scope: 'product', ok: false, problems: 0, cells: 0, views: 0, notRun: [`the product check ${NOT_BUILT}`], ms: 0, tree: null });
-    ctx.out.line(`ui check --product: not run: the check of product UI files (raw colours and sizes, kit classes) ${NOT_BUILT}.`);
+    ctx.append('ui.checked', { scope: 'product', ok: false, problems: 0, cells: 0, views: 0, notRun: ['the product check is not built in this version'], ms: 0, tree: null });
+    ctx.out.line(`ui check --product: not run: the check of product UI files (raw colours and sizes, kit classes) is not built in this version. ${NOT_IN_VERSION}`);
     return 1;
   }
   return checkSet(ctx, scope, args);
@@ -661,6 +687,23 @@ function textPage(ctx, gate) {
   return lines;
 }
 
+/**
+ * Append `ui.step-done` for a round that is ready for the user: { ms, agents }, or null with no start to measure from.
+ * @remarks The time runs from the last `ui.step-done`, or from `ui.inited` for the first round. `agents` counts the `agent.started` events in that time.
+ */
+function stepDone(ctx, round) {
+  const events = pastEvents(ctx, ['ui.inited', 'ui.step-done', 'agent.started']);
+  if (!events) return null;
+  let from = -1;
+  events.forEach((event, i) => { if (event.type !== 'agent.started') from = i; });
+  const start = from === -1 ? NaN : Date.parse(events[from].t);
+  if (Number.isNaN(start)) return null;
+  const ms = Math.max(0, new Date(ctx.now()).getTime() - start);
+  const agents = events.length - from - 1;
+  ctx.append('ui.step-done', { step: packet.uiState(ctx).step || null, round, ms, agents });
+  return { ms, agents };
+}
+
 async function runPage(ctx, argv) {
   const args = parse(argv, 'page', { flags: ['text', 'stop', 'built'], values: ['round'] });
   if (args._.length > 0 || ['text', 'stop', 'built'].filter((name) => args[name]).length > 1) throw usage('page');
@@ -729,6 +772,8 @@ async function runPage(ctx, argv) {
     ctx.out.line(`fallback: ${file}  (feedback by "Copy feedback")`);
   }
   ctx.out.line('The page waits for you. Send your comments on the page, then tell Claude "sent".');
+  const measured = round.opened ? stepDone(ctx, round.round) : null;
+  if (measured) ctx.out.line(`measured: round ${round.round} took ${measured.ms < 60000 ? 'less than 1 min' : Math.round(measured.ms / 60000) + ' min'} and ${count(measured.agents, 'agent start')}`);
   return 0;
 }
 
@@ -788,6 +833,21 @@ function runFeedback(ctx, argv) {
 
 // #endregion
 
+// #region needs-design
+
+function runNeedsDesign(ctx, argv) {
+  const args = parse(argv, 'needs-design', { flags: [], values: ['task', 'screen', 'what'] });
+  const what = String(args.what || '').replace(/\s+/g, ' ').trim();
+  if (args._.length > 0 || !/^T-\d{3,}$/.test(args.task || '') || !/^[A-Z]{2}-\d{3,}$/.test(args.screen || '') || what === '') throw usage('needs-design');
+  needUi(ctx);
+  ctx.append('ui.needs-design', { task: args.task, screen: args.screen, what: what.slice(0, MAX_WHAT) });
+  ctx.out.line(`ui needs-design: recorded for ${args.screen} (task ${args.task}): ${what.slice(0, MAX_WHAT)}`);
+  ctx.out.line('The builder does not invent UI. Run: forgectl incident. Then the user types: /forge:change "add UI: <what>"');
+  return 0;
+}
+
+// #endregion
+
 module.exports = {
   name: 'ui',
   summary: 'UI track: init, generated files, checks, reviewer packets, review page, comments',
@@ -795,7 +855,7 @@ module.exports = {
   async run(ctx, argv) {
     const sub = argv[0];
     const rest = argv.slice(1);
-    const subs = { init: runInit, gen: runGen, check: runCheck, shots: runShots, page: runPage, feedback: runFeedback };
+    const subs = { init: runInit, gen: runGen, check: runCheck, shots: runShots, page: runPage, feedback: runFeedback, 'needs-design': runNeedsDesign };
     if (!Object.prototype.hasOwnProperty.call(subs, sub)) throw usage();
     try {
       return await subs[sub](ctx, rest);

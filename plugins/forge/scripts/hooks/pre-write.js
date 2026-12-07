@@ -77,10 +77,11 @@ function isGated(found) {
   return Boolean(found) && found.state === 'armed' && !(found.record && (found.record.kind === 'program' || found.record.kind === 'quick'));
 }
 
-function remote(h) {
+function remote(h, rules) {
   if (!isGated(h.armed)) return h.out.pass();
   const values = { text: gate.messages.publish(), segment: String(h.input.tool_name || 'remote tool') };
-  const decision = h.actor.strict ? 'deny' : 'ask';
+  const always = gate.remoteDecision(h.input.tool_name, rules) === 'deny';
+  const decision = h.actor.strict || always ? 'deny' : 'ask';
   try {
     const ctx = ctxFor(h, h.armed.repo.top);
     const data = { rule: 'publish', class: 'publish', decision, agent: h.actor.agentType, mode: h.actor.mode };
@@ -88,6 +89,7 @@ function remote(h) {
   } catch (err) {
     void err;
   }
+  if (always) return h.out.deny(require('../lib/shellguard').messages['S-DENY'](values));
   return decision === 'ask' ? h.out.ask(gate.messages['S-ASK'](values)) : h.out.deny(gate.messages['S-STRICT'](values));
 }
 
@@ -95,6 +97,19 @@ function shell(h) {
   const handler = optional(path.join('..', 'hooks', 'pre-shell'));
   if (!handler || typeof handler.run !== 'function') throw Object.assign(new Error('the shell guard is not installed'), { code: 'ENOGUARD' });
   return handler.run(h);
+}
+
+/** The deny text; with an open change the text of a changed document names the change and the next step. */
+function lockText(h, result, load) {
+  if (result.code !== 'G-CHANGED' || !result.changed || !result.top) return result.message;
+  try {
+    const changeimpact = load('changeimpact');
+    const found = changeimpact && typeof changeimpact.current === 'function' ? changeimpact.current(ctxFor(h, result.top)) : null;
+    if (!found || found.state !== 'open') return result.message;
+    return gate.messages['G-CHANGE-OPEN']({ id: found.id || '(no id)', file: result.changed.file, gate: result.changed.gate });
+  } catch (err) {
+    return result.message;
+  }
 }
 
 function passed(h, load) {
@@ -107,7 +122,7 @@ function run(h, load) {
   const rules = gate.loadRules(h.pluginRoot);
   const kind = gate.classOf(h.input.tool_name, rules);
   if (kind === 'shell') return shell(h);
-  if (kind === 'remote') return remote(h);
+  if (kind === 'remote') return remote(h, rules);
   const req = {
     tool: String(h.input.tool_name || 'tool'),
     targets: gate.targetsOf(h.input.tool_input, rules),
@@ -117,7 +132,7 @@ function run(h, load) {
   };
   const result = gate.decide(req, depsFor(h, load));
   if (result.decision !== 'deny') return passed(h, load);
-  return h.out.deny(result.message + gate.denyTail(record(h, result)));
+  return h.out.deny(lockText(h, result, load || optional) + gate.denyTail(record(h, result)));
 }
 
 module.exports = { blocking: true, scope: 'armed', run, depsFor };

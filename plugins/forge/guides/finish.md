@@ -41,7 +41,7 @@ Do the steps in order. Nothing touches code after the last final verify.
 7. Write the section `## Final` of `test-guide.md`: one short path through all milestones, the negative cases, a reset step, and the first 7 characters of the tree id that `forgectl verify --final` printed. Run every command step once against the running stack. Paste the real output as the expected result.
 <!-- forge:end -->
 <!-- forge:if tier=S -->
-7. Check `test-guide.md`: the one guide of the feature, with exact steps and real expected results.
+7. Write `test-guide.md` in the docs folder of the feature from `templates/test-guide.md` of the plugin: one section `## Final` with the start command, the exact steps, the negative cases and the first 7 characters of the tree id that `forgectl verify --final` printed. Run every step once. Paste the real output as the expected result. The file is missing: `forgectl propose finish` answers `REFUSED P05`.
 <!-- forge:end -->
 <!-- forge:if depth=deep -->
    Deep: `forgectl deep start final-verify` walks the guide.
@@ -65,6 +65,7 @@ What the gate checks before it shows the proposal:
 | Lint | Red when |
 |---|---|
 | `done` | an item of `forgectl done` is open, other than the approval of `finish` |
+| `evidence` | the green final verify is for another approved plan or baseline: run `forgectl verify --final` again |
 | `review` | `forgectl review-check round` does not say `READY` |
 | `findings` | a finding has no end, or a practice row is missing |
 | `fix` | a fix is open and a fixed finding does not name the check that missed it |
@@ -74,10 +75,11 @@ What the gate checks before it shows the proposal:
 | `test-guide` | the section `## Final` is missing or names another tree id (tier S: the file is missing) |
 | `readme` | the repo has a launcher and README.md does not hold its verify line (existing repo: a warning) |
 | `retro` | no `forgectl retro --scope finish` ran (tiers M and L) |
+| `ui-compare` | the feature has UI and the last compare run is not green for this code and all cells: `forgectl ui check --built --all --sabotage --base-url <loopback url>` |
 
 The line `base` is never red. A base that was not checked, or a branch that is behind, goes to "Not verified".
 
-Words for the report: say what was run and what was not. Never write "100%". "CI was not run before this push" is always in the list.
+Words for the report: say what was run and what was not. Never write "100%". The list always holds one line about CI: forge does not push, so CI was not run.
 <!-- forge:if tier=L -->
 Tier L: the report holds the fixed line "not verified together with the other features of the program".
 <!-- forge:end -->

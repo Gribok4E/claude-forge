@@ -10,6 +10,7 @@ const verify = require('../scripts/commands/verify');
 const gate = require('../scripts/gates/milestone');
 const evidence = require('../scripts/lib/evidence');
 const store = require('../scripts/lib/store');
+const taskloop = require('../scripts/lib/taskloop');
 
 const home = loop.isolateHome();
 const toys = [];
@@ -63,13 +64,21 @@ test('rework: stale evidence, withdrawn proposal, no reuse of the old record, th
   const after = ctxFor(toy.repo);
   assert.strictEqual(after.feature.control.gates.m1.proposed, null);
   assert.strictEqual(store.evidenceState(after, { milestone: 1 }), 'none');
-  assert.deepStrictEqual(gate.evidenceCheck(after, 1), { ok: false, lines: ['no green verify for the current code. Run: forgectl verify --milestone M1'] });
+  const noCommit = { ok: false, lines: ['rework 1 of M1: no commit since the feedback of the user ("step 4 of the guide shows the old total"). Fix it first. Run: forgectl next'] };
+  assert.deepStrictEqual(gate.evidenceCheck(after, 1), noCommit);
+  assert.deepStrictEqual(taskloop.nextStep(after), {
+    guide: 'milestone',
+    line: 'Rework 1 of M1: "step 4 of the guide shows the old total". Next: add a task card for the case of the user (below the marker of plan.md, milestone M1), then: forgectl task start <T>',
+  });
   assert.strictEqual(evidence.isStale(after, evidence.read(after, 'r-0001')), true);
   assert.match(fs.readFileSync(`${toy.top}/docs/toy/verify.md`, 'utf8'), /- rework of M1: 1/);
 
   const again = await runVerify(toy);
   assert.strictEqual(again.code, 0);
   assert.match(again.lines[0], /^M1 verify \(run r-0002\)/);
+  assert.deepStrictEqual(gate.evidenceCheck(ctxFor(toy.repo), 1), noCommit, 'a green verify with no change is no answer to the feedback');
+  toy.write('docs/toy/test-guide.md', 'the new total\n');
+  toy.commit('docs: the guide shows the new total');
   assert.strictEqual(gate.evidenceCheck(ctxFor(toy.repo), 1).ok, true);
 
   assert.strictEqual((await rework(toy, ['M1', '--reason', 'still the old total'])).lines[0].startsWith('M1 rework 2 recorded.'), true);

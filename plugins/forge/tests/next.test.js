@@ -137,7 +137,7 @@ test('next: the phase card: three head lines, then the guide after the filter', 
   assert.deepStrictEqual(r.lines, [
     'forge: inv-export | phase build, milestone 1 of 3 | tier M, standard',
     'code: open | evidence m1: none | hooks: alive',
-    'next (claude): forgectl next',
+    'next (claude): finish the open tasks, then forgectl verify --milestone',
     '# Build',
     'for all',
     'full only',
@@ -194,7 +194,7 @@ test('next: a damaged record prints the adopt line and exits 0', () => {
   assert.strictEqual(r.code, 0, r.err);
   assert.strictEqual(r.lines[0], 'forge: inv-export | record damaged | code locked');
   assert.match(r.lines[1], /^check: the record of "inv-export" is damaged/);
-  assert.deepStrictEqual(r.lines.slice(2), ['The user types: /forge:approve adopt', 'Stop here. Do not edit code.']);
+  assert.deepStrictEqual(r.lines.slice(2), ['The user types: /forge:approve adopt', 'First run: forgectl propose adopt inv-export', 'Stop here. Do not edit code.']);
 });
 
 test('next: limits are the first lines', () => {
@@ -238,8 +238,14 @@ test('next: a done feature gets the guide fix; a quick record gets the guide qui
   const done = forgectl(plugin, repo.top, ['next']);
   assert.strictEqual(done.code, 0, done.err);
   assert.strictEqual(done.lines[0], 'forge: inv-export | phase done | tier S, standard');
-  assert.deepStrictEqual(done.lines.slice(-2), ['# Fix', 'fix text']);
-  assert.ok(!done.lines.includes('# Small'));
+  assert.strictEqual(done.lines[2], 'next (claude): commit verify.md, then forgectl pr and forgectl pr --body');
+  assert.deepStrictEqual(done.lines.slice(3), ['Show the push command and the pull request text, each in one code block. Do not type the push command into the shell. Then stop.', 'The full step: forgectl guide finish, step 13.']);
+  store.append(ctx, 'pr.printed', { mode: 'command' });
+  touchAlive(repo);
+  const pushed = forgectl(plugin, repo.top, ['next']);
+  assert.strictEqual(pushed.lines[2], 'next (user): push and open the pull request');
+  assert.deepStrictEqual(pushed.lines.slice(-2), ['# Fix', 'fix text']);
+  assert.ok(!pushed.lines.includes('# Small'));
   const quick = newRepo();
   const quickCtx = armFixture(quick, { feature: 'tiny', kind: 'quick', ctx: { pluginRoot: plugin } });
   assert.deepStrictEqual(card.nextLines(quickCtx).slice(-2), ['# Quick', 'quick text']);

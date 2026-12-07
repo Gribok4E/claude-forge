@@ -617,7 +617,7 @@ async function runWith(ctx, argv, deps) {
   if (lints.failed.length > 0) {
     const log = writeLog(ctx, gate.name + '-lint', lints.log);
     const code = refuse(ctx, 'P06', `lint failed: ${lints.failed.join(', ')}. Fix and propose again. Log: ${log || '(not written)'}`);
-    if (!ctx.feature || !log) lints.lines.slice(0, MAX_LINT_LINES).forEach((line) => ctx.out.line('  ' + line));
+    if (!ctx.feature || !log || isAdopt) lints.lines.slice(0, MAX_LINT_LINES).forEach((line) => ctx.out.line('  ' + line));
     return code;
   }
 

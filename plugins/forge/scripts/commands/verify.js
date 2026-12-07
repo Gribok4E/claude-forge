@@ -11,6 +11,7 @@ const plandoc = require('../lib/plandoc');
 const steps = require('../lib/steps');
 const taskloop = require('../lib/taskloop');
 const verdict = require('../lib/verdict');
+const { ALWAYS_EXCLUDED } = require('../lib/treeid');
 
 const USAGE = 'forgectl verify --task <T> | --milestone <M> | --final | --canary | --status | --not-verified "<text>" [--ids <ID,...>]';
 const TASK = /^T-\d{3}$/;
@@ -21,6 +22,8 @@ const REFUSAL_CODES = new Set(['EREFUSED', 'ENOTASK', 'ENOPLAN', 'ECONTROL', 'ET
 const MAX_FAILED_SHOWN = 5;
 const MAX_NOT_VERIFIED_SHOWN = 12;
 const NAME_CHARS = 110;
+const LOCK_YOUNG_MS = 5000;
+const LOCK_GUARD_MS = 30000;
 
 function refusal(exit, text) {
   return Object.assign(new Error(text), { exit });
@@ -124,8 +127,13 @@ function underDocs(rel, docsRel) {
   return file === base || file.startsWith(base + '/');
 }
 
+function isAgentWorktree(rel) {
+  const file = String(rel).replace(/\\/g, '/').toLowerCase();
+  return ALWAYS_EXCLUDED.some((dir) => file === dir || file.startsWith(dir + '/'));
+}
+
 function dirtyCode(ctx) {
-  return git.statusPorcelain(ctx.repo.top).map((entry) => entry.path).filter((file) => !underDocs(file, ctx.feature.docsRel)).sort();
+  return git.statusPorcelain(ctx.repo.top).map((entry) => entry.path).filter((file) => !underDocs(file, ctx.feature.docsRel) && !isAgentWorktree(file)).sort();
 }
 
 function milestoneCount(ctx) {
@@ -189,7 +197,43 @@ function isRunning(pid) {
   }
 }
 
-/** Take the verify lock of the feature: -> release(). A lock of a dead process is taken over. Throws EREFUSED while another verify runs. */
+function ageMs(dir) {
+  try {
+    return Date.now() - fs.statSync(dir).mtimeMs;
+  } catch (err) {
+    return null;
+  }
+}
+
+/** The holder of the lock folder, or null when it is free to take over. A young folder without a pid file is a taker that has not written it yet. */
+function heldBy(dir, file) {
+  const holder = holderOf(file);
+  if (holder) return isRunning(holder.pid) ? holder : null;
+  const age = ageMs(dir);
+  return age !== null && age < LOCK_YOUNG_MS ? { pid: null, since: '' } : null;
+}
+
+/** Remove a lock nobody holds. Only one taker does it at a time (guard folder), and it checks the holder again inside the guard. */
+function breakLock(dir, file) {
+  const guard = dir + '.break';
+  try {
+    fs.mkdirSync(guard);
+  } catch (err) {
+    const age = ageMs(guard);
+    if (age !== null && age > LOCK_GUARD_MS) fs.rmSync(guard, { recursive: true, force: true, maxRetries: 3 });
+    return;
+  }
+  try {
+    if (!heldBy(dir, file)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  } finally {
+    fs.rmSync(guard, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+/**
+ * Take the verify lock of the feature: -> release(). A lock of a dead process is taken over. Throws EREFUSED while another verify runs.
+ * @remarks release() removes the folder only while this process is its holder.
+ */
 function takeLock(ctx) {
   const dir = path.join(ctx.feature.dir, 'verify.lock');
   const file = path.join(dir, 'pid');
@@ -198,15 +242,17 @@ function takeLock(ctx) {
     try {
       fs.mkdirSync(dir);
       fs.writeFileSync(file, `${process.pid} ${ctx.now().toISOString()}\n`);
-      return () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      return () => {
+        const holder = holderOf(file);
+        if (holder && holder.pid === process.pid) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      };
     } catch (err) {
       if (err.code !== 'EEXIST') throw err;
     }
-    const holder = holderOf(file);
-    if (holder && isRunning(holder.pid)) {
-      throw refuse(`verify is already running (pid ${holder.pid}, since ${holder.since.slice(11, 16) || '?'}). Wait for it.`);
-    }
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    const holder = heldBy(dir, file);
+    if (holder && holder.pid === null) throw refuse('verify is already running (it starts now). Wait for it.');
+    if (holder) throw refuse(`verify is already running (pid ${holder.pid}, since ${holder.since.slice(11, 16) || '?'}). Wait for it.`);
+    breakLock(dir, file);
   }
   throw refuse('verify is already running. Wait for it.');
 }
@@ -319,6 +365,17 @@ function recorded(ctx, record, extra) {
     data.reason = reasonCode(record, bad) || data.text;
   }
   ctx.append('verify.recorded', Object.assign(data, extra));
+}
+
+/** A run that stopped before its first command line has no log yet: the step lines become the log, so the printed path exists. */
+function keepLog(file, lines) {
+  if (fs.existsSync(file)) return;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, lines.join('\n') + '\n');
+  } catch (err) {
+    lines.push(`the log file was not written: ${cut(err.message, 120)}`);
+  }
 }
 
 function reuse(ctx, deps, want, label, lines) {
@@ -438,6 +495,7 @@ async function runScope(ctx, scope, wanted, deps) {
     const budget = budgetLine(ctx, contract, n);
     if (budget) lines.push(budget);
     writeVerifyMd(ctx, deps.modules, lines);
+    keepLog(run.logFile, lines);
     lines.push(`log: ${logPath(ctx, run.logFile)}`);
     return { code: record.status === 'green' ? 0 : 1, lines };
   } finally {

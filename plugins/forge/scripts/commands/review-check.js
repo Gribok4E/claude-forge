@@ -5,6 +5,8 @@ const findings = require('../lib/findings');
 const reviewpack = require('../lib/reviewpack');
 const causes = require('../lib/causes');
 const gitlib = require('../lib/git');
+const store = require('../lib/store');
+const attack = require('../lib/attack');
 
 const USAGE = 'forgectl review-check pack|add|verdict|close|round|list [arguments]';
 const SUBS = ['pack', 'add', 'verdict', 'close', 'round', 'list'];
@@ -253,6 +255,7 @@ function recordOne(ctx, item, source, lines, done) {
   if (result.known) {
     lines.push(`finding ${item.n}: same as ${result.duplicateOf} (still open). Not recorded again.`);
     done.count += 1;
+    done.known += 1;
     return;
   }
   if (result.duplicateOf) {
@@ -283,6 +286,35 @@ function addNext(ctx, started, added) {
   return `next: write the failing test for ${heavy.join(', ')} (forgectl task start <T>), fix, then forgectl review-check close <FD> --fixed <sha> --test <name>`;
 }
 
+function attackPhase(ctx) {
+  const phase = ctx.state().phase;
+  if (['discover', 'spec', 'ui'].includes(phase)) return 'spec';
+  if (['design', 'plan'].includes(phase)) return 'design';
+  return phase === 'build' && ctx.feature.control.tier !== 'S' ? 'milestone' : 'finish';
+}
+
+/**
+ * Records the attacker pass of one answer file as the event attack.passed and gives its line.
+ * <remarks>A finding that is new or still open counts as confirmed, so the pass is green only when none is open. No pass is recorded while an item was rejected or a run gave no result.</remarks>
+ */
+function attackPass(ctx, kept, done) {
+  const errors = kept.filter((item) => item.error !== undefined).length;
+  if (errors + done.rejected > 0) return { ok: false, line: `attack pass not recorded: ${done.rejected} rejected, ${errors} without a result. Repair the file and add it again.` };
+  const phase = attackPhase(ctx);
+  const last = store.lastEvent(ctx, 'attack.passed', (event) => event.data && event.data.phase === phase);
+  const round = last && last.data.ok === false ? attack.MAX_ROUNDS : 1;
+  const confirmed = done.added.length + done.known;
+  try {
+    attack.recordPass(ctx, { phase, round, proposed: kept.length, confirmed, rejected: kept.length - confirmed });
+  } catch (err) {
+    if (err.code !== 'EVALUE') throw err;
+    return { ok: false, line: `attack pass not recorded: ${err.message}` };
+  }
+  const head = `attack pass recorded: phase ${phase}, round ${round}, ${kept.length} proposed, ${confirmed} open`;
+  if (confirmed === 0) return { ok: true, line: `${head}: green for this code` };
+  return { ok: false, line: `${head}: not green. Close each finding, then add the file again for the fixed code.` };
+}
+
 function add(ctx, argv) {
   const { words, opts } = parse(argv, { source: 'value', from: 'value', file: 'value' });
   const file = words[0] || opts.from || opts.file;
@@ -296,7 +328,7 @@ function add(ctx, argv) {
   const deep = isDeep(data);
   const { kept, dropped } = deep ? { kept: numbered(ctx, data), dropped: 0 } : limit(numbered(ctx, data));
   const lines = [];
-  const done = { count: 0, rejected: 0, added: [] };
+  const done = { count: 0, rejected: 0, known: 0, added: [] };
   for (const item of kept) recordOne(ctx, item, source, lines, done);
   if (dropped > 0) lines.push(`dropped ${dropped} findings above the limit of ${LENS_LIMIT} per lens.`);
   let faults = [];
@@ -310,7 +342,9 @@ function add(ctx, argv) {
   lines.push(`recorded ${done.added.length} new findings, rejected ${done.rejected}${faults.length > 0 ? `, ${faults.length} practice rows to repair` : ''} (source ${source})`);
   lines.push(...done.added.slice(0, 12).map((item) => row(item.id, item.finding)));
   if (done.rejected + faults.length > 0) lines.push('rejected items: send them back to the same reviewer once. Do not repair them yourself.');
-  lines.push(addNext(ctx, started, done.added));
+  const pass = source === 'attack' ? attackPass(ctx, kept, done) : null;
+  if (pass) lines.push(pass.line);
+  lines.push(pass && pass.ok ? 'next: forgectl done' : addNext(ctx, started, done.added));
   ctx.out.lines(lines);
   return done.rejected + faults.length > 0 ? 1 : 0;
 }
@@ -379,6 +413,16 @@ function checkCause(ctx, code) {
   }
 }
 
+/** The next step after a close: the verify of the open round (milestone or final) is named only when its evidence is not fresh. */
+function closeNext(ctx, left) {
+  if (left > 0) return 'next: the next open finding (forgectl review-check list --open)';
+  const started = reviewpack.current(ctx);
+  const milestone = started && started.data.scope === 'milestone' && started.data.milestone ? started.data.milestone : null;
+  const verify = milestone ? `forgectl verify --milestone M${milestone}` : 'forgectl verify --final';
+  const fresh = started && store.evidenceState(ctx, milestone ? { milestone } : { final: true }) === 'fresh';
+  return fresh ? 'next: forgectl review-check round' : `next: ${verify}, then forgectl review-check round`;
+}
+
 function close(ctx, argv) {
   needFeature(ctx);
   const { words, opts } = parse(argv, {
@@ -399,7 +443,7 @@ function close(ctx, argv) {
   ctx.out.line(`${id} closed: ${c.end}.${waits}`);
   const left = findings.open(ctx).length;
   ctx.out.line(left > 0 ? `open blocker and major: ${left}` : 'no open blocker or major');
-  ctx.out.line(left > 0 ? 'next: the next open finding (forgectl review-check list --open)' : 'next: forgectl verify --final, then forgectl review-check round');
+  ctx.out.line(closeNext(ctx, left));
   return 0;
 }
 

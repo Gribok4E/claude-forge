@@ -162,6 +162,21 @@ test('idle-step: one step with zero yield, agents first; null when every step ha
   ];
   assert.strictEqual(I.idleStep(busy), null);
   fresh();
+  const milestone = [
+    ev('agent.started', { role: 'reviewer', phase: 'build' }), ev('agent.started', { role: 'reviewer', phase: 'build' }),
+    ev('finding.added', { id: 'FD-001', source: 'review', severity: 'major' }),
+    ev('finding.closed', { id: 'FD-001', end: 'fixed', commit: 'abc1234', test: 'export keeps the header' }),
+  ];
+  assert.strictEqual(I.idleStep(milestone), null, 'a finding that was fixed with a test is a valid finding, also with no verdict');
+  fresh();
+  const dropped = [
+    ev('agent.started', { role: 'reviewer', phase: 'build' }),
+    ev('finding.added', { id: 'FD-001', source: 'review', severity: 'major' }), ev('finding.closed', { id: 'FD-001', end: 'rejected', reason: 'not real' }),
+    ev('finding.added', { id: 'FD-002', source: 'review', severity: 'minor' }), ev('finding.closed', { id: 'FD-002', end: 'fixed', noTest: 'wording' }),
+    ev('finding.added', { id: 'FD-003', source: 'attack', severity: 'major' }), ev('finding.closed', { id: 'FD-003', end: 'fixed', test: 't' }),
+  ];
+  assert.deepStrictEqual(I.idleStep(dropped), { step: 'agent:reviewer@build', starts: 1, note: '1 start, 0 valid findings' });
+  fresh();
   const quiet = [
     ev('coldstart.run', { ok: true }), ev('coldstart.run', { ok: true }), ev('trace.run', { ok: true }),
     ev('agent.started', { role: 'builder', phase: 'build' }),

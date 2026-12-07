@@ -5,6 +5,7 @@ const { makeRepo } = require('../../helpers/repo');
 const { armFixture, approveFixture, ctxFor } = require('../../helpers/store');
 const findings = require('../../../scripts/lib/findings');
 const report = require('../../../scripts/lib/finalreport');
+const plandoc = require('../../../scripts/lib/plandoc');
 
 const DOCS = {
   'spec.md': '# Spec: refunds\n\n## Goals\n- R-001 A captured payment can be refunded.\n- AC-001.1 A refund above the paid amount is rejected.\n',
@@ -44,6 +45,29 @@ function fakes(state) {
   };
 }
 
+/** Stores the approved copy of the contract document, as the typed approval does. */
+function approvedCopy(ctx, tier) {
+  const [gate, name] = tier === 'S' ? ['spec', 'spec.md'] : ['plan', 'plan.md'];
+  const file = path.join(ctx.feature.paths.approved, gate, 'docs', 'pay', name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, fs.readFileSync(path.join(ctx.feature.docsAbs, name), 'utf8'));
+}
+
+/** Writes a finished green final evidence record for the tree: options { contract, run } replace the approved contract hash and the run id. */
+function finalRecord(ctx, tree, options) {
+  const o = options || {};
+  const run = o.run || 'r-0001';
+  const contract = o.contract !== undefined ? o.contract : plandoc.loadContract(ctx, { approved: true }).hash;
+  const record = {
+    run, kind: 'final', scope: 'final', milestone: null, task: null, status: 'green', finished: true, tree, treeEnd: tree, head: null,
+    contract, baseline: null, forge: ctx.version || null, clean: true, seq: 0, started: '2026-12-07T10:00:00.000Z', seconds: 1,
+    steps: [], ids: {}, flaky: [], tightened: [], notVerified: [],
+  };
+  fs.mkdirSync(ctx.feature.paths.evidence, { recursive: true });
+  fs.writeFileSync(path.join(ctx.feature.paths.evidence, `${run}.json`), JSON.stringify(record));
+  return record;
+}
+
 function clearFakes() {
   for (const key of Object.keys(report.deps)) delete report.deps[key];
 }
@@ -76,7 +100,11 @@ function makeFinishWorld(options) {
       approveFixture(ctx, 'm1', {}, { tree });
     }
   }
-  if (o.verify) ctx.append('verify.recorded', { scope: 'final', verdict: 'green', ok: true, tree, run: 'r-0001' });
+  if (o.gates) approvedCopy(ctx, o.tier);
+  if (o.verify) {
+    if (o.gates) finalRecord(ctx, tree);
+    ctx.append('verify.recorded', { scope: 'final', verdict: 'green', ok: true, tree, run: 'r-0001' });
+  }
   if (o.review) {
     ctx.append('review.started', { round: 1, scope: 'branch', milestone: null, fix: null, range: { from: 'a', to: 'b' }, tree, lenses: ['all'], max: 3 });
     const practices = findings.practiceIds(ctx).map((id) => ({ id, status: 'na', reason: 'not touched' }));
@@ -90,17 +118,17 @@ function makeFinishWorld(options) {
 
 /**
  * Appends the events that the real done list of area 05 and 09b reads as proof at the gate finish, for the given code tree.
- * options: { coldRecord } writes the cold start record file too (default true).
+ * options: { coldRecord } writes the cold start record file too (default true); { attack: false } leaves the attacker pass out.
  */
 function proveDone(ctx, tree, options) {
-  const o = Object.assign({ coldRecord: true }, options);
+  const o = Object.assign({ coldRecord: true, attack: true }, options);
   findings.recordRound(ctx, findings.roundState(ctx, { scope: 'branch' }));
   const events = [
     ['trace.run', { upTo: 'all' }], ['task.green', { task: 'T-001', verdict: 'pass' }], ['diffcheck.run', { scope: 'final', weakenedKeys: [] }],
     ['attack.passed', {}], ['rules.routes-checked', {}], ['targets.scanned', {}], ['sabotage.run', {}], ['coverage.run', {}],
     ['coldstart.run', { mode: 'full', result: 'green' }], ['signals.traced', {}], ['signals.observed', { leaks: 0 }],
   ];
-  for (const [type, data] of events) ctx.append(type, Object.assign({ ok: true, tree }, data));
+  for (const [type, data] of events) if (o.attack || type !== 'attack.passed') ctx.append(type, Object.assign({ ok: true, tree }, data));
   if (o.coldRecord) {
     const dir = path.join(ctx.feature.dir, 'evidence');
     fs.mkdirSync(dir, { recursive: true });
@@ -109,4 +137,4 @@ function proveDone(ctx, tree, options) {
   ctx.reload();
 }
 
-module.exports = { makeFinishWorld, clearFakes, finding, guideText, proveDone, DOCS };
+module.exports = { makeFinishWorld, clearFakes, finding, guideText, proveDone, approvedCopy, finalRecord, DOCS };

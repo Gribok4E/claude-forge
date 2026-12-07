@@ -1,6 +1,6 @@
 Used by: phase build, the milestone start and the task loop
 Reads: the task cards of `plan.md` (tier S: the part "Plan" of `spec.md`), the held tests, the lessons that `forgectl task start` prints
-Exit: forgectl guide milestone
+Exit: forgectl guide milestone (tier S: forgectl guide finish)
 
 Code is written only inside a task. Every task ends with one commit, and every commit is green. Agents start only with a brief from `forgectl brief`.
 
@@ -10,6 +10,7 @@ Code is written only inside a task. Every task ends with one commit, and every c
 3. Run `forgectl brief test-author --part <M>`. Start `forge:test-author` with the two lines it prints (`brief:` and `base:`).
    - Standard depth: one author. Deep: one author per test level, in parallel.
    - When it returns: `forgectl task hold <M> --from <worktreePath>`.
+   - A card of the milestone is a stub: write the full cards first (`templates/task-card.md`). The author needs the `files` and `tests` lines.
    - On a refusal send the exact message back to the author. At most 2 rounds, then ask the user.
    - A question of the author about a missing value goes to the user. Never choose the value yourself.
 <!-- forge:end -->
@@ -17,14 +18,21 @@ Code is written only inside a task. Every task ends with one commit, and every c
    1. `forgectl task start <T>`. Read the card lines and the lessons it prints.
    2. Write the missing tests (unit level). Each test name carries its ID, for example `AC-012.3 rejects a negative amount`.
    3. `forgectl task red <T>`. It needs a result file and a failing test for every ID of the card. It freezes the test files.
+      A task that was done before and starts again (after `/forge:change` or a rework) needs a failing test only for the IDs that are new or changed. `forgectl task start` prints them.
    4. Write the code. Stay inside the `files` of the card.
    5. `forgectl task green <T>`. On the second failed run read `forgectl guide debug`. On `STOP` stop and ask the user.
-   6. Commit: one commit, the subject starts with the task ID, in the message format of the repo. Stage explicit paths.
+   6. Commit: one commit, the subject starts with the task ID, in the message format of the repo. Stage explicit paths. Then `forgectl next`.
 5. A frozen test looks wrong: do not edit it. Compare it with the spec.
    - The spec supports you: `forgectl task reopen-test <file> --reason "<why>"`. It is listed at the gate. The third one in a milestone needs a decision of the user.
    - The spec is unclear: ask the user.
+<!-- forge:if tier=M,L -->
 6. A needed file is outside the card: add the path to the card in `plan.md`, below the line `<!-- forge:tasks -->`. Then run green again. Never edit the part above that line.
 7. Three failed runs: the user decides. Write the answer as `D-nnn` into `decisions.md`, then `forgectl task retry <T> --decision D-nnn`.
+<!-- forge:end -->
+<!-- forge:if tier=S -->
+6. A needed file is outside the card: remove the change. If the file is really needed, the user types `/forge:change`. The plan part of `spec.md` is approved: do not edit it.
+7. Three failed runs: the user decides. Write the answer as `D-nnn` into the part "Decisions" of `spec.md`, then `forgectl task retry <T> --decision D-nnn`.
+<!-- forge:end -->
 <!-- forge:if tier=M,L -->
 8. All tasks of the milestone are done: `forgectl guide milestone`.
 <!-- forge:end -->
@@ -35,7 +43,10 @@ Code is written only inside a task. Every task ends with one commit, and every c
 What the commands refuse, and what to do:
 - `uncommitted code`: commit the green task first. Forge accepts a commit only when it holds the code that was green.
 - `the commit of <T> does not hold the code that was green`: run `forgectl task green <T>` again, then commit only that code.
-- `files outside the card`: remove the change, or add the path to the card (step 6).
+- `files outside the card`: remove the change, or follow step 6.
+<!-- forge:if tier=M,L -->
+- `held test would overwrite <file>`: the test file changed after the test author ran. Run the test author again (step 3).
+<!-- forge:end -->
 - `the code changed during the run`: stop every tool that writes files, then run green again.
 - `mixed`: a test failed and passes now with no code change. Run green once more. The test is then listed as flaky at the gate.
 - `error`: the command did not start or ran too long. It does not count as a failed run. Twice in a row: `/forge:doctor`, and tell the user.
@@ -43,6 +54,10 @@ What the commands refuse, and what to do:
 
 Cases:
 - An enabling task (a card with `enabling: T-nnn` and no `covers`) needs no red record: start, code, green, commit.
+- A review finding "missing test" on code that works: the new test cannot fail first. Write its card with `enabling: T-nnn` (the task that built the code) and no `covers`. It is listed at the gate as a task without a red proof.
+<!-- forge:if tier=M,L -->
+- The test author may extend a test file that exists at the base commit. `forgectl task start` then replaces the file with the held version.
+<!-- forge:end -->
 - A new test needs a stub to build: the stub is code, not a test file. It must be inside the `files` of the card.
 <!-- forge:if repo=existing -->
 - Existing repo: tests that failed at the baseline do not count. With a baseline of level `none` (the user chose "no tests") every task is an enabling task, and every summary starts with `No automated tests in this repo.`

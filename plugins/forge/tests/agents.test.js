@@ -95,11 +95,15 @@ test('body rules: word budget, Output block, Questions rule, wt sync for isolate
   assert.ok(read('ui-reviewer').includes('the mode (review, rank, walk, refute, compare, final or rtl)'));
   assert.ok(read('ui-reviewer').includes('- Mode final: write no file. Your answer is one JSON block.'));
   for (const name of ['designer', 'ui-reviewer']) assert.ok(read(name).includes('- The caller gives an answer form: fill it too.'), name);
-  assert.deepStrictEqual(require('../scripts/briefs/ui-reviewer.js').MODES, ['review', 'rank', 'walk', 'refute', 'compare', 'final']);
   const uiBrief = require('../scripts/briefs/ui-reviewer.js');
+  assert.deepStrictEqual(uiBrief.MODES.concat(uiBrief.DEEP_MODES || []), ['review', 'rank', 'walk', 'refute', 'compare', 'final', 'rtl']);
   const named = /the mode \(([^)]*)\)/.exec(read('ui-reviewer'))[1].split(/, | or /);
   assert.deepStrictEqual(named, uiBrief.MODES.concat(uiBrief.DEEP_MODES || []), 'the agent text names every mode of the brief module');
   assert.ok(read('attacker').includes('You have no shell and no network.'));
+  const attackModes = require('../scripts/briefs/attacker.js').MODES;
+  for (const mode of attackModes) assert.match(read('attacker'), new RegExp(`^\\s*(\\d+\\. )?Mode ${mode}: `, 'm'), `the attacker text has steps for mode ${mode}`);
+  assert.ok(read('attacker').includes('Mode paper: read code and the domain file only; cite `path:line`; write nothing.'));
+  assert.ok(read('attacker').includes('\nMode spec, design or paper, at most 15 rows:\n'));
 });
 
 test('sabotage: a reviewer with Edit, and a builder with the old CLI name and no Questions rule, are caught', () => {

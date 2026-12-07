@@ -4,8 +4,8 @@ Exit: forgectl next
 
 Before the gate `plan` the UI exists only as documents in `docs/<feature>/ui/` (HTML, CSS, JSON). No product code, no install, no app start. Forge never says a design is good: scripts prove "no known defect", the user judges taste.
 
-Print this step line at every stop. Take the numbers from `forgectl status`. With no measured value write `no measured time yet`.
-`UI track: step <n> of 5 (sitting <k>), round <r>. Round <r-1> took <m> min and <a> agent starts. Next: <what>.`
+Print this step line at every stop. Take the round, the time and the agent starts from the last line `measured:` that `forgectl ui page` printed. With no such line write `no measured time yet`.
+`UI track: step <n> of 5 (sitting <k>), round <r>. Round <measured round> took <m> min and <a> agent starts. Next: <what>.`
 
 Start every agent with `forgectl brief <role> --mode <mode> [--part <x>]` and the one-line prompt `brief: <path>`. Never add text to that prompt.
 

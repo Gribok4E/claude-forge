@@ -229,7 +229,7 @@ test('R7: a damaged record refuses every command but status, next, note, doctor,
   touchAlive(repo);
   const r = forgectl(repo.top, ['echo', 'hi']);
   assert.strictEqual(r.code, 1);
-  assert.match(r.err, /^forgectl: the record of "inv-export" is damaged \(.+\)\. Code stays locked\. The user types: \/forge:approve adopt\n$/);
+  assert.match(r.err, /^forgectl: the record of "inv-export" is damaged \(.+\)\. Code stays locked\. Run: forgectl propose adopt [a-z-]+\. Then the user types: \/forge:approve adopt\n$/);
   assert.strictEqual(r.out, '');
   const status = forgectl(repo.top, ['status']);
   assert.strictEqual(status.code, 1);
@@ -240,6 +240,23 @@ test('R7: a damaged record refuses every command but status, next, note, doctor,
   assert.strictEqual(note.code, 0, note.err);
 });
 
+test('R7: propose adopt is the way out of a damaged record, so it runs; any other propose is refused', () => {
+  const propose = "module.exports = { name: 'propose', summary: 'Planted', usage: 'forgectl propose <gate>', needs: { repo: true, feature: false, alive: 'armed' }, run(ctx, argv) { ctx.out.line('propose ran ' + argv.join(' ')); return 0; } };";
+  const copy = makePlugin('plugin with propose');
+  fs.writeFileSync(path.join(copy, 'scripts', 'commands', 'propose.js'), "'use strict';\n" + propose + '\n');
+  const { repo, ctx } = armed({ feature: 'inv-export' });
+  fs.writeFileSync(ctx.feature.paths.ledger, 'garbage line\n' + fs.readFileSync(ctx.feature.paths.ledger, 'utf8'));
+  touchAlive(repo);
+  const adopt = forgectl(repo.top, ['propose', 'adopt', 'inv-export'], { plugin: copy });
+  assert.strictEqual(adopt.code, 0, adopt.err);
+  assert.match(adopt.out, /^check: the record of "inv-export" is damaged .+\npropose ran adopt inv-export\n$/);
+  touchAlive(repo);
+  const spec = forgectl(repo.top, ['propose', 'spec'], { plugin: copy });
+  assert.strictEqual(spec.code, 1);
+  assert.match(spec.err, /^forgectl: the record of "inv-export" is damaged/);
+  assert.strictEqual(spec.out, '');
+});
+
 test('R7: a registry record without a ledger is damaged, not free', () => {
   const { repo, ctx } = armed({ feature: 'lost' });
   fs.rmSync(ctx.feature.paths.ledger);
@@ -247,7 +264,7 @@ test('R7: a registry record without a ledger is damaged, not free', () => {
   touchAlive(repo);
   const r = forgectl(repo.top, ['echo', 'hi']);
   assert.strictEqual(r.code, 1);
-  assert.match(r.err, /^forgectl: the record of "lost" is damaged \(.+\)\. Code stays locked\. The user types: \/forge:approve adopt\n$/);
+  assert.match(r.err, /^forgectl: the record of "lost" is damaged \(.+\)\. Code stays locked\. Run: forgectl propose adopt [a-z-]+\. Then the user types: \/forge:approve adopt\n$/);
 });
 
 test('R8: an uncaught error prints one line and puts the stack into a log file', () => {

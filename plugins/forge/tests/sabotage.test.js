@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { isolateGit } = require('./helpers/store');
+const { isolateGit, approveFixture } = require('./helpers/store');
 const { lib } = require('./fixtures/09b/g2-helper');
 
 const sabotage = lib('sabotage');
@@ -243,6 +243,61 @@ test('sabotage: git-ignored folders of the recipe are linked into the worktree a
   assert.strictEqual(result.control.state, 'green', 'the suite needs the linked folder');
   assert.strictEqual(result.ok, true);
   assert.strictEqual(w.repo.read('deps/lib.js'), 'module.exports = 1;\n');
+});
+
+function toFinish(w) {
+  approveFixture(w.ctx, 'm1', {});
+  approveFixture(w.ctx, 'm2', {});
+  w.ctx.reload();
+  assert.deepStrictEqual([w.ctx.state().phase, w.ctx.state().milestone], ['finish', null]);
+}
+
+test('sabotage: phase finish with no code change renews the proof for the new code tree with no fault file', async () => {
+  const w = world();
+  toFinish(w);
+  w.repo.write('README.md', '# app\n\n    node run-tests.js\n');
+  w.repo.commit('docs: readme');
+  w.ctx.reload();
+  const plan = sabotage.plan(w.ctx);
+  assert.deepStrictEqual([plan.milestone, plan.logic, plan.guards, plan.files, plan.reason], ['finish', 0, [], [], undefined]);
+  assert.deepStrictEqual(sabotage.planLines(plan), [
+    'sabotage plan finish: 0 faults (no code file changed since the last milestone gate). Start no saboteur.',
+    'record the proof for this code tree: forgectl sabotage run',
+  ]);
+  assert.strictEqual(await command.run(w.ctx, ['run']), 0);
+  const event = store.lastEvent(w.ctx, 'sabotage.run').data;
+  assert.deepStrictEqual([event.milestone, event.ok, event.planned, event.control, event.tree], ['finish', true, 0, 'green', w.ctx.live.tree()]);
+  w.ctx.out.finish();
+  assert.match(w.text(), /^sabotage finish: control green \(4 tests, .*\)\. 0 faults: 0 killed: PASS$/m);
+});
+
+test('sabotage: phase finish asks for faults only in the code changed after the last milestone gate', async () => {
+  const w = world({ audit: true });
+  toFinish(w);
+  w.repo.write('src/audit.js', "'use strict';\nfunction sign(x) {\n  return x > 0 ? 'plus' : 'minus';\n}\nmodule.exports = { sign, name: 'audit' };\n");
+  w.repo.commit('fix: a finish task');
+  w.ctx.reload();
+  const plan = sabotage.plan(w.ctx);
+  assert.deepStrictEqual([plan.milestone, plan.logic, plan.files.map((f) => f.file)], ['finish', 2, ['src/audit.js']]);
+  await assert.rejects(async () => command.run(w.ctx, ['run']), (err) => err.exit === 2 && /usage/.test(err.message), 'faults are due: a fault file is needed');
+  await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO] }), 'EFAULT', /F1/);
+  const result = await sabotage.run(w.ctx, { faults: [ZERO, SIGN] });
+  assert.deepStrictEqual([result.milestone, result.ok, result.faults.map((f) => f.verdict)], ['finish', true, ['killed', 'killed']]);
+  assert.ok(sabotage.mdSection(w.ctx).some((line) => line.startsWith('| finish | F2 | logic |')));
+});
+
+test('sabotage: a milestone with no changed code file records the proof with no fault file; tier S still refuses', async () => {
+  const w = world();
+  w.ctx.append('task.started', { task: 'T-001', milestone: 1, enabling: false, checkout: 'main' });
+  w.repo.write('notes.txt', 'no code\n');
+  w.repo.commit('chore: notes');
+  w.ctx.reload();
+  assert.match(sabotage.planLines(sabotage.plan(w.ctx))[0], /^sabotage plan M1: 0 faults \(no code file changed since the start of the milestone\)\. Start no saboteur\.$/);
+  assert.strictEqual(await command.run(w.ctx, ['run']), 0);
+  assert.deepStrictEqual([store.lastEvent(w.ctx, 'sabotage.run').data.ok, store.lastEvent(w.ctx, 'sabotage.run').data.planned], [true, 0]);
+  const small = world({ tier: 'S' });
+  await assert.rejects(async () => command.run(small.ctx, ['run']), (err) => err.exit === 1 && /^sabotage: no open milestone\.$/.test(err.message));
+  assert.strictEqual(sabotage.planLines(sabotage.plan(small.ctx))[0], 'sabotage plan -: 0 faults (no open milestone). Nothing is due.');
 });
 
 test('sabotage command: plan, run, usage, and the fault file', async () => {

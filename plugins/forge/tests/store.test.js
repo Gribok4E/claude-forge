@@ -271,7 +271,7 @@ test('computed, lockState and evidenceState follow the documents and the code tr
   const tree = ctx.live.tree();
   store.append(ctx, 'verify.recorded', { scope: 'final', verdict: 'green', tree, counts: { total: 3 }, log: 'logs/v.log' });
   store.append(ctx, 'verify.recorded', { scope: 'task', task: 'T-001', verdict: 'red', tree });
-  assert.deepStrictEqual([store.computed(ctx).phase, store.computed(ctx).evidence, store.computed(ctx).next.cmd], ['finish', 'fresh', 'forgectl propose finish']);
+  assert.deepStrictEqual([store.computed(ctx).phase, store.computed(ctx).evidence, store.computed(ctx).next.cmd], ['finish', 'fresh', 'forgectl done; when it prints READY: forgectl propose finish']);
   assert.strictEqual(store.evidenceState(ctx, { final: true }), 'fresh');
   assert.strictEqual(store.evidenceState(ctx, { task: 'T-001' }), 'red');
   assert.strictEqual(store.evidenceState(ctx, { milestone: 1 }), 'none');

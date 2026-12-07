@@ -206,3 +206,16 @@ test('ctx.env is the env object; gate and gateArgs start empty; the sessionId op
   assert.deepStrictEqual(plain.gateArgs, [], 'each ctx has its own list');
   assert.strictEqual(createCtx({ cwd: repo.top, stream: collector().stream }).env, process.env);
 });
+
+test('out.long and out.longLines print a line over 240 characters whole and count for the line limit', () => {
+  const repo = newRepo();
+  const seen = collector();
+  const ctx = helper.ctxFor(repo, { stream: seen.stream, maxLines: 4 });
+  ctx.out.long('y'.repeat(300));
+  ctx.out.longLines(['z'.repeat(250) + '\nsecond', 'third', 'fourth', 'fifth']);
+  ctx.out.line('x'.repeat(300));
+  const result = ctx.out.finish();
+  assert.deepStrictEqual(seen.lines.slice(0, 3), ['y'.repeat(300) + '\n', 'z'.repeat(250) + '\n', 'second\n']);
+  assert.strictEqual(result.printed, 4);
+  assert.strictEqual(result.total, 7);
+});

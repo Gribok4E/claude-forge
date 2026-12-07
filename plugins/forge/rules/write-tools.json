@@ -17,7 +17,7 @@
     { "suffix": "move_file", "class": "write" },
     { "suffix": "delete_file", "class": "write" },
     { "suffix": "create_or_update_file", "class": "remote" },
-    { "suffix": "push_files", "class": "remote" },
+    { "suffix": "push_files", "class": "remote", "decision": "deny" },
     { "suffix": "execute_terminal_command", "class": "shell" }
   ]
 }

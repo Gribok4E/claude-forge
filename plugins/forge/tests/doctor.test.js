@@ -40,7 +40,7 @@ function setup(names, options) {
 
 test('module shape', () => {
   assert.strictEqual(doctor.name, 'doctor');
-  assert.strictEqual(doctor.usage, 'forgectl doctor [--quick] [--report] [--json]');
+  assert.strictEqual(doctor.usage, 'forgectl doctor [--quick] [--report] [--json] [--repair]');
   assert.deepStrictEqual(doctor.needs, { repo: false, feature: false, alive: 'never' });
   assert.strictEqual(doctor.TIMEOUT_MS, 5000);
   assert.strictEqual(entry.name, 'doctor');
@@ -66,6 +66,7 @@ test('output: fail first, then warn, then one ok line and the counts; exit 1', a
       'warn b-warn: look at this',
       '  fix: do that',
       'ok   2 checks: a-ok, h-ok',
+    'allow rule to add: Bash(forgectl *)',
       'doctor: 5 fail, 1 warn, 2 ok',
     ]);
   } finally {
@@ -91,7 +92,8 @@ test('exit 0 when no check fails; a warn does not fail', async () => {
   try {
     const r = await call([]);
     assert.strictEqual(r.code, 0);
-    assert.deepStrictEqual(r.lines, ['warn b-warn: look at this', '  fix: do that', 'ok   2 checks: a-ok, h-ok', 'doctor: 0 fail, 1 warn, 2 ok']);
+    assert.deepStrictEqual(r.lines, ['warn b-warn: look at this', '  fix: do that', 'ok   2 checks: a-ok, h-ok',
+    'allow rule to add: Bash(forgectl *)', 'doctor: 0 fail, 1 warn, 2 ok']);
   } finally {
     repo.cleanup();
   }
@@ -101,7 +103,7 @@ test('--quick runs only the checks with quick: true', async () => {
   const { repo, call } = setup(['a-ok', 'b-warn', 'c-fail', 'd-throws', 'h-ok']);
   try {
     const r = await call(['--quick']);
-    assert.deepStrictEqual(r.lines, ['FAIL c-fail: it is broken', '  fix: repair it', 'ok   1 check: a-ok', 'doctor: 1 fail, 0 warn, 1 ok']);
+    assert.deepStrictEqual(r.lines, ['FAIL c-fail: it is broken', '  fix: repair it', 'ok   1 check: a-ok', 'allow rule to add: Bash(forgectl *)', 'doctor: 1 fail, 0 warn, 1 ok']);
   } finally {
     repo.cleanup();
   }
@@ -177,7 +179,7 @@ test('an unknown flag is a usage error', async () => {
   try {
     const r = await call(['--fast']);
     assert.strictEqual(r.code, 2);
-    assert.strictEqual(r.err, 'forgectl doctor: usage: forgectl doctor [--quick] [--report] [--json]\n');
+    assert.strictEqual(r.err, 'forgectl doctor: usage: forgectl doctor [--quick] [--report] [--json] [--repair]\n');
     assert.strictEqual(r.out, '');
   } finally {
     repo.cleanup();
@@ -206,6 +208,60 @@ test('the real quick checks run in an armed repo and through the entry module; -
   } finally {
     if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = before;
+    repo.cleanup();
+  }
+});
+
+test('the allow rule Bash(forgectl *) is printed by the command in every text form while selfApprove is off', () => {
+  const { spawnSync } = require('node:child_process');
+  const repo = makeRepo({ files: { 'src/app.js': 'x\n' } });
+  try {
+    const env = {};
+    for (const key of Object.keys(process.env)) {
+      if (!/^(GIT_|CLAUDE_|FORGE_)/i.test(key)) env[key] = process.env[key];
+    }
+    Object.assign(env, { HOME: repo.root, USERPROFILE: repo.root, CLAUDE_CONFIG_DIR: path.join(repo.root, 'claude'), GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' });
+    const cli = path.join(__dirname, '..', 'scripts', 'cli.js');
+    const run = (args) => spawnSync(process.execPath, [cli, ...args], { cwd: repo.top, env, encoding: 'utf8', timeout: 120000 }).stdout;
+    const count = (text) => text.split('\n').filter((line) => line.includes('Bash(forgectl *)')).length;
+    assert.strictEqual(count(run(['doctor', '--quick'])), 1);
+    assert.strictEqual(count(run(['entry', 'doctor', '--session', 's1', '--quick'])), 1);
+    assert.ok(count(run(['doctor', '--quick', '--report'])) >= 1);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test('the allow rule line is not printed when selfApprove is on', async () => {
+  const { repo, ctx, call } = setup(['a-ok']);
+  try {
+    ctx.config = Object.assign({}, ctx.config, { selfApprove: true });
+    assert.deepStrictEqual((await call([])).lines, ['ok   1 check: a-ok', 'doctor: 0 fail, 0 warn, 1 ok']);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test('--repair rebuilds a damaged registry.json from the ledgers and says so; a good registry is not changed', async () => {
+  const { repo, ctx, call } = setup(['a-ok'], { arm: true });
+  try {
+    const file = path.join(ctx.controlRoot, 'registry.json');
+    const good = fs.readFileSync(file, 'utf8');
+    const same = await call(['--repair']);
+    assert.strictEqual(same.lines[0], 'repair: registry.json reads without damage. Nothing was changed.');
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), good);
+    fs.writeFileSync(file, good.slice(0, 20));
+    ctx.reload();
+    assert.ok(ctx.lookup.error);
+    assert.strictEqual(ctx.feature, null);
+    const fixed = await call(['--repair']);
+    const lines = fixed.lines.slice(same.lines.length);
+    assert.strictEqual(lines[0], `repair: registry.json was rebuilt from the ledgers: ${ctx.branch} -> inv-export`);
+    assert.match(lines[1], /^repair: the damaged file is kept: .+registry\.damaged-\d+\.json$/);
+    assert.strictEqual(ctx.lookup.error, undefined);
+    assert.strictEqual(ctx.feature.name, 'inv-export');
+    assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).branches[ctx.branch].feature, 'inv-export');
+  } finally {
     repo.cleanup();
   }
 });

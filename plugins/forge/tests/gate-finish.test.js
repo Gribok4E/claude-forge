@@ -2,13 +2,14 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const path = require('node:path');
 const { isolateGit } = require('./helpers/store');
 const store = require('../scripts/lib/store');
 const report = require('../scripts/lib/finalreport');
 const propose = require('../scripts/commands/propose');
 const approve = require('../scripts/typed/approve');
 const gate = require('../scripts/gates/finish');
-const { makeFinishWorld, clearFakes, finding, guideText, proveDone } = require('./fixtures/07-finish-review-git-cleanup/finish-world');
+const { makeFinishWorld, clearFakes, finding, guideText, proveDone, finalRecord } = require('./fixtures/07-finish-review-git-cleanup/finish-world');
 
 isolateGit();
 
@@ -40,13 +41,13 @@ test('gate finish: the module has the gate shape and names the documents', () =>
     { path: 'docs/pay/test-guide.md' }, { path: 'docs/pay/decisions.md' },
   ]);
   assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name),
-    ['change', 'done', 'review', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'readme', 'retro', 'base']);
+    ['change', 'done', 'evidence', 'review', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'readme', 'retro', 'base']);
 });
 
 test('gate finish: tier S has two documents and no readme or retro lint', () => {
   const w = world({ tier: 'S' });
   assert.deepStrictEqual(gate.documents(w.ctx), [{ path: 'docs/pay/spec.md' }, { path: 'docs/pay/test-guide.md' }]);
-  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'done', 'review', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'base']);
+  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'done', 'evidence', 'review', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'base']);
 });
 
 test('gate finish: the full fixture is green in every lint and can be approved', async () => {
@@ -214,6 +215,45 @@ test('gate finish: canApprove is false without a green final verify and after a 
   assert.match(after.reason, /^no green final verify for the current code/);
 });
 
+test('gate finish: a green final verify of another contract hash is no proof', async () => {
+  const w = world();
+  assert.strictEqual(report.finalEvidence(w.ctx), 'fresh');
+  finalRecord(w.ctx, w.tree, { contract: 'sha256:' + 'a'.repeat(64) });
+  assert.strictEqual(store.evidenceState(w.ctx, { final: true }), 'fresh');
+  assert.strictEqual(report.finalEvidence(w.ctx), 'other-contract');
+  const can = gate.canApprove(w.ctx);
+  assert.strictEqual(can.ok, false);
+  assert.strictEqual(can.reason, report.OTHER_CONTRACT);
+  assert.deepStrictEqual((await runLints(w.ctx)).evidence, { ok: false, lines: ['evidence: the green final verify is for another approved plan or baseline. Run forgectl verify --final'] });
+  const summary = report.summary(w.ctx);
+  assert.strictEqual(summary.what[0], 'Ready for a pull request: no');
+  assert.ok(summary.extra.includes('Final verify: stale: the approved plan or the baseline changed after the last green run'));
+
+  finalRecord(w.ctx, w.tree);
+  assert.strictEqual(report.finalEvidence(w.ctx), 'fresh');
+  require('../scripts/lib/baseline').write(w.ctx, { tests: [] });
+  assert.strictEqual(report.finalEvidence(w.ctx), 'other-contract', 'a baseline that is newer than the run');
+});
+
+test('gate finish: a feature with UI needs a parity record of all cells', async () => {
+  const plain = world();
+  assert.ok(!gate.lints(plain.ctx).some((lint) => lint.name === 'ui-compare'));
+  const w = world();
+  w.ctx.feature.control.ui = true;
+  assert.ok(gate.lints(w.ctx).some((lint) => lint.name === 'ui-compare'));
+  const none = (await runLints(w.ctx))['ui-compare'];
+  assert.strictEqual(none.ok, false);
+  assert.match(none.lines[0], /^UI compare: no record for this feature\. Run: .*--built --all --sabotage/);
+  const file = path.join(w.ctx.feature.paths.evidence, 'parity-0001.json');
+  const record = { v: 1, t: '2026-12-07T10:00:00.000Z', milestone: null, tree: w.tree, verdict: 'green', all: false, cells: 2, groups: [] };
+  fs.writeFileSync(file, JSON.stringify(record));
+  const part = (await runLints(w.ctx))['ui-compare'];
+  assert.strictEqual(part.ok, false);
+  assert.match(part.lines[0], /^UI compare: the last record does not cover all cells\./);
+  fs.writeFileSync(file, JSON.stringify(Object.assign(record, { all: true })));
+  assert.strictEqual((await runLints(w.ctx))['ui-compare'].ok, true);
+});
+
 test('gate finish: onApproved closes an open fix and shrinks the feature', () => {
   const w = world();
   w.ctx.append('fix.opened', { n: 2, kind: 'ci', ref: null, tree: w.tree });
@@ -287,4 +327,35 @@ test('gate finish: tier M with the real modules: every lint is green; the cold s
   const summary = report.summary(ctx);
   assert.strictEqual(summary.what[0], 'Ready for a pull request: yes');
   assert.ok(summary.notVerified.every((line) => !/forge stage \d/.test(line)), summary.notVerified.join('\n'));
+});
+
+test('gate finish: tier M with the real modules: the attacker pass comes from review-check add --source attack', async () => {
+  clearFakes();
+  const w = world({ real: true });
+  proveDone(w.ctx, w.tree, { attack: false });
+  const before = (await runLints(w.fresh())).done;
+  assert.deepStrictEqual(before.lines, ['done: open: attacker no attack.passed', 'Run forgectl done for the list.']);
+  const file = path.join(w.repo.root, 'attack.json');
+  fs.writeFileSync(file, JSON.stringify({ findings: [] }));
+  const lines = [];
+  const cli = w.fresh({ origin: 'cli', command: 'review-check', stream: { write(text) { lines.push(String(text)); return true; } } });
+  const code = await require('../scripts/commands/review-check').run(cli, ['add', file, '--source', 'attack']);
+  cli.out.finish();
+  assert.strictEqual(code, 0, lines.join(''));
+  assert.match(lines.join(''), /attack pass recorded: phase finish, round 1, 0 proposed, 0 open: green for this code/);
+  const ctx = w.fresh();
+  assert.deepStrictEqual((await runLints(ctx)).done, OK);
+  assert.deepStrictEqual(gate.canApprove(ctx), { ok: true, reason: '' });
+});
+
+test('guide finish: the tier S path writes test-guide.md from the template, and the lint table names every red lint', () => {
+  const text = fs.readFileSync(path.join(__dirname, '..', 'guides', 'finish.md'), 'utf8');
+  const small = text.split('<!-- forge:if tier=S -->').slice(1).map((part) => part.split('<!-- forge:end -->')[0]).find((part) => /^7\. /m.test(part));
+  assert.ok(small, 'step 7 of tier S');
+  assert.match(small, /^7\. Write `test-guide\.md` .*`templates\/test-guide\.md`.*`## Final`.*tree id/m);
+  const w = world();
+  w.ctx.feature.control.ui = true;
+  for (const lint of gate.lints(w.ctx)) {
+    if (!['change', 'base'].includes(lint.name)) assert.ok(text.includes(`| \`${lint.name}\` |`), `lint ${lint.name} is in the table`);
+  }
 });

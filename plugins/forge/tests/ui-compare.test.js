@@ -132,12 +132,20 @@ test('ui-compare: parity state is none, green, red, and stale for another tree; 
   record(ctx, { groups: [{ level: 'style', component: 'table', property: 'padding-left', delta: '+4px', cells: 30, accepted: 'DV-01' }] });
   assert.strictEqual(compare.parityState(ctx, { milestone: 2 }), 'green');
   assert.strictEqual(compare.parityState(ctx, { milestone: 3 }), 'none');
-  assert.deepStrictEqual(compare.milestoneLint(ctx), { ok: true, lines: ['UI compare: 3 built cell(s) equal the approved cells (Chrome 158)', 'UI deviation DV-01: table padding-left +4px (30 cell(s))'] });
+  assert.deepStrictEqual(compare.milestoneLint(ctx), { ok: true, lines: ['UI compare: 3 built cell(s) equal the approved cells (Chrome 158)', 'UI deviation DV-01: table padding-left +4px (30 cell(s))'], notVerified: compare.PRODUCT_NOT_BUILT });
+  record(ctx, { mustLook: ['SC-001', 'SC-002'], notRun: ['pixels: no compare for 1 view(s): SC-003@1280: the browser gave no picture'] });
+  const flagged = compare.milestoneLint(ctx);
+  assert.strictEqual(flagged.lines[1], 'UI pixels: the picture of 2 built cell(s) differs from the approved picture. Look at them: forgectl ui page --built');
+  assert.strictEqual(flagged.notVerified[1], 'UI compare: pixels: no compare for 1 view(s): SC-003@1280: the browser gave no picture');
+  record(ctx, { groups: [{ level: 'style', component: 'table', property: 'padding-left', delta: '+4px', cells: 30, accepted: 'DV-01' }] });
   ctx.gate = { name: 'finish', kind: 'finish', args: [] };
   assert.match(compare.milestoneLint(ctx).lines[0], /does not cover all cells\. Run: forgectl ui check --built --all --sabotage/);
   ctx.gate = undefined;
   assert.strictEqual(compare.milestoneLint(ctx).ok, true, 'no gate: the newest record counts');
-  assert.strictEqual(compare.milestoneLint(ctx, { milestone: 2 }).ok, true);
+  const lint = compare.milestoneLint(ctx, { milestone: 2 });
+  assert.strictEqual(lint.ok, true);
+  assert.deepStrictEqual(lint.notVerified, compare.PRODUCT_NOT_BUILT, 'the two product commands that are not built are named as not verified');
+  assert.match(lint.notVerified[0], /forgectl ui gen --product.*forgectl ui check --product.*not built in this version$/);
   assert.match(compare.milestoneLint(ctx, { milestone: 3 }).lines[0], /^UI compare: no record for this milestone\./);
   assert.match(compare.milestoneLint(ctx, { finish: true }).lines[0], /does not cover all cells/);
   ctx.gate = { name: 'finish', kind: 'finish', args: [] };
@@ -153,6 +161,30 @@ test('ui-compare: parity state is none, green, red, and stale for another tree; 
   later.gate = ctx.gate;
   assert.strictEqual(compare.parityState(later, { milestone: 2 }), 'stale');
   assert.match(compare.milestoneLint(later).lines[0], /^UI compare: the record is stale/);
+});
+
+test('ui-compare: the pixel flag needs more than 0.1 % changed pixels, and a missing or broken picture is not run', () => {
+  const picture = (other) => {
+    const raw = Buffer.alloc(40 * (1 + 40 * 3), 255);
+    for (let y = 0; y < 40; y += 1) raw[y * 121] = 0;
+    for (let i = 0; i < other; i += 1) raw[1 + i * 3] = 0;
+    const chunk = (type, body) => {
+      const head = Buffer.alloc(8);
+      head.writeUInt32BE(body.length, 0);
+      head.write(type, 4, 'latin1');
+      return Buffer.concat([head, body, Buffer.alloc(4)]);
+    };
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(40, 0);
+    header.writeUInt32BE(40, 4);
+    header.set([8, 2, 0, 0, 0], 8);
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', require('node:zlib').deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+  };
+  assert.deepStrictEqual(compare.pixelFlag(picture(0), picture(0)), { flag: false });
+  assert.deepStrictEqual(compare.pixelFlag(picture(0), picture(1)), { flag: false }, '1 of 1600 pixels is under the limit');
+  assert.deepStrictEqual(compare.pixelFlag(picture(0), picture(2)), { flag: true }, '2 of 1600 pixels is over the limit');
+  assert.deepStrictEqual(compare.pixelFlag(null, picture(0)), { notRun: 'the browser gave no picture' });
+  assert.match(compare.pixelFlag(Buffer.from('no picture'), picture(0)).notRun, /not a PNG/);
 });
 
 test('ui-compare: without a browser the compare is not run and writes no record', async (t) => {
@@ -180,8 +212,6 @@ test('ui-compare: a real browser compares built pages with approved cells and wr
   const { ctx, uiDir, repo } = repoWithUi(t);
   const profileDir = path.join(repo.root, 'check-profile');
   fs.mkdirSync(profileDir);
-  const check = await cdp.probeBrowser(found[0].path, { profileDir, timeoutMs: 8000 });
-  if (!check.ok) return t.skip('the browser did not start here: ' + check.reason);
   fs.writeFileSync(path.join(uiDir, 'screens', 'SC-001-list.html'), cellPage(APPROVED));
   let body = BUILT_OK;
   const server = http.createServer((request, response) => {
@@ -195,12 +225,16 @@ test('ui-compare: a real browser compares built pages with approved cells and wr
   }
   t.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));
   const baseUrl = 'http://127.0.0.1:' + server.address().port;
+  const check = await cdp.probeBrowser(found[0].path, { profileDir, timeoutMs: 8000, url: baseUrl + '/_cells/SC-001' });
+  if (!check.ok) return t.skip('the browser did not start here: ' + check.reason);
+  if (check.reach !== true) return t.skip('the browser cannot reach 127.0.0.1 here: ' + check.reachReason);
   const options = { baseUrl, cells: ['SC-001?state=default'], browser: found[0].path, milestone: 1, sabotage: true };
   const green = await compare.compareBuilt(ctx, options);
   assert.deepStrictEqual(green.groups, []);
   assert.deepStrictEqual([green.verdict, green.cells, green.milestone, green.source['SC-001?state=default']], ['green', 1, 1, 'cells-route']);
   assert.deepStrictEqual(green.sabotage, { planted: 5, found: 5, missed: [], notPlanted: [] });
   assert.match(green.browser, /^\w+ \d+$/);
+  assert.deepStrictEqual([green.flags, green.mustLook, green.notRun], [{ pixels: 0 }, [], []], 'equal pictures give no pixel flag');
   assert.ok(fs.existsSync(path.join(ctx.feature.paths.evidence, `parity-${green.tree}.json`)));
   assert.strictEqual(compare.parityState(ctx, { milestone: 1 }), 'green');
   body = BUILT_DRIFT;
@@ -209,6 +243,7 @@ test('ui-compare: a real browser compares built pages with approved cells and wr
   assert.ok(red.levels.contract >= 1 && red.levels.text >= 1 && red.levels.style >= 1, JSON.stringify(red.levels));
   assert.ok(red.groups.some((entry) => entry.level === 'contract' && entry.property === 'required'));
   assert.strictEqual(compare.parityState(ctx, { milestone: 1 }), 'red');
+  assert.deepStrictEqual([red.flags, red.mustLook], [{ pixels: 1 }, ['SC-001?state=default']], 'another picture flags the cell for "Must look"');
   return undefined;
 });
 

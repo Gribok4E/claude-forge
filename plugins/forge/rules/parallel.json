@@ -21,7 +21,7 @@
     "ui-kit": [],
     "ui-flows": [],
     "design": [
-      { "job": "baseline", "argv": ["baseline", "run"], "when": "targetsConfirmed" },
+      { "job": "baseline", "argv": ["baseline", "run"], "when": "targetsConfirmed", "needs": "verifyBlock", "green": "baseline.recorded" },
       { "job": "stacklint", "argv": ["stacklint"], "when": "hasStack" }
     ],
     "plan": [],

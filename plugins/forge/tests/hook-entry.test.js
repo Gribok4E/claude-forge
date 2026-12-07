@@ -235,6 +235,10 @@ test('pre-shell in a repo that is not armed: only a command that names forge rea
   for (const command of special) {
     assert.ok(shell(command, plain.top).stdout.startsWith('event=pre-shell state=none'), command);
   }
+  const noisy = ['cat .git/./forge/registry.json', 'cat .git//forge/registry.json', 'cat .git/for""ge/registry.json', 'cd .git; cat forge/registry.json', 'cat .git/f*/registry.json', 'cat ~/.claude/./forge/config.json', 'cat .git/for\\ge/registry.json'];
+  for (const command of noisy) {
+    assert.ok(shell(command, plain.top).stdout.startsWith('event=pre-shell state=none'), command);
+  }
   assert.ok(shell('ls', armed.top).stdout.startsWith('event=pre-shell state=armed'));
   const broken = copyWith({ 'pre-shell': 'throws' });
   const free = run('pre-shell', Object.assign(inputFor('pre-shell', plain.top), { tool_input: { command: 'forgectl status' } }), { entry: broken.entry });
@@ -258,6 +262,10 @@ test('the event name PreToolUse is mapped by the tool name', () => {
   assert.ok(call(inputFor('pre-write', armed.top)).startsWith('event=pre-write '));
   assert.ok(call(inputFor('pre-shell', armed.top)).startsWith('event=pre-shell '));
   assert.ok(call(Object.assign(inputFor('pre-skill', armed.top), { tool_input: { skill: 'forge:approve' } })).startsWith('event=pre-skill '));
+  for (const skill of ['approve', 'pause', 'lessons', '/Approve']) {
+    assert.ok(call(Object.assign(inputFor('pre-skill', armed.top), { tool_input: { skill } })).startsWith('event=pre-skill '), 'the short name reaches the handler: ' + skill);
+  }
+  assert.strictEqual(call(Object.assign(inputFor('pre-skill', armed.top), { tool_input: { skill: 'other:approve' } })), '');
   const real = run('PreToolUse', inputFor('pre-write', armed.top));
   assert.strictEqual(real.status, 2);
   assert.ok(real.stderr.startsWith('forge: code is locked.'));

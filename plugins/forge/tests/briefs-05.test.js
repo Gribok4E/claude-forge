@@ -134,6 +134,7 @@ test('briefs: test-author gets the criteria of the milestone, the rule rows, the
   assert.deepStrictEqual(limits, [
     'Write only test files of the task cards of M1: T-001, T-002, T-003.',
     'Change no code file. Write no product code and no document.',
+    'A test file that exists: add your tests to it. Do not change or remove a test that is there.',
     'Do not write under docs/toy/. Do not commit.',
   ]);
   assert.strictEqual(output[0], 'STATUS: DONE | BLOCKED');
@@ -178,7 +179,7 @@ test('guides: build and debug keep the header lines, the tier blocks and the com
   const build = read('build', { tier: 'M', depth: 'standard', repo: 'existing', ui: 'no' });
   assert.match(build[0], /^Used by: phase build/);
   assert.match(build[1], /^Reads: /);
-  assert.strictEqual(build[2], 'Exit: forgectl guide milestone');
+  assert.strictEqual(build[2], 'Exit: forgectl guide milestone (tier S: forgectl guide finish)');
   for (const command of ['forgectl task start <T>', 'forgectl task red <T>', 'forgectl task green <T>', 'forgectl task hold <M> --from <worktreePath>', 'forgectl brief test-author --part <M>', 'forgectl task reopen-test <file> --reason "<why>"', 'forgectl task retry <T> --decision D-nnn', 'forgectl guide debug']) {
     assert.ok(build.some((line) => line.includes('`' + command + '`')), command);
   }

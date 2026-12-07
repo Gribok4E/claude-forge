@@ -159,7 +159,7 @@ function refusalOf(ctx, mod, argv, input) {
 async function body(ctx, skill, mod, argv, input) {
   if (mod) return mod.run(ctx, argv, input);
   if (skill === 'doctor') return ctx.out.line('forge: the doctor is missing in this plugin version');
-  return ctx.out.lines(card.nextLines(ctx));
+  return card.printNext(ctx);
 }
 
 module.exports = {

@@ -38,7 +38,9 @@ What `forgectl diffcheck` reports:
 |---|---|---|
 | red | `secret`, `conflict-marker`, `build-output`, `whitespace-only`, `case-clash`, `forge-input-file`, `commit-message`, `migration-changed`, `dependency-not-in-design`, `out-of-scope`, `attack-host`, `personal`, `new-warning`, `ci-line-mismatch` | exit 1. Fix it |
 | weakened | `test-deleted`, `test-removed`, `test-skipped`, `test-edited`, `suppression`, `protected-changed` | exit 0. Shown at the next gate |
-| warn | `binary-added`, `long-summary`, `mostly-whitespace` | shown only |
+| warn | `binary-added`, `long-summary`, `mostly-whitespace`; in an existing repo `ci-line-mismatch README.md` | shown only |
+
+`ci-line-mismatch`: a CI file, or at `--final` README.md, does not hold the `final:` line of the verify block. The output names the line (`must hold the line: ...`). The README.md part is red only in a new repo.
 
 Scopes: `--task T-nnn` (HEAD to the working tree), `--milestone` (the open milestone, clean tree), `--final` (the whole feature, clean tree, also the history of the branch for secrets), `--staged` (the index: secrets and hygiene only).
 
@@ -51,4 +53,5 @@ Differences:
 - Tier S: no `design.md`, so skip steps 3 and 4. Use the repo's own verify command. `forgectl diffcheck` runs for the task and at finish. Coverage is a report only. No canary, no new tool, no new pipeline.
 - New product: the tasks of M1 build the pipeline from `recipes/<stack>/quality.json`. Then the canary runs once.
 - Existing repo: forge checks apply to changed lines only. Gaps of the repo go to the gap table of the plan gate.
+- The canary plants a violation only for a check with mode `gate` in the approved profile. A check with mode `report` or `none` gets no canary and is listed under Not verified.
 - Depth deep: the canary runs for every gate step.

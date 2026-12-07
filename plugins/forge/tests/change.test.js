@@ -120,8 +120,12 @@ test('change impact: a test that is frozen now gets the reopen command; a reopen
   w.run(['open', 'D-014']);
   store.append(w.ctx, 'task.red', { task: 'T-003', milestone: 2, tests: { [TEST_FILE]: 'sha256:' + 'a'.repeat(64) }, run: 'r1', failed: [], acs: ['AC-002.1'] });
   w.edit('spec', AC, AC_NEW);
-  const line = `test to rewrite (frozen): ${TEST_FILE}  -> forgectl task reopen-test ${TEST_FILE} --reason "D-014"`;
+  const line = `test to rewrite (frozen): ${TEST_FILE}  -> forgectl task reopen-test ${TEST_FILE} --reason "change D-014"`;
   assert.ok(w.run(['impact']).lines.includes(line));
+  assert.ok(/--reason "([^"]*)"/.exec(line)[1].length >= 10, 'task reopen-test refuses a reason under 10 characters');
+  const guide = require('node:fs').readFileSync(path.join(__dirname, '..', 'guides', 'change.md'), 'utf8');
+  assert.ok(guide.includes('forgectl task reopen-test <file> --reason "change D-nnn: <why>"'));
+  assert.doesNotMatch(guide, /--reason "D-nnn"/);
   store.append(w.ctx, 'test.reopened', { task: 'T-003', file: TEST_FILE, reason: 'D-014 changes the filter' });
   assert.strictEqual(w.run(['impact']).lines.some((text) => text.startsWith('test to rewrite')), false);
 });

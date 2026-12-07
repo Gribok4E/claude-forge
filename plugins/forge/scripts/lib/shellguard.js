@@ -2,12 +2,33 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const GIT = '(?:git(?:\\.exe)?(?:\\s+(?:-C|-c)\\s+(?:"[^"]*"|\'[^\']*\'|\\S+)|\\s+--[a-z-]+(?:=\\S+)?)*)';
+const VALUE = '(?:"[^"]*"|\'[^\']*\'|\\S+)';
+const GIT_VALUE_FLAGS = '-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--super-prefix|--config-env|--attr-source';
+const GIT = `(?:git(?:\\s+(?:${GIT_VALUE_FLAGS})\\s+${VALUE}|\\s+--[a-z-]+(?:=\\S+)?|\\s+-[pP])*)`;
+const GIT_WORD = /^(?:"(?:[^"]*[/\\])?git(?:\.exe)?"|'(?:[^']*[/\\])?git(?:\.exe)?'|(?:\S*[/\\])?git(?:\.exe)?)(?=\s|$)/i;
+const GIT_GLOBAL = new RegExp(`^\\s+(?:(${GIT_VALUE_FLAGS})\\s+(${VALUE})|--[a-z-]+(?:=\\S+)?|-[pP])(?=\\s|$)`);
 const NEVER = '(?!)';
 const SEPARATORS = /\r?\n|;|&&|\|\||\||&/;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+/;
-const WRAPPER = /^(?:command|time|nohup|exec)\s+/;
-const OPENER = /^[({!]\s*/;
+const WRAPPER = /^(?:command|time|nohup|exec|eval|builtin|then|do|else|elif|if|while|until)\s+/;
+const OPENER = /^(?:[({!]\s*|\\(?=[A-Za-z]))/;
+const RUNNER = new RegExp('^(?:'
+  + 'sudo(?:\\s+-[A-Za-z]*[ughpCTR]\\s+\\S+|\\s+-\\S+)*'
+  + '|doas(?:\\s+-u\\s+\\S+|\\s+-\\S+)*'
+  + '|env(?:\\s+-u\\s+\\S+|\\s+-\\S+|\\s+[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|\'[^\']*\'|\\S*))*'
+  + '|xargs(?:\\s+-[A-Za-z]*[nPILsEd]\\s+\\S+|\\s+-\\S+)*'
+  + '|timeout(?:\\s+-\\S+)*\\s+\\S+'
+  + '|nice(?:\\s+-n\\s+\\S+|\\s+-\\S+)*'
+  + ')\\s+');
+const QUOTED = '("(?:[^"\\\\]|\\\\.)*"|\'[^\']*\')';
+const INLINE = [
+  new RegExp(`(?:^|[\\s;&|(/\\\\])(?:(?:ba|z|da|k)?sh|pwsh|powershell)(?:\\.exe)?\\s+(?:\\S+\\s+)*?-(?:[A-Za-z]*c|command)\\s+${QUOTED}`, 'gi'),
+  new RegExp(`(?:^|[\\s;&|(])eval\\s+${QUOTED}`, 'g'),
+];
+const CD = /^(?:cd|pushd|chdir|Set-Location|sl)\s+(?:--\s+)?(\S.*)$/i;
+const ROOTED = /^(?:[/~$-]|[A-Za-z]:)/;
+const GLOB_NAMES = ['forge', '.git', '.claude'];
+const MAX_DEPTH = 4;
 const NOT_PLAIN = /[;&|`$<>(){}\\\r\n]/;
 const MAX_SHOWN = 120;
 const COMMIT_VALUE_FLAGS = new Set([
@@ -61,6 +82,10 @@ function closing(text, from) {
   return text.length;
 }
 
+function unquote(text) {
+  return text[0] === '"' ? text.slice(1, -1).replace(/\\(["\\$`])/g, '$1') : text.slice(1, -1);
+}
+
 function nested(command) {
   const found = [];
   for (let i = 0; i < command.length; i += 1) {
@@ -74,20 +99,147 @@ function nested(command) {
       i = end;
     }
   }
+  for (const pattern of INLINE) {
+    for (const match of command.matchAll(pattern)) found.push(unquote(match[1]));
+  }
   return found;
 }
 
-/** The segments of a command: split on ; && || | & and newline, wrappers removed, text of $( ) and backticks added. */
-function split(command) {
+/** A git call in its plain form: the word "git", the command word without quotes and in lower case. extra: what an alias of -c stands for. */
+function plainGit(segment) {
+  const first = /^\S+/.exec(segment);
+  const head = GIT_WORD.exec(segment) || (first && /^git(?:\.exe)?$/i.test(first[0].replace(/["'\\]/g, '')) ? first : null);
+  if (!head) return { text: segment, extra: [] };
+  let text = 'git';
+  let rest = segment.slice(head[0].length);
+  const alias = {};
+  for (let found = GIT_GLOBAL.exec(rest); found !== null; found = GIT_GLOBAL.exec(rest)) {
+    const named = found[1] === '-c' ? /^alias\.([\w-]+)=([\s\S]*)$/.exec(found[2].replace(/^(["'])([\s\S]*)\1$/, '$2')) : null;
+    if (named) alias[named[1]] = named[2].replace(/^(["'])([\s\S]*)\1$/, '$2');
+    text += found[0];
+    rest = rest.slice(found[0].length);
+  }
+  const word = /^(\s+)(\S+)/.exec(rest);
+  const name = word && !word[2].startsWith('-') ? word[2].replace(/["'\\]/g, '') : '';
+  if (!/^[\w-]+$/.test(name)) return { text: text + rest, extra: [] };
+  const tail = rest.slice(word[0].length);
+  const aliased = Object.prototype.hasOwnProperty.call(alias, name);
+  const extra = aliased ? [alias[name].startsWith('!') ? alias[name].slice(1) : `git ${alias[name]}${tail}`] : [];
+  return { text: text + word[1] + (aliased ? name : name.toLowerCase()) + tail, extra };
+}
+
+/** Every piece of a command, in order: { raw, text, top }. raw is the cleaned piece, text its plain form, top is false for nested text. */
+function pieces(command, depth) {
   const text = typeof command === 'string' ? command : '';
-  const segments = [];
+  const level = depth || 0;
+  const found = [];
+  const inner = (list) => {
+    if (level >= MAX_DEPTH) return;
+    for (const part of list) pieces(part, level + 1).forEach((item) => found.push(Object.assign(item, { top: false })));
+  };
   const add = (segment) => {
-    const value = clean(segment);
-    if (value !== '' && !segments.includes(value)) segments.push(value);
+    let raw = clean(segment);
+    let top = true;
+    while (raw !== '') {
+      const plain = plainGit(raw);
+      found.push({ raw, text: plain.text, top });
+      inner(plain.extra);
+      const next = raw.replace(RUNNER, '');
+      if (next === raw) break;
+      raw = clean(next);
+      top = false;
+    }
   };
   text.split(SEPARATORS).forEach(add);
-  for (const inner of nested(text)) split(inner).forEach(add);
-  return segments;
+  inner(nested(text));
+  return found;
+}
+
+function unique(list) {
+  return list.filter((value, i) => value !== '' && list.indexOf(value) === i);
+}
+
+/**
+ * The segments of a command: split on ; && || | & and newline; wrappers, shell keywords and VAR=x removed;
+ * the text of $( ), backticks, sh -c "..." and eval "..." added; a call behind sudo, env, xargs, timeout or nice added.
+ */
+function split(command) {
+  return unique(pieces(command).map((item) => item.text));
+}
+
+function globRe(part) {
+  let body = '';
+  for (let i = 0; i < part.length; i += 1) {
+    const c = part[i];
+    if (c === '*') body += '.*';
+    else if (c === '?') body += '.';
+    else if (c === '[') {
+      const end = part.indexOf(']', i + 2);
+      if (end === -1) return null;
+      body += '[' + part.slice(i + 1, end).replace(/\\/g, '\\\\').replace(/^!/, '^') + ']';
+      i = end;
+    } else if (c === '{') {
+      const end = part.indexOf('}', i);
+      if (end === -1) return null;
+      body += '(?:' + part.slice(i + 1, end).split(',').map(escapeRe).join('|') + ')';
+      i = end;
+    } else body += escapeRe(c);
+  }
+  try {
+    return new RegExp(`^${body}$`, 'i');
+  } catch (err) {
+    return null;
+  }
+}
+
+function unglob(part) {
+  const lead = /^[^.\w*?[{]*/.exec(part)[0];
+  const re = globRe(part.slice(lead.length));
+  const name = re ? GLOB_NAMES.find((item) => re.test(item)) : undefined;
+  return name === undefined ? part : lead + name;
+}
+
+/** A text with the path noise removed: doubled separators, "/./", "x/..", and a glob that fits a forge folder name. */
+function tidy(text) {
+  let out = text.replace(/\/+/g, '/').replace(/[^\s/]*[*?[{][^\s/]*/g, unglob);
+  let before;
+  do {
+    before = out;
+    out = out.replace(/\/\.(?=\/|\s|$)/g, '').replace(/\/(?!\.\.?\/)[^\s/]+\/\.\.(?=\/|\s|$)/g, '');
+  } while (out !== before);
+  return out;
+}
+
+function canon(raw) {
+  const bare = raw.replace(/["']/g, '').replace(/\$(?:\(\)|\{[^}]*\}|[@*])/g, '');
+  return [tidy(bare.replace(/\\+/g, '/')), tidy(bare.replace(/\\/g, ''))];
+}
+
+function under(dir, raw) {
+  const [head, ...rest] = canon(raw)[0].split(/(\s+)/);
+  return tidy(head + rest.map((token) => {
+    if (/^\s*$/.test(token)) return token;
+    const lead = /^(?:\d*[<>]+&?|--?[\w-]+=)?/.exec(token)[0];
+    const value = token.slice(lead.length);
+    return value === '' || ROOTED.test(value) ? token : `${lead}${dir}/${value}`;
+  }).join(''));
+}
+
+/** What the "anywhere" rules read: every piece as typed, without path noise, and as seen from the folder of a cd before it. */
+function wide(command) {
+  const found = [];
+  let dir = null;
+  for (const item of pieces(command)) {
+    found.push(item.raw, item.text, ...canon(item.raw));
+    if (!item.top) continue;
+    if (dir !== null) found.push(under(dir, item.raw));
+    const moved = CD.exec(item.raw);
+    if (!moved) continue;
+    const target = canon(moved[1])[0].trim().replace(/[)}]+$/, '').replace(/\/+$/, '');
+    if (target === '' || target === '-') dir = null;
+    else dir = dir === null || /^(?:[/~$]|[A-Za-z]:)/.test(target) ? target : `${dir}/${target}`;
+  }
+  return unique(found);
 }
 
 function escapeRe(text) {
@@ -149,7 +301,7 @@ function matcher(rule, ctx) {
     const named = project ? project.exec(segment) : null;
     return Boolean(named && named[1]) && Array.isArray(ctx.projects) && ctx.projects.includes(named[1]);
   };
-  return (segments) => segments.find((segment) => re.test(segment) && !(unless && unless.test(segment)) && !(args && !hasArg(segment, args)) && !own(segment)) || null;
+  return (segments, all) => (anchored ? segments : all).find((segment) => re.test(segment) && !(unless && unless.test(segment)) && !(args && !hasArg(segment, args)) && !own(segment)) || null;
 }
 
 function shown(segment) {
@@ -173,10 +325,11 @@ function check(command, ctx) {
   const given = ctx || {};
   const rules = given.rules || loadRules(given.pluginRoot);
   const segments = split(command);
+  const all = wide(command);
   let first = null;
   for (const list of listsOf(rules, given)) {
     for (const rule of list) {
-      const segment = matcher(rule, given)(segments);
+      const segment = matcher(rule, given)(segments, all);
       if (segment === null) continue;
       const hit = { id: rule.id, class: rule.class, decision: rule.decision === 'deny' ? 'deny' : 'guard', text: rule.text, segment: shown(segment) };
       if (hit.decision === 'deny') return { hit };
@@ -236,4 +389,4 @@ function commitScope(segments) {
   return scope;
 }
 
-module.exports = { split, check, isPlainForgectl, forgectlCommand, forgectlCalls, isGitCommit, commitScope, loadRules, messages, GIT };
+module.exports = { split, wide, check, isPlainForgectl, forgectlCommand, forgectlCalls, isGitCommit, commitScope, loadRules, messages, GIT };

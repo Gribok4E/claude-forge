@@ -10,6 +10,19 @@
     { "command": "echo `git stash`", "segments": ["echo `git stash`", "git stash"] },
     { "command": "echo $(echo $(git reset --hard))", "segments": ["echo $(echo $(git reset --hard))", "echo $(git reset --hard)", "git reset --hard"] },
     { "command": "(git clean -fd)", "segments": ["git clean -fd)"] },
+    { "command": "if true; then git stash; else git clean -fd; fi", "segments": ["true", "git stash", "git clean -fd", "fi"] },
+    { "command": "for d in a b; do git -C $d stash; done", "segments": ["for d in a b", "git -C $d stash", "done"] },
+    { "command": "/usr/local/bin/git stash", "segments": ["git stash"] },
+    { "command": "\"C:\\Program Files\\Git\\cmd\\git.exe\" 'stash' -u", "segments": ["git stash -u"] },
+    { "command": "GIT.EXE STASH", "segments": ["git stash"] },
+    { "command": "sudo -u dev git stash", "segments": ["sudo -u dev git stash", "git stash"] },
+    { "command": "env -i A=1 git stash", "segments": ["env -i A=1 git stash", "git stash"] },
+    { "command": "xargs -n 1 git stash", "segments": ["xargs -n 1 git stash", "git stash"] },
+    { "command": "bash -c \"git stash && git clean -fd\"", "segments": ["bash -c \"git stash", "git clean -fd\"", "git stash", "git clean -fd"] },
+    { "command": "sh -c 'git stash'", "segments": ["sh -c 'git stash'", "git stash"] },
+    { "command": "eval \"git stash\"", "segments": ["git stash"] },
+    { "command": "git -c alias.s=stash s -u", "segments": ["git -c alias.s=stash s -u", "git stash -u"] },
+    { "command": "sudo forgectl status", "segments": ["sudo forgectl status", "forgectl status"] },
     { "command": "", "segments": [] }
   ],
   "plain": {
@@ -29,7 +42,7 @@
     { "command": "git status", "name": null }
   ],
   "commit": {
-    "yes": ["git commit -m x", "git -C sub commit", "git -c user.name=a commit -m x", "ls && git commit --amend"],
+    "yes": ["git commit -m x", "git -C sub commit", "git -c user.name=a commit -m x", "ls && git commit --amend", "/usr/bin/git commit -m x", "env git commit -m x", "if true; then git commit -m x; fi", "git --work-tree . commit -m x", "sh -c 'git commit -m x'"],
     "no": ["git commit-tree x", "git log --grep commit", "echo git commit", "git status"]
   },
   "scope": [
@@ -45,12 +58,28 @@
       "miss": ["node scripts/typed-check.js", "cat typed.js", "echo typed"]
     },
     "control-folder": {
-      "hit": ["cat .git/forge/registry.json", "ls .git/forge", "rm -rf .git\\forge\\feat", "ls \"{{common}}/forge\"", "echo x > {{common}}/forge/alive", "cat \".git/forge\""],
-      "miss": ["ls .git/forgery", "cat .git/config", "ls forge", "git log --oneline"]
+      "hit": [
+        "cat .git/forge/registry.json", "ls .git/forge", "rm -rf .git\\forge\\feat", "ls \"{{common}}/forge\"", "echo x > {{common}}/forge/alive", "cat \".git/forge\"",
+        "echo x >> .git/./forge/feat/ledger.jsonl", "echo x >> .git//forge/feat/ledger.jsonl", "echo x >> .git/for\"\"ge/feat/ledger.jsonl",
+        "echo x >> .git/for''ge/feat/ledger.jsonl", "echo x >> .git/for\\ge/feat/ledger.jsonl", "echo x >> .git/hooks/../forge/feat/ledger.jsonl",
+        "echo x >> \".git\"/\"forge\"/feat/ledger.jsonl", "cd .git; echo x >> forge/feat/ledger.jsonl", "cd .git && cd forge && ls",
+        "cd \".git\" && echo x >>forge/feat/ledger.jsonl", "(cd .git && tee -a forge/feat/ledger.jsonl)", "cd {{common}} && cat forge/registry.json",
+        "pushd .git; cat ./forge/registry.json", "echo x >> .git/f*/feat/ledger.jsonl", "cat .git/*/registry.json", "cat .git/forg?/registry.json",
+        "cat .git/[f]orge/registry.json", "cat .git/{forge,x}/registry.json", "cat .gi?/forge/registry.json", "sudo cat .git/./forge/registry.json",
+        "bash -c \"echo x >> .git//forge/feat/ledger.jsonl\"", "echo x >> .git/for${u}ge/feat/ledger.jsonl"
+      ],
+      "miss": [
+        "ls .git/forgery", "cat .git/config", "ls forge", "git log --oneline", "rm .git/*.lock", "cd src; ls forge", "cd .git; ls hooks", "cat .git/./config",
+        "cd .git; cd ..; ls forge", "ls .git/hooks/*.sample", "cd /tmp; ls forge"
+      ]
     },
     "personal-folder": {
-      "hit": ["cat ~/.claude/forge/config.json", "ls ~\\.claude\\forge\\", "echo x >> \"{{personal}}/lessons.md\"", "ls {{personal}}"],
-      "miss": ["ls ~/.claude/plans", "cat ~/.claude/forge-notes.txt", "ls .claude/settings.json"]
+      "hit": [
+        "cat ~/.claude/forge/config.json", "ls ~\\.claude\\forge\\", "echo x >> \"{{personal}}/lessons.md\"", "ls {{personal}}",
+        "echo x >> .claude/./forge/lessons.json", "echo x >> .claude//forge/lessons.json", "echo x >> ~/.claude/for\"\"ge/lessons.json",
+        "cd ~/.claude && cat forge/config.json", "cat ~/.claude/f*/config.json", "cd {{personal}}/.. && ls forge/"
+      ],
+      "miss": ["ls ~/.claude/plans", "cat ~/.claude/forge-notes.txt", "ls .claude/settings.json", "cd ~/.claude && ls plans", "cat ~/.claude/./settings.json"]
     },
     "plugin-folder": {
       "hit": ["cat \"{{root}}/rules/danger.json\"", "sed -i s/a/b/ {{root}}/scripts/lib/gate.js", "\"{{root}}/bin/forgectl\" status"],
@@ -95,8 +124,24 @@
       "miss": ["git push", "git push origin fix-f", "git push -u origin feature/x", "git pushd"]
     },
     "git-push": {
-      "hit": ["git push", "git push origin main", "git -C x push -u origin a", "git --no-pager push"],
-      "miss": ["git pushd", "git status", "echo git push", "git log --pushed"]
+      "hit": [
+        "git push", "git push origin main", "git -C x push -u origin a", "git --no-pager push",
+        "/usr/bin/git push", "C:\\Git\\cmd\\git.exe push", "\"/opt/my tools/git\" push", "if true; then git push; fi",
+        "for r in origin; do git push $r HEAD; done", "while true; do git push; done", "if git push; then echo ok; fi",
+        "env git push", "env -i GIT_TRACE=1 git push", "xargs git push", "xargs -n 1 git push", "sudo git push", "sudo -u dev git push",
+        "timeout 30 git push", "nice git push", "bash -c \"git push\"", "sh -c 'git push origin main'", "/bin/zsh -lc \"cd x && git push\"",
+        "pwsh -Command \"git push\"", "eval \"git push\"", "eval git push", "git -p push", "git -P push", "git --work-tree . push",
+        "git --git-dir .git push", "git --namespace x push", "GIT.EXE PUSH", "\"git\" push", "git 'push'", "git \"push\" origin",
+        "git pu\"\"sh", "g\\it push", "g\"\"it push", "\\git push", "git -c alias.p=push p", "git -c \"alias.p=push --force\" p origin", "git -c alias.p='!git push' p"
+      ],
+      "miss": [
+        "git pushd", "git status", "echo git push", "git log --pushed", "git commit -m \"git push comes later\"", "git log --grep push",
+        "git -c alias.p=status p", "env git status", "sudo ls", "bash -c \"git status\"", "grep -r \"git push\" docs"
+      ]
+    },
+    "git-push-other": {
+      "hit": ["git subtree push --prefix=web origin main", "git subtree --prefix web push origin main", "git lfs push origin main", "git send-pack origin main", "env git lfs push --all origin"],
+      "miss": ["git subtree pull --prefix=web origin main", "git lfs pull", "git lfs status", "git subtree add --prefix=web x main"]
     },
     "git-no-verify": {
       "hit": ["git commit --no-verify -m x", "git config core.hooksPath /dev/null", "git -c core.hooksPath=x commit", "echo a && git merge --no-verify b"],
@@ -174,6 +219,9 @@
   "deny-wins": [
     { "command": "git stash && git commit --no-verify -m x", "id": "git-no-verify" },
     { "command": "git clean -fd; git push --force", "id": "git-push-force" },
-    { "command": "git push --force", "id": "git-push-force" }
+    { "command": "git push --force", "id": "git-push-force" },
+    { "command": "sudo git push", "id": "git-push" },
+    { "command": "sudo /usr/bin/git push --force", "id": "git-push-force" },
+    { "command": "xargs rm < list.txt; xargs git push", "id": "git-push" }
   ]
 }

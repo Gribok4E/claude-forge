@@ -112,3 +112,38 @@ test('done: the options of the done list carry the UI fact and the built stage',
   assert.deepStrictEqual(keys(4).filter(([key]) => key.startsWith('ui-')), [['ui-parity', 'open'], ['ui-sabotage', 'open']]);
   assert.deepStrictEqual(keys(2).filter(([key]) => key.startsWith('ui-')), [['ui-parity', 'not-verified'], ['ui-sabotage', 'not-verified']]);
 });
+
+test('done: the facts of the feature drop the items that do not apply (tier S not sensitive, a library, no matrix)', async () => {
+  const toy = make();
+  const ctx = ctxFor(toy.repo);
+  const facts = done.facts(ctx);
+  assert.deepStrictEqual(
+    ['sensitive', 'has-matrix', 'service', 'startup-changed', 'stack-changed', 'has-alert-signal', 'has-launcher', 'existing-repo'].map((key) => facts[key]),
+    [false, false, true, false, false, false, true, true],
+  );
+  assert.deepStrictEqual(done.facts(ctx, { rules: null, launcher: null, signals: null }), { 'has-ui': false, 'existing-repo': true, 'has-launcher': true, service: true }, 'an unknown fact is left out');
+  const broken = { rules: { doneFacts: () => { throw new Error('no spec'); } }, launcher: { changedFiles: () => { throw new Error('no git'); }, groupsOf: () => [] }, signals: null };
+  assert.strictEqual(done.facts(ctx, broken).service, true, 'a fact source that throws is left out');
+  const keys = (gate) => done.items(ctx, gate).map((row) => row.key);
+
+  for (const key of ['authz-matrix', 'race-and-probes']) assert.ok(!keys('finish').includes(key), key);
+  assert.ok(keys('finish').includes('trace-id'), 'a service has the trace item');
+  ctx.feature.control.extra = { productKind: 'library' };
+  assert.strictEqual(done.facts(ctx).service, false);
+  assert.ok(!keys('finish').includes('trace-id'), 'a library has no trace item');
+  assert.ok(!keys('m1').includes('authz-matrix'), 'no matrix in the design: no matrix item');
+  const design = done.items(ctx, 'm1').find((row) => row.key === 'follows-design');
+  assert.ok(!/routes-checked/.test(String(design.reason)), String(design.reason));
+  toy.write('compose.yaml', 'services: {}\n');
+  assert.deepStrictEqual([done.facts(ctx)['stack-changed'], done.facts(ctx)['startup-changed']], [true, true]);
+  fs.rmSync(`${toy.top}/compose.yaml`);
+
+  const small = await walk.runCommand(toy, 'done', (c) => {
+    c.feature.control.tier = 'S';
+    return command.runWith(c, [], {});
+  });
+  assert.strictEqual(small.code, 1);
+  const open = small.lines.filter((line) => /^\s+\d+ /.test(line)).map((line) => line.trim().split(/\s+/)[1]);
+  assert.ok(open.includes('fresh-final-run'), small.lines.join('\n'));
+  for (const key of ['attacker', 'authz-matrix', 'cold-start', 'real-stack']) assert.ok(!open.includes(key), `${key} is not asked from a tier S feature that is not sensitive`);
+});

@@ -116,6 +116,20 @@ test('remote MCP tool while armed: ask in default mode, deny in strict modes and
   assert.ok(types.includes('guard.asked') && types.includes('guard.denied'));
 });
 
+test('the MCP push tool while armed: always deny, in every mode; no deny where nothing is armed', () => {
+  for (const more of [{}, { permission_mode: 'acceptEdits' }, { permission_mode: 'bypassPermissions' }, { agent_id: 'a-1', agent_type: 'forge:builder' }]) {
+    const denied = hook(input('McpPush', more));
+    assert.deepStrictEqual([denied.status, denied.stdout], [2, ''], JSON.stringify(more));
+    assert.strictEqual(denied.stderr, 'forge: blocked: forge never deploys, publishes or pushes. The user does that (mcp__github__push_files). Do not try another command for the same effect. Tell the user.\n');
+  }
+  const free = harness.runHook('pre-write', Object.assign(input('McpPush'), { cwd: world.plain.top }), { env: world.env });
+  assert.deepStrictEqual([free.status, free.stdout, free.stderr], [0, '', '']);
+  const rules = gate.loadRules(harness.PLUGIN_ROOT);
+  assert.strictEqual(gate.remoteDecision('mcp__github__push_files', rules), 'deny');
+  assert.strictEqual(gate.remoteDecision('mcp__github__create_or_update_file', rules), 'ask');
+  assert.strictEqual(gate.remoteDecision('Write', rules), 'ask');
+});
+
 test('a shell MCP tool goes to the shell guard; without the guard it is denied while armed', () => {
   const copy = harness.pluginCopy({ 'pre-shell': null });
   try {
@@ -159,6 +173,25 @@ test('a role of the personal config limits the own agent type of the user', () =
 });
 
 test('hook, phase changed: every case, stdout always empty', () => runPhase('changed'));
+
+test('a changed document while a change is open: the deny names the change and the next step, not /forge:change', () => {
+  const item = world.cases.find((c) => c.expect === 'G-CHANGED');
+  assert.ok(item, 'the truth table has a G-CHANGED case');
+  const before = hook(scenario.inputOf(item));
+  assert.ok(before.stderr.startsWith(STARTS['G-CHANGED']), before.stderr);
+  const file = path.join(world.main.ctx.feature.dir, 'change.json');
+  fs.writeFileSync(file, JSON.stringify({ v: 1, id: 'D-005', state: 'open' }));
+  try {
+    const open = hook(scenario.inputOf(item));
+    assert.deepStrictEqual([open.status, open.stdout], [2, '']);
+    assert.ok(open.stderr.startsWith('forge: code is locked: change D-005 is open and docs/feat/design.md differs from the approved text of gate design. Next: run forgectl change impact , then forgectl propose design ,'), open.stderr);
+    assert.ok(!open.stderr.includes('/forge:change'), open.stderr);
+    fs.writeFileSync(file, JSON.stringify({ v: 1, id: 'D-005', state: 'closed' }));
+    assert.ok(hook(scenario.inputOf(item)).stderr.startsWith(STARTS['G-CHANGED']), 'a closed change gives the old text');
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+});
 
 test('fine limits: fixture modules of areas 05, 09b and 10 are called for their roles only', () => {
   const load = (name) => require('./fixtures/02/lib/' + name + '.js');

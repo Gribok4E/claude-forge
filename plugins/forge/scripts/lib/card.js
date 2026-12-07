@@ -20,6 +20,11 @@ const LOCK_WHY = {
   none: 'not approved', proposed: 'waiting for approval', stale: 'changed after approval', redo: 'changed after it was presented',
   damaged: 'record damaged', newer: 'written by a newer forge', ambiguous: 'two features fit',
 };
+const ADOPT_CMD = '/forge:approve adopt';
+const AFTER_FINISH = [
+  'Show the push command and the pull request text, each in one code block. Do not type the push command into the shell. Then stop.',
+  'The full step: forgectl guide finish, step 13.',
+];
 const QUIET_EVENTS = new Set(['cmd.run', 'check.mismatch', 'session.bound', 'forge.updated', 'ledger.repaired']);
 
 function oneLine(text) {
@@ -117,7 +122,7 @@ function limitsText(s) {
 
 function noFeatureLines(ctx) {
   const lines = [];
-  if (ctx.lookup && ctx.lookup.error) lines.push(`forge ${ctx.version} | the registry of this repository is damaged`);
+  if (ctx.lookup && ctx.lookup.error) lines.push(`forge ${ctx.version} | the registry of this repository is damaged. Run: forgectl doctor --repair`);
   else if (ctx.lookup && ctx.lookup.ambiguous) lines.push(`forge ${ctx.version} | no single feature fits this checkout`);
   else lines.push(`forge ${ctx.version} | no feature on branch "${ctx.branch || '(detached)'}". The user starts one with /forge:start <idea>`);
   return lines.concat(checkLines(ctx));
@@ -219,7 +224,10 @@ function lostDocsLines(ctx) {
 
 /** The status block. At most 9 lines; options.all prints every check line and every card module line. */
 function statusLines(ctx, options) {
-  if (!ctx.feature) return options && options.all ? noFeatureLines(ctx) : noFeatureLines(ctx).slice(0, MAX_STATUS);
+  if (!ctx.feature) {
+    const none = noFeatureLines(ctx).concat(isBroken(ctx) ? [] : extraLines(ctx, 'status'));
+    return options && options.all ? none : none.slice(0, MAX_STATUS);
+  }
   const c = ctx.feature.control;
   const s = ctx.state();
   const lines = [
@@ -341,9 +349,10 @@ function limitLines(s) {
 }
 
 function damagedCard(ctx, s, name) {
-  const cmd = s.phase === 'damaged' ? s.next.cmd : '/forge:doctor';
+  const cmd = s.phase === 'damaged' ? s.next.cmd : ctx.lookup && ctx.lookup.error ? 'forgectl doctor --repair' : '/forge:doctor';
   return [`forge: ${name} | record damaged | code locked`].concat(checkLines(ctx), [
-    cmd.startsWith('/') ? `The user types: ${cmd}` : `The user runs: ${cmd}`,
+    cmd.startsWith('/') ? `The user types: ${cmd}` : cmd.startsWith('forgectl ') ? `Run: ${cmd}` : `The user runs: ${cmd}`,
+    ...(cmd === ADOPT_CMD ? [`First run: forgectl propose adopt ${name}`] : []),
     'Stop here. Do not edit code.',
   ]);
 }
@@ -396,24 +405,43 @@ function isSmall(ctx, s) {
   return Boolean(c) && c.tier === 'S' && (c.kind || 'feature') === 'feature' && s.phase !== 'done';
 }
 
-/** The card of forgectl next. At most 150 lines. With a reopened gate it stops, or it shows the open change. Tier S gets the guide "small" before the guide of the phase. Throws ENOGUIDE (err.guide = name) when the guide of the phase is missing. options.lessons replaces lessons.match. */
-function nextLines(ctx, options) {
+function nextParts(ctx, options) {
   const s = ctx.state();
   const name = ctx.feature ? ctx.feature.name : 'no feature';
-  if (s.phase === 'damaged' || isBroken(ctx)) return damagedCard(ctx, s, name);
+  const only = (head) => ({ head, guide: [] });
+  if (s.phase === 'damaged' || isBroken(ctx)) return only(damagedCard(ctx, s, name));
   const lines = limitLines(s);
-  if (s.awaited) return lines.concat(waitingCard(ctx, s, name));
+  if (s.awaited) return only(lines.concat(waitingCard(ctx, s, name)));
   lines.push(...headLines(ctx, s, name), ...checkLines(ctx));
   if (s.reopened && s.state !== 'paused') {
     const change = changeLines(ctx);
-    if (change.length > 0) return lines.concat(change);
+    if (change.length > 0) return only(lines.concat(change));
   }
-  if (s.reopened || s.state === 'paused') return lines.concat('Stop here. Tell the user the lines above.');
+  if (s.reopened || s.state === 'paused') return only(lines.concat('Stop here. Tell the user the lines above.'));
+  if (s.phase === 'done' && s.next.who === 'claude') return only(lines.concat(AFTER_FINISH));
   const guide = guideOfPhase(s.phase, ctx.feature ? ctx.feature.control.kind : null);
-  if (!guide) return lines;
+  if (!guide) return only(lines);
   lines.push(...lessonLines(ctx, s.phase, options), ...extraLines(ctx, 'next'));
-  if (isSmall(ctx, s)) lines.push(...smallLines(ctx, MAX_NEXT - lines.length));
-  return lines.concat(guideLines(ctx, guide, MAX_NEXT - lines.length)).slice(0, MAX_NEXT);
+  const head = lines.slice(0, MAX_NEXT);
+  const text = isSmall(ctx, s) ? smallLines(ctx, MAX_NEXT - head.length) : [];
+  return { head, guide: text.concat(guideLines(ctx, guide, MAX_NEXT - head.length - text.length)).slice(0, MAX_NEXT - head.length) };
 }
 
-module.exports = { statusLines, resumeLines, nextLines, checkLines, guideOfPhase, extraLines, lostDocsLines, MAX_NEXT };
+/** The card of forgectl next. At most 150 lines. With a reopened gate it stops, or it shows the open change. Tier S gets the guide "small" before the guide of the phase. Throws ENOGUIDE (err.guide = name) when the guide of the phase is missing. options.lessons replaces lessons.match. */
+function nextLines(ctx, options) {
+  const parts = nextParts(ctx, options);
+  return parts.head.concat(parts.guide);
+}
+
+/**
+ * Print the card of forgectl next to ctx.out.
+ * <remarks>Guide lines are printed whole. The other lines are cut at 240 characters.</remarks>
+ */
+function printNext(ctx, options) {
+  const parts = nextParts(ctx, options);
+  ctx.out.lines(parts.head);
+  if (typeof ctx.out.longLines === 'function') ctx.out.longLines(parts.guide);
+  else ctx.out.lines(parts.guide);
+}
+
+module.exports = { statusLines, resumeLines, nextLines, printNext, checkLines, guideOfPhase, extraLines, lostDocsLines, MAX_NEXT };

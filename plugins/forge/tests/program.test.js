@@ -374,4 +374,23 @@ test('guide program: header lines, size limit, the commands it names, no persona
   }
 });
 
+test('guide program: the example slugs pass the slug rule of the intake', () => {
+  const line = readPlugin('guides', 'program.md').split(/\r?\n/).find((text) => text.includes('forgectl intake arm --item F-nn'));
+  const slugs = /\(item "Invoices": `([^`]+)` or `([^`]+)`\)/.exec(line).slice(1);
+  assert.deepStrictEqual(slugs, ['20261207-invoices', 'fin-12-invoices']);
+  for (const slug of slugs) assert.match(slug, /^[a-z0-9][a-z0-9-]{2,39}$/, slug);
+  assert.match(slugs[0], /^\d{8}-/);
+  assert.ok(slugs[1].startsWith('FIN-12'.toLowerCase() + '-'));
+});
+
+test('guides design and plan: trace --ids always has a list of prefixes that the catalogue knows', () => {
+  const known = JSON.parse(readPlugin('rules', 'catalogue.json')).prefixes.map((row) => row.id);
+  const wanted = { design: ['R', 'AC'], plan: ['AC', 'AB', 'S', 'FL', 'DS'] };
+  for (const name of Object.keys(wanted)) {
+    const found = [...readPlugin('guides', name + '.md').matchAll(/forgectl trace --ids([^`]*)`/g)].map((hit) => hit[1].trim().split(/\s+/).filter(Boolean));
+    assert.deepStrictEqual(found, [wanted[name]], name);
+    for (const prefix of found[0]) assert.ok(known.includes(prefix), prefix);
+  }
+});
+
 // #endregion

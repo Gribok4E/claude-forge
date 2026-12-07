@@ -111,6 +111,24 @@ test('cleaner: an ignored folder inside the repo goes only when it was recorded 
   assert.ok(fs.existsSync(path.join(repo.top, 'a.txt')));
 });
 
+test('cleaner: --drop takes every id of the kept list, also the branch of a dropped worktree', async (t) => {
+  const { repo, ctx } = setup(t);
+  for (const name of ['T-001', 'T-002']) {
+    const wt = addWorktree(repo, ctx, name);
+    created.add(ctx, { kind: 'branch', ref: wt.branch, pid: DEAD });
+    fs.writeFileSync(path.join(wt.dir, 'new.txt'), 'work');
+  }
+  const ids = idsOf(cleaner.plan(ctx).keep);
+  assert.strictEqual(ids.length, 4);
+  const forced = cleaner.plan(ctx, { drop: ids });
+  assert.deepStrictEqual(forced.notKept, []);
+  assert.deepStrictEqual(forced.refused, []);
+  assert.deepStrictEqual(idsOf(forced.remove), ids);
+  const done = await cleaner.apply(ctx, forced);
+  assert.strictEqual(done.removed.length, 4);
+  assert.deepStrictEqual(created.list(ctx), []);
+});
+
 test('cleaner: worktree dirty', async (t) => {
   const { repo, ctx } = setup(t);
   const clean = addWorktree(repo, ctx, 'T-001');

@@ -97,7 +97,7 @@ function argsLine(call) {
 
 /** The printed lines of a start: the exact tool call and the two follow-up lines. */
 function startLines(name, call, notes) {
-  const target = call.scriptPath ? `scriptPath: ${call.scriptPath}` : `name: forge:${name}`;
+  const target = call.scriptPath ? `scriptPath: ${call.scriptPath}` : `name: forge:${deep.toolName(name)}`;
   return [
     'Call the Workflow tool once:',
     '  ' + target,

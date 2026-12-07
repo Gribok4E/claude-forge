@@ -17,7 +17,7 @@ function empty() {
     v: 1, forge: null, feature: null, branch: null, home: null, kind: 'feature', program: null, tier: null,
     depth: 'standard', ui: null, repoType: null, docsPath: null, domainPath: 'docs/domain.md', base: null,
     dirtyAtIntake: [], idea: null, ticket: null, state: null, sessions: [], playback: null, change: null,
-    milestones: null, extra: {}, gates: {}, tasks: {},
+    milestones: null, pr: null, extra: {}, gates: {}, tasks: {},
     evidence: { task: {}, milestone: {}, final: null }, rework: {}, reopened: [],
     counters: { denied: 0, incidents: 0, agents: 0, notes: 0 },
     head: null, ledger: { seq: 0, size: 0 }, damaged: null,
@@ -91,6 +91,7 @@ const FOLD = {
   'feature.reopened'(c) {
     if (c.state !== 'done') return;
     c.state = 'armed';
+    c.pr = null;
     if (c.gates.finish) Object.assign(c.gates.finish, { approved: null, proposed: null, proposals: 0 });
   },
   'feature.rebranched'(c, e, d) { if (typeof d.to === 'string') c.branch = d.to; },
@@ -112,6 +113,7 @@ const FOLD = {
     const t = taskOf(c, d.task, d.milestone);
     if (d.milestone !== undefined) t.m = d.milestone;
     t.state = 'started';
+    t.fails = 0;
     if (isObject(d.tests) && Object.keys(d.tests).length > 0) {
       Object.assign(t.tests, d.tests);
       t.held = listOf(t.held).concat(Object.keys(d.tests).filter((file) => !listOf(t.held).includes(file)));
@@ -130,7 +132,7 @@ const FOLD = {
         if (!listOf(t.held).includes(file)) delete t.tests[file];
       }
       c.evidence.task[d.task] = { verdict: 'green', tree: d.tree || null, seq: e.seq };
-    } else {
+    } else if (d.refused !== true) {
       t.fails += 1;
     }
   },
@@ -169,6 +171,7 @@ const FOLD = {
     }
     if (d.final === true) c.evidence.final = null;
   },
+  'pr.printed'(c, e, d) { c.pr = { seq: e.seq, mode: d.mode === undefined ? null : d.mode }; },
   'note.added'(c) { c.counters.notes += 1; },
   'gate.denied'(c) { c.counters.denied += 1; },
   'incident.recorded'(c) { c.counters.incidents += 1; },

@@ -152,7 +152,11 @@ test('bg: pickGateJobs follows the table, the conditions and the command list', 
   assert.deepStrictEqual(pick('ui-kit', {}), []);
   assert.deepStrictEqual(pick('nosuch', {}), []);
   assert.strictEqual(pick('design', { targetsConfirmed: false, hasStack: false })[0], 'baseline:when');
-  assert.strictEqual(pick('design', { targetsConfirmed: true, hasStack: false })[0], 'baseline:start');
+  assert.strictEqual(pick('design', { targetsConfirmed: true, hasStack: false, verifyBlock: true })[0], 'baseline:start');
+  assert.strictEqual(pick('design', { targetsConfirmed: true, hasStack: false, verifyBlock: false })[0], 'baseline:needs');
+  assert.strictEqual(pick('design', { targetsConfirmed: false, hasStack: false, verifyBlock: true })[0], 'baseline:when');
+  const odd = { gateJobs: { spec: [{ job: 'a', argv: ['status'], when: 'always', needs: 'nosuch' }, { job: 'b', argv: ['status'], when: 'always', needs: 'verifyBlock', green: 'x.y' }] } };
+  assert.deepStrictEqual(bg.pickGateJobs(ctx, 'spec', { rules: odd, facts: { verifyBlock: true } }).map((row) => [row.skip, row.needs, row.green]), [['needs', 'nosuch', null], [null, 'verifyBlock', 'x.y']]);
   assert.deepStrictEqual(pick('finish', {}), ['clean:start']);
   const m3 = bg.pickGateJobs(ctx, 'm3', { facts: { hasStack: false } });
   assert.deepStrictEqual(m3.map((row) => row.job), ['coldstart', 'retro', 'clean']);
@@ -214,6 +218,56 @@ test('bg: the job gets its arguments, the job name and the folder, also with spa
   assert.strictEqual(await waitFor(() => stateOf(ctx, 'echo') === 'lost', 20000), true, 'a killed job is lost');
 });
 
+test('bg: the baseline job of the design gate waits for the document with the verify block', (t) => {
+  const pick = (ctx) => bg.pickGateJobs(ctx, 'design', { facts: { targetsConfirmed: true, hasStack: false } })[0].skip;
+  const block = 'text\n\n```forge-verify\nmilestone: ./dev test\n```\n';
+  const m = world(t, { feature: 'feat', tier: 'M' });
+  assert.strictEqual(pick(m.ctx), 'needs', 'tier M: no plan.md at the design gate');
+  m.repo.write('docs/feat/spec.md', block);
+  assert.strictEqual(pick(m.ctx), 'needs', 'tier M reads plan.md, not spec.md');
+  m.repo.write('docs/feat/plan.md', '# Plan\n');
+  assert.strictEqual(pick(m.ctx), 'needs', 'a plan with no verify block');
+  m.repo.write('docs/feat/plan.md', block);
+  assert.strictEqual(pick(m.ctx), null);
+  const s = world(t, { feature: 'feat', tier: 'S' });
+  assert.strictEqual(pick(s.ctx), 'needs');
+  s.repo.write('docs/feat/spec.md', block);
+  assert.strictEqual(pick(s.ctx), null);
+  const lines = [];
+  const cli = withPlugin(m.ctx, m.ctx.pluginRoot, lines);
+  m.repo.write('docs/feat/plan.md', '# Plan\n');
+  assert.deepStrictEqual(bg.startGateJobs(cli, 'design', { facts: { targetsConfirmed: true, hasStack: false }, force: true, settleMs: 0 }), []);
+  assert.deepStrictEqual([bg.listJobs(m.ctx), lines], [[], []]);
+});
+
+test('bg: a failed job is replaced by a later green run of the same command; the card prints no line for it', (t) => {
+  const { ctx } = world(t);
+  const failed = (job, fields) => {
+    writeJob(ctx, job, Object.assign({ pid: deadPid() }, fields));
+    bg.finishJob(ctx, job, 1);
+  };
+  failed('baseline', { argv: ['baseline', 'run'], gate: 'design', green: 'baseline.recorded' });
+  failed('stacklint', { argv: ['stacklint'], gate: 'design' });
+  assert.deepStrictEqual(bg.listJobs(ctx).map((item) => item.state), ['failed', 'failed']);
+  store.append(ctx, 'baseline.recorded', { ok: false, status: 'red' });
+  store.append(ctx, 'cmd.run', { args: 'stacklint', exit: 1, ms: 5 });
+  store.append(ctx, 'cmd.run', { args: 'stacklint --fix', exit: 0, ms: 5 });
+  assert.deepStrictEqual(bg.listJobs(ctx).map((item) => item.state), ['failed', 'failed'], 'a red run and another command change nothing');
+  assert.strictEqual(card.next(ctx).length, 2);
+  store.append(ctx, 'baseline.recorded', { ok: true, status: 'ok' });
+  assert.deepStrictEqual(bg.listJobs(ctx).map((item) => [item.job, item.state]), [['baseline', 'replaced'], ['stacklint', 'failed']]);
+  assert.deepStrictEqual(card.status(ctx), ['jobs: 1 failed (stacklint)']);
+  assert.deepStrictEqual(card.next(ctx).map((line) => line.slice(0, 20)), ['job stacklint failed']);
+  store.append(ctx, 'cmd.run', { args: 'stacklint', exit: 0, ms: 5 });
+  assert.deepStrictEqual(bg.listJobs(ctx).map((item) => item.state), ['replaced', 'replaced']);
+  assert.deepStrictEqual([card.status(ctx), card.next(ctx)], [[], []]);
+  failed('baseline', { argv: ['baseline', 'run'], gate: 'design', green: 'baseline.recorded' });
+  assert.strictEqual(stateOf(ctx, 'baseline'), 'failed', 'a new failed run counts again');
+  failed('facts', { argv: ['facts'] });
+  store.append(ctx, 'baseline.recorded', { ok: true, status: 'ok' });
+  assert.strictEqual(stateOf(ctx, 'facts'), 'failed', 'a record with no green event type needs a cmd.run event');
+});
+
 test('cards/jobs: status and next lines for each job state; no job gives no line', (t) => {
   const { ctx } = world(t);
   assert.deepStrictEqual([card.status(ctx), card.next(ctx)], [[], []]);
@@ -257,7 +311,7 @@ test('bg: the job commands of the gate table exist in this plugin; the stack che
   const { repo, ctx } = world(t);
   const rules = bg.loadRules(ctx.pluginRoot);
   for (const gate of Object.keys(rules.gateJobs)) {
-    const picked = bg.pickGateJobs(ctx, gate === 'mN' ? 'm2' : gate, { facts: { targetsConfirmed: true, hasStack: true } });
+    const picked = bg.pickGateJobs(ctx, gate === 'mN' ? 'm2' : gate, { facts: { targetsConfirmed: true, hasStack: true, verifyBlock: true } });
     assert.deepStrictEqual(picked.filter((row) => row.skip !== null).map((row) => `${gate}:${row.job}:${row.skip}`), []);
   }
   assert.deepStrictEqual(bg.pickGateJobs(ctx, 'm2', { facts: { hasStack: true } }).find((row) => row.job === 'retro').argv, ['retro', '--scope', 'm2']);

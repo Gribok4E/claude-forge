@@ -1,5 +1,5 @@
 export const meta = {
-  name: 'attack',
+  name: 'deep-attack',
   description: 'Forge deep mode: one attacker per actor, then one verifier per finding',
   phases: [
     { title: 'Attack', detail: 'one attacker per actor' },

@@ -23,7 +23,7 @@ The standard:
 | O1 | Each `R-nnn` has a `Signals:` line. Each signal is a row `S-nnn` in `design.md`. | `forgectl signals lint` |
 | O2 | `GET /health/live` checks no dependency. `GET /health/ready` checks every hard dependency with a timeout. Both exist in every environment. Dependency down: ready 503, live 200. | `forgectl signals drill` |
 | O3 | OpenTelemetry SDK with OTLP export to `OTEL_EXPORTER_OTLP_ENDPOINT`. Logs carry `trace_id` and `span_id`. `traceparent` crosses HTTP, queues and jobs. An error response returns the trace id. | the trace probe and `forgectl signals observe` |
-| O4 | Two proofs per signal: an in-process test with the `S-` ID in its name, and the signal in the tap of the e2e run. A row may say `e2e: no (<reason>)`. | `forgectl trace --tests`, `forgectl signals observe` |
+| O4 | Two proofs per signal: an in-process test with the `S-` ID in its name, and the signal in the tap of the e2e run. A row may say `e2e: no (<reason>)`. | `forgectl trace --tests --all`, `forgectl signals observe` |
 | O5 | No personal data and no secret in logs, attributes, health responses or test output. | the marker scan of observe |
 | O6 | Own metrics take attribute values only from the closed lists of their row. | `forgectl signals observe` |
 | O7 | The dashboard starts with `./dev up` on 127.0.0.1. The product works with monitoring stopped. | `forgectl signals drill` |

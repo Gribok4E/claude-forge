@@ -4,6 +4,7 @@ const path = require('node:path');
 const baselineLib = require('../lib/baseline');
 const done = require('../lib/done');
 const evidence = require('../lib/evidence');
+const git = require('../lib/git');
 const hash = require('../lib/hash');
 const notverified = require('../lib/notverified');
 const parts = require('../lib/gateparts');
@@ -16,12 +17,21 @@ const MAX_NOT_VERIFIED = 8;
 const MAX_STEP_LINES = 12;
 const MAX_LESSON_HITS = 4;
 const TEXT_CHARS = 110;
+const REASON_CHARS = 220;
+const REST_CHARS = 45;
 const COMMANDS = {
   'second-author': 'forgectl guide build',
   'coverage-and-faults': 'forgectl guide sabotage',
   'cold-start': 'forgectl coldstart',
-  review: 'forgectl review-check',
+  review: 'forgectl guide review',
   'nothing-weakened': 'forgectl diffcheck --milestone',
+};
+const EVENT_COMMANDS = {
+  'signals.linted': 'forgectl signals lint',
+  'rules.linted': 'forgectl rules lint',
+  'sabotage.run': 'forgectl guide sabotage',
+  'review.checked': 'forgectl guide review',
+  'acceptance.held': 'forgectl guide build',
 };
 
 /** Test seam: { stage, modules } replace the built stage and the libraries of other areas in the done-list check. */
@@ -72,6 +82,10 @@ function greenRecord(ctx, n) {
 }
 
 function evidenceCheck(ctx, n) {
+  const rework = taskloop.state(ctx).openRework[String(n)];
+  if (rework && rework.head && rework.head === git.headSha(ctx.repo.top)) {
+    return { ok: false, lines: [`rework ${rework.count} of M${n}: no commit since the feedback of the user ("${cut(rework.reason, 80)}"). Fix it first. Run: forgectl next`] };
+  }
   const fresh = store.evidenceState(ctx, { milestone: n }) === 'fresh';
   if (fresh && greenRecord(ctx, n)) return { ok: true, lines: [] };
   return { ok: false, lines: [`no green verify for the current code. Run: forgectl verify --milestone M${n}`] };
@@ -79,18 +93,50 @@ function evidenceCheck(ctx, n) {
 
 /** Done-list items of the milestone gate that are open or stale: check lines "<key>: <open|stale>. Run: <command>". options: { stage, modules } (tests). */
 function standardsCheck(ctx, n, options) {
+  const found = standardLines(ctx, n, options);
+  return { ok: found.ok, lines: found.lines };
+}
+
+function standardLines(ctx, n, options) {
   let rows;
   try {
     rows = done.items(ctx, 'm' + n, options || deps);
   } catch (err) {
     if (err.code !== 'EDONELIST') throw err;
-    return { ok: false, lines: [`standards: ${err.message}`] };
+    return { ok: false, lines: [`standards: ${err.message}`], short: [`standards: ${err.message}`] };
   }
   const bad = rows.filter((row) => row.mode !== 'report' && (row.state === 'open' || row.state === 'stale'));
-  const lines = bad.map((row) => `${row.key}: ${row.state}${row.reason ? ` (${cut(row.reason, 80)})` : ''}. Run: ${COMMANDS[row.key] || `forgectl verify --milestone M${n}`}`);
+  const lines = bad.map((row) => `${row.key}: ${row.state}${row.reason ? ` (${cut(row.reason, 80)})` : ''}. Run: ${commandFor(ctx, row, n, options || deps)}`);
+  const short = bad.map((row) => `${row.key}: ${row.state}. Run: ${commandFor(ctx, row, n, options || deps)}`);
   const cold = coldStartLine(ctx, rows, options || deps);
   if (cold) lines.push(cold);
-  return { ok: lines.length === 0, lines };
+  if (cold) short.push(cold);
+  return { ok: lines.length === 0, lines, short };
+}
+
+function coldCommand(ctx, options) {
+  const facts = done.facts(ctx, options && options.modules);
+  return facts['existing-repo'] && !facts['has-launcher'] ? 'forgectl coldstart --if-needed' : COMMANDS['cold-start'];
+}
+
+/** The command that gives the missing proof of a done-list row. The reason names the event that is missing, red or stale. */
+function commandFor(ctx, row, n, options) {
+  const reason = String(row.reason || '');
+  if (reason.includes('coldstart.run') || row.key === 'cold-start') return coldCommand(ctx, options);
+  const event = Object.keys(EVENT_COMMANDS).find((name) => reason.includes(name));
+  if (event) return EVENT_COMMANDS[event];
+  return COMMANDS[row.key] || `forgectl verify --milestone M${n}`;
+}
+
+/** The reasons as one text of at most REASON_CHARS characters: whole reasons only, then the count of the rest. */
+function joinReasons(reasons, n) {
+  const shown = [];
+  for (const reason of reasons) {
+    if (shown.length > 0 && shown.concat(reason).join('; ').length > REASON_CHARS - REST_CHARS) break;
+    shown.push(shown.length === 0 ? cut(reason, REASON_CHARS - REST_CHARS) : reason);
+  }
+  const rest = reasons.length - shown.length;
+  return shown.join('; ') + (rest > 0 ? `; and ${rest} more (then: forgectl propose m${n})` : '');
 }
 
 /** A cold start event alone is no proof: the record of area 09a must be green, not dirty and not below the stored level. The line, or null. */
@@ -101,7 +147,7 @@ function coldStartLine(ctx, rows, options) {
   const coldstart = modules && Object.prototype.hasOwnProperty.call(modules, 'coldstart') ? modules.coldstart : parts.optionalLib(ctx, 'coldstart');
   if (!coldstart || typeof coldstart.coldstartVerdict !== 'function') return null;
   const verdict = coldstart.coldstartVerdict(ctx, ctx.live.tree()) || {};
-  return verdict.ok === true ? null : `cold-start: ${cut(verdict.reason || 'no green cold start record for this code', 80)}. Run: ${COMMANDS['cold-start']}`;
+  return verdict.ok === true ? null : `cold-start: ${cut(verdict.reason || 'no green cold start record for this code', 80)}. Run: ${coldCommand(ctx, options)}`;
 }
 
 function guideCheck(ctx, n) {
@@ -124,7 +170,7 @@ function openFindings(ctx, n) {
 function findingsCheck(ctx, n) {
   const open = openFindings(ctx, n);
   if (open.length === 0) return { ok: true, lines: [] };
-  return { ok: false, lines: open.slice(0, 10).map((item) => `open ${item.severity} finding ${item.id}: ${cut(item.title, 90)}. Fix it as a task, or judge it: forgectl review-check`) };
+  return { ok: false, lines: open.slice(0, 10).map((item) => `open ${item.severity} finding ${item.id}: ${cut(item.title, 90)}. Fix it as a task, or judge it: forgectl guide review`) };
 }
 
 function retroCheck(ctx, n) {
@@ -278,13 +324,18 @@ module.exports = {
     };
   },
 
+  /** `reason` is one short text (whole reasons, at most 220 characters); `lines` holds every reason in full, one per line. */
   canApprove(ctx) {
     const n = numberOf(ctx);
     const reasons = [];
-    for (const check of [evidenceCheck(ctx, n), standardsCheck(ctx, n), findingsCheck(ctx, n)]) {
-      if (!check.ok) reasons.push(...check.lines);
+    const lines = [];
+    for (const check of [evidenceCheck(ctx, n), standardLines(ctx, n), findingsCheck(ctx, n)]) {
+      if (check.ok) continue;
+      reasons.push(...(check.short || check.lines));
+      lines.push(...check.lines);
     }
-    return { ok: reasons.length === 0, reason: reasons.slice(0, 4).join('; ') };
+    if (reasons.length === 0) return { ok: true, reason: '' };
+    return { ok: false, reason: joinReasons(reasons, n), lines };
   },
 
   deps,

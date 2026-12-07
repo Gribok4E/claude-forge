@@ -105,6 +105,8 @@ const WORKFLOWS = {
   'ui-review': { modes: [], shape: SHAPES['ui-review'] },
 };
 
+const TOOL_NAMES = { review: 'deep-review', attack: 'deep-attack' };
+
 function fail(code, message) {
   return Object.assign(new Error(message), { code });
 }
@@ -120,6 +122,15 @@ function known(name) {
 function needWorkflow(name) {
   if (!known(name)) throw fail('EDEEP_UNKNOWN', `unknown workflow ${name}. Known: ${Object.keys(WORKFLOWS).join(' ')}`);
   return WORKFLOWS[name];
+}
+
+/**
+ * The name of the script file and of the Workflow tool entry of a workflow.
+ * @remarks It is never the name of a skill: Claude Code keeps one entry per name, so `forge:review` must stay the skill.
+ */
+function toolName(name) {
+  needWorkflow(name);
+  return TOOL_NAMES[name] || name;
 }
 
 function needFeature(ctx) {
@@ -547,7 +558,7 @@ function uiReviewArgs(ctx, opts) {
   const packets = numbers.map((n) => {
     const item = { id: 'packet-' + n, brief: writeBrief(ctx, 'ui-reviewer', 'review', String(n)) };
     if (seconds > 0) {
-      item.second = writeBrief(ctx, 'ui-reviewer', 'review', String(n));
+      item.second = writeBrief(ctx, 'ui-reviewer', 'review', n + ' second');
       seconds -= 1;
     }
     return item;
@@ -786,20 +797,20 @@ function writeArgs(ctx, name, args) {
 function copyScript(ctx, name) {
   needWorkflow(name);
   const from = scriptPath(ctx, name);
-  const to = path.join(needFeature(ctx).dir, 'wf', name + '.js');
+  const to = path.join(needFeature(ctx).dir, 'wf', toolName(name) + '.js');
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.copyFileSync(from, to);
   return to;
 }
 
 function scriptPath(ctx, name) {
-  return path.join(ctx.pluginRoot, 'workflows', name + '.js');
+  return path.join(ctx.pluginRoot, 'workflows', toolName(name) + '.js');
 }
 
 // #endregion
 
 module.exports = {
   WORKFLOWS, LENSES, MAX_LIST, MAX_TEXT, MAX_ARGS_BYTES, MAX_ROUNDS,
-  known, buildArgs, argsHash, checkResult, countsOf, isIncomplete, storeResult, fileRel, prepState, writeArgs, copyScript, scriptPath, chunksOf, optionNames,
+  known, toolName, buildArgs, argsHash, checkResult, countsOf, isIncomplete, storeResult, fileRel, prepState, writeArgs, copyScript, scriptPath, chunksOf, optionNames,
   openRound,
 };
