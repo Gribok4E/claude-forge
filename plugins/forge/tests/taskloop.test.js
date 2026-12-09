@@ -373,6 +373,19 @@ test('taskloop: a restarted task needs a failing test only for IDs without an ea
   assert.match(red.lines[0], /^T-002 red/);
   assert.deepStrictEqual(store.lastEvent(ctx, 'task.red').data.acs, []);
 
+  const again = await redSecond();
+  writeCode(again);
+  await taskloop.green(again.ctx, 'T-002');
+  again.commit('T-002 store the value');
+  taskloop.settleCommit(again.ctx);
+  evidence.markStale(again.ctx, { tasks: ['T-002'], milestones: [1], reason: 'change C-001' });
+  taskloop.start(again.ctx, 'T-002');
+  again.write('tests/more.cases', 'Keeps the value | src/value.txt | new\n');
+  const restarted = await taskloop.red(again.ctx, 'T-002');
+  assert.ok(restarted.lines.includes('restart: every ID was red before (AC-001.1, AC-001.2); no new failing test is needed'), restarted.lines.join('\n'));
+  assert.deepStrictEqual([store.lastEvent(again.ctx, 'task.red').data.acs, store.lastEvent(again.ctx, 'task.red').data.failed], [[], []]);
+  assert.match((await taskloop.green(again.ctx, 'T-002')).lines[0], /^T-002 green/, 'green follows a restart with no failing test');
+
   const changed = await redSecond();
   writeCode(changed);
   await taskloop.green(changed.ctx, 'T-002');
@@ -445,21 +458,37 @@ test('taskloop: frozen test edited, file outside the card, tree change during th
   assert.match(green.lines[0], /^T-002 green/);
 });
 
+test('taskloop: held tests of a later card of the same milestone may fail at green; a test of this card or of another milestone may not', async () => {
+  const toy = await redSecond();
+  const { ctx } = toy;
+  writeCode(toy);
+  toy.write('tests/later.cases', 'AC-001.3 reads the value | src/read/value.txt | yes\n');
+  const green = await taskloop.green(ctx, 'T-002');
+  assert.match(green.lines[0], /^T-002 green/);
+  assert.ok(green.lines.some((line) => /^expected to fail: 1 held tests of later cards of M1 \(.*AC-001\.3 reads the value\)$/.test(line)), green.lines.join('\n'));
+
+  const mixed = await redSecond();
+  writeCode(mixed);
+  mixed.write('tests/later.cases', 'AC-001.3 and AC-001.1 together | src/read/value.txt | yes\nAC-003.1 exports | src/export/value.txt | yes\n');
+  const text = await message(() => taskloop.green(mixed.ctx, 'T-002'));
+  assert.match(text, /^T-002 green failed: 2 failed\. /);
+});
+
 test('taskloop: second failure prints the debug hint, third stops, retry needs a decision', async () => {
   const toy = await redSecond();
   const { ctx } = toy;
   toy.write('src/value.txt', 'new\n');
 
   const first = await message(() => taskloop.green(ctx, 'T-002'));
-  assert.match(first, /^T-002 red: 1 failed\. toy :: AC_001_2 refuses an empty text log: \.git\/forge\/toy\/evidence\/r-0003\.log$/);
+  assert.match(first, /^T-002 green failed: 1 failed\. toy :: AC_001_2 refuses an empty text log: \.git\/forge\/toy\/evidence\/r-0003\.log$/);
   assert.strictEqual(taskloop.nextStep(ctx).guide, 'build');
   const second = await message(() => taskloop.green(toy.fresh(), 'T-002'));
-  assert.match(second, /^T-002 red: 1 failed\. .* Second failed run: read the debug guide: forgectl guide debug log: /);
+  assert.match(second, /^T-002 green failed: 1 failed\. .* Second failed run: read the debug guide: forgectl guide debug log: /);
   assert.deepStrictEqual(taskloop.nextStep(toy.fresh()), {
     guide: 'debug', line: 'Task T-002 is red (2 failed runs). Next: forgectl task green T-002. Read first: forgectl guide debug',
   });
   const third = await message(() => taskloop.green(toy.fresh(), 'T-002'));
-  assert.match(third, /^T-002 red: 1 failed\. .* STOP: three failed runs on T-002\. Ask the user\. After the answer: forgectl task retry T-002 --decision D-nnn log: /);
+  assert.match(third, /^T-002 green failed: 1 failed\. .* STOP: three failed runs on T-002\. Ask the user\. After the answer: forgectl task retry T-002 --decision D-nnn log: /);
 
   const later = toy.fresh();
   assert.deepStrictEqual([taskloop.state(later).tasks['T-002'].state, taskloop.state(later).tasks['T-002'].fails], ['stopped', 3]);
@@ -506,7 +535,7 @@ test('taskloop: mixed, then flaky', async () => {
   const { ctx } = toy;
   writeCode(toy);
   const red = await loop.withMode('failfirst', () => message(() => taskloop.green(ctx, 'T-002')));
-  assert.match(red, /^T-002 red: 1 failed\. toy :: Base keeps working log: /);
+  assert.match(red, /^T-002 green failed: 1 failed\. toy :: Base keeps working log: /);
   const mixed = await message(() => taskloop.green(ctx, 'T-002'));
   assert.strictEqual(mixed, 'T-002 mixed: 1 tests failed in r-0003 and pass now with no code change. Run it once more. Two passes in a row count as green with the mark "flaky".');
   assert.strictEqual(evidence.read(ctx, 'r-0004').status, 'mixed');

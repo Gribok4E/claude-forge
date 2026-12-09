@@ -197,15 +197,25 @@ function save(ctx, rows) {
 /**
  * Create the checkout of a second feature of a program in the lowest free slot: { path, branch, slot, item, slug }.
  * @remarks The row of slots.json keeps the roadmap item and the program name, so the intake in that checkout can find both.
+ * It is a linked git worktree that shares the branches of the main checkout, so it cannot be a clone: under the sandbox it refuses with ESLOT_SANDBOX and the command for the user's own terminal.
  */
 function addCheckout(ctx, itemOrSlug, options) {
   const created = require('./created');
   const { gitOk } = require('./git');
   if (!ctx || !ctx.repo) throw fail('EREPO', 'refused: not inside a git repository');
   const p = plan(ctx, String(itemOrSlug || ''), options && options.deps);
-  created.add(ctx, { kind: 'worktree', path: p.target, scope: 'feature', meta: { purpose: 'feature-checkout', slot: p.slot } });
-  created.add(ctx, { kind: 'branch', name: p.branch, scope: 'feature', meta: { purpose: 'feature-checkout' } });
-  gitOk(p.mainTop, ['worktree', 'add', '--quiet', '-b', p.branch, p.target, p.start]);
+  const tree = created.add(ctx, { kind: 'worktree', path: p.target, scope: 'feature', meta: { purpose: 'feature-checkout', slot: p.slot } });
+  const ref = created.add(ctx, { kind: 'branch', name: p.branch, scope: 'feature', meta: { purpose: 'feature-checkout' } });
+  try {
+    gitOk(p.mainTop, ['worktree', 'add', '--quiet', '-b', p.branch, p.target, p.start]);
+  } catch (err) {
+    require('./git').git(p.mainTop, ['branch', '-D', p.branch]);
+    created.markRemoved(ctx, tree.id, { how: 'failed' });
+    created.markRemoved(ctx, ref.id, { how: 'failed' });
+    if (!/operation not permitted|permission denied|read-only file system/i.test(String(err.stderr || err.message))) throw err;
+    const cli = path.join(ctx.pluginRoot, 'scripts', 'cli.js');
+    throw fail('ESLOT_SANDBOX', `refused: git cannot write the new checkout from here (the Claude Code sandbox blocks .git/worktrees and folders outside the project). The user runs it in a terminal: cd "${p.mainTop}" && node "${cli}" wt add ${p.item.id}`);
+  }
   save(ctx, p.rows.concat([{ slot: p.slot, path: p.target, branch: p.branch, item: p.item.id, program: p.program }]).sort((a, b) => a.slot - b.slot));
   const pathRel = path.relative(p.mainTop, p.target).split(path.sep).join('/');
   ctx.append('wt.added', { item: p.item.id, slug: p.item.slug, branch: p.branch, pathRel, slot: p.slot });

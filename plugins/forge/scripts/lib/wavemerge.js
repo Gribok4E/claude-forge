@@ -148,11 +148,25 @@ function undoPick(dir) {
   git(dir, ['clean', '-fdq']);
 }
 
-/** Put one task on top of the integration worktree as one commit: { commit } or { state, why }. */
+/** GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL from the config of the main checkout: the clone has no repo config of its own. */
+function committerOf(top) {
+  const { git } = require('./git');
+  const env = {};
+  for (const [key, name] of [['user.name', 'GIT_COMMITTER_NAME'], ['user.email', 'GIT_COMMITTER_EMAIL']]) {
+    const r = git(top, ['config', '--get', key]);
+    if (r.code === 0 && r.stdout.trim() !== '') env[name] = r.stdout.trim();
+  }
+  return env;
+}
+
+/** Put one task on top of the integration clone as one commit: { commit } or { state, why }. The branch is read in the main checkout. */
 function pickOne(ctx, record, dir, item) {
   const { git, headSha } = require('./git');
-  const range = `${record.base}..refs/heads/${item.branch}`;
-  const names = git(dir, ['diff', '--name-only', '-z', record.base, `refs/heads/${item.branch}`]);
+  const tip = git(ctx.repo.top, ['rev-parse', '--verify', '--quiet', `refs/heads/${item.branch}^{commit}`]);
+  if (tip.code !== 0) return { state: 'conflict', why: 'the branch cannot be read' };
+  const sha = tip.stdout.trim();
+  const range = `${record.base}..${sha}`;
+  const names = git(dir, ['diff', '--name-only', '-z', record.base, sha]);
   if (names.code !== 0) return { state: 'conflict', why: 'the branch cannot be read' };
   const bad = scopeProblem(ctx, record, item, names.stdout.split('\0').filter((name) => name !== ''));
   if (bad) return { state: 'conflict', why: 'out of scope: ' + bad };
@@ -164,7 +178,7 @@ function pickOne(ctx, record, dir, item) {
     undoPick(dir);
     return { state: 'conflict', why: 'no change over the feature branch' };
   }
-  const done = git(dir, ['commit', '--quiet', '-C', `refs/heads/${item.branch}`]);
+  const done = git(dir, ['commit', '--quiet', '-C', sha], { env: committerOf(ctx.repo.top) });
   if (done.code !== 0) {
     undoPick(dir);
     return { state: 'conflict', why: 'the commit failed: ' + String(done.stderr).trim().split(/\r?\n/).pop() };
@@ -331,11 +345,11 @@ function finish(ctx, record, facts) {
 
 /**
  * Merge the open wave: mergeWave(ctx, record) -> { state, result, merged, notMerged, head, test, bisectRounds, gain, picked, rounds, why, record }.
- * Every ready task becomes one commit in a throwaway worktree; the wave test runs there; a red test is bisected; the green rest is fast-forwarded.
+ * Every ready task becomes one commit in a throwaway shared clone; the wave test runs there; a red test is bisected; the green rest is fast-forwarded.
  * Throws EWAVE_NOT_MAIN, EWAVE_RUNNING, EWAVE_MAIN_CHANGED, EWAVE_NONE_READY, EWAVE_BASE_RED. With EWAVE_BASE_RED nothing changes.
  */
 async function mergeWave(ctx, record) {
-  const { gitOk, headSha } = require('./git');
+  const { gitOk, headSha, localFetch } = require('./git');
   const cleanroom = require('./cleanroom');
   const wtsync = require('./wtsync');
   guardMain(ctx);
@@ -377,6 +391,8 @@ async function mergeWave(ctx, record) {
     }
     if (picks.length > 0) {
       facts.head = headSha(room.dir);
+      const fetched = localFetch(top, room.dir, 'HEAD');
+      if (fetched.code !== 0) throw fail('EGIT', `the merged commits could not be copied from the clone: ${String(fetched.stderr).trim().split(/\r?\n/).pop()}`);
       gitOk(top, ['merge', '--ff-only', '--quiet', facts.head]);
     }
     for (const item of live.tasks) {

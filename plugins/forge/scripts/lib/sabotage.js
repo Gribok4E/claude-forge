@@ -150,6 +150,7 @@ function suiteInfo(ctx) {
     fastText: verify.task,
     attack: argvOf((verify.attack || [])[0]),
     results: (verify.results || []).map((line) => line.replace(/\s+(trx|junit)$/, '')),
+    resultLines: verify.results || [],
     cwd: verify.cwd || '',
     env: envOf(verify.env),
     timeoutMs: verify.timeout ? Number(verify.timeout) * 1000 : null,
@@ -426,9 +427,18 @@ function linkFolders(top, dir, rels) {
   return made;
 }
 
+function isLinkedWorktree(dir) {
+  try {
+    return fs.lstatSync(path.join(dir, '.git')).isFile();
+  } catch (err) {
+    return false;
+  }
+}
+
 function dropWorktree(top, dir, links) {
   for (const link of links) unlink(link);
-  gitlib.git(top, ['worktree', 'remove', '--force', dir]);
+  const linked = isLinkedWorktree(dir);
+  if (linked) gitlib.git(top, ['worktree', 'remove', '--force', dir]);
   if (fs.existsSync(dir)) {
     try {
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
@@ -436,7 +446,7 @@ function dropWorktree(top, dir, links) {
       return false;
     }
   }
-  gitlib.git(top, ['worktree', 'prune']);
+  if (linked) gitlib.git(top, ['worktree', 'prune']);
   return !fs.existsSync(dir);
 }
 
@@ -453,8 +463,9 @@ function stamp(date) {
 }
 
 /**
- * Run fn(dir) in a detached worktree of HEAD outside the repo: { value, mainUntouched, removed }.
+ * Run fn(dir) in a detached shared clone of HEAD outside the repo: { value, mainUntouched, removed }.
  * @remarks The folder is written to created.jsonl before git creates it, and it is removed in every case.
+ * A clone writes nothing under .git of the repo, so it works when the sandbox denies .git/worktrees.
  */
 async function withWorktree(ctx, purpose, links, fn) {
   const top = ctx.repo.top;
@@ -464,10 +475,10 @@ async function withWorktree(ctx, purpose, links, fn) {
   const rels = (Array.isArray(links) ? links : []).filter((rel) => typeof rel === 'string');
   const { id } = created.add(ctx, { kind: 'worktree', path: dir, scope: 'run', meta: { purpose, links: rels } });
   fs.mkdirSync(ctx.tempRoot, { recursive: true });
-  const added = gitlib.git(top, ['worktree', 'add', '--detach', '-q', dir, before.head]);
+  const added = require('./cleanroom').cloneAt(top, dir, before.head);
   if (added.code !== 0) {
     if (dropWorktree(top, dir, [])) created.markRemoved(ctx, id, { how: 'not created' });
-    throw fail('EWORKTREE', `git could not create the worktree: ${added.stderr.trim().split('\n')[0]}`);
+    throw fail('EWORKTREE', `git could not create the throwaway clone: ${added.stderr.trim().split('\n')[0]}`);
   }
   let made = [];
   let value;

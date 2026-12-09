@@ -83,6 +83,27 @@ test('wavemerge: 3 tasks, one conflict -> 2 merged, conflict kept, feature branc
   assert.strictEqual(wave.taskStates(w.mainCtx())['T-003'], 'started');
 });
 
+test('wavemerge: the integration checkout is a shared clone, so a merge works when .git/worktrees cannot be written', async (t) => {
+  const w = makeWaveWorld(t);
+  open(w, 2);
+  w.builder('T-002', 'aaaa1111', { 'src/a/one.txt': 'one\n' });
+  w.builder('T-003', 'bbbb2222', { 'src/b/two.txt': 'two\n' });
+  const dir = path.join(w.repo.top, '.git', 'worktrees');
+  const before = fs.readdirSync(dir).sort();
+  const mode = fs.statSync(dir).mode & 0o777;
+  fs.chmodSync(dir, 0o555);
+  let r;
+  try {
+    r = await merge(w);
+  } finally {
+    fs.chmodSync(dir, mode);
+  }
+  assert.deepStrictEqual([r.state, r.merged], ['merged', ['T-002', 'T-003']]);
+  assert.strictEqual(w.head(), r.head);
+  assert.strictEqual(w.repo.read('src/b/two.txt'), 'two\n');
+  assert.ok(fs.readdirSync(dir).every((name) => before.includes(name)), 'no new entry under .git/worktrees');
+});
+
 test('wavemerge: interaction bug -> bisect names the task, the rest is merged', async (t) => {
   const w = makeWaveWorld(t);
   open(w);

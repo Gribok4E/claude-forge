@@ -259,3 +259,36 @@ test('a user-typed skill that is not the forge command of the injection (a plant
   assert.strictEqual(hook(input('pause', armed.top, { command_name: '/forge:pause' })).status, 0);
   assert.deepStrictEqual(names(repoTickets(armed.top)).length, 1);
 });
+
+test('/forge:start with no text, typed by the user: the hook moves the protected branch of a renamed feature; any other form moves nothing', () => {
+  const pf = require('../scripts/lib/protected-feature');
+  const gitdir = require('../scripts/lib/gitdir');
+  const repo = makeRepo({ files: { 'a.txt': 'a\n' }, branch: 'feature/new-name' });
+  try {
+    const root = gitdir.controlRoot(gitdir.findRepo(repo.top));
+    pf.note(root, { feature: 'shop', branch: 'feature/old-name', state: 'armed', home: repo.top });
+    const M = 'FORGE_ARGS_END_7f3a91';
+    const head = `node "${ROOT}/scripts/cli.js" entry start --session "${SESSION}" --stdin <<'${M}'`;
+    const env = harness.hookEnv(path.join(outside, 'home-move', 'forge'));
+    const branch = () => pf.latest(root).get('shop').branch;
+    const tries = [
+      [{ invoked_by: 'claude' }, `${head}\n\n${M}`],
+      [{}, `${head}\nan idea\n${M}`],
+      [{ command_name: 'forge:status' }, `${head}\n\n${M}`],
+      [{}, `node "/elsewhere/scripts/cli.js" entry start --session "${SESSION}" --stdin <<'${M}'\n\n${M}`],
+    ];
+    for (const [more, command] of tries) {
+      const data = input('forgeEntry', repo.top, more);
+      data.tool_input.command = command;
+      assert.strictEqual(hook(data, env).status, 0);
+      assert.strictEqual(branch(), 'feature/old-name', command);
+    }
+    const data = input('forgeEntry', repo.top);
+    data.tool_input.command = `${head}\n\n${M}`;
+    const r = hook(data, env);
+    assert.deepStrictEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+    assert.strictEqual(branch(), 'feature/new-name');
+  } finally {
+    repo.cleanup();
+  }
+});

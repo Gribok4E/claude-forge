@@ -85,11 +85,11 @@ function sealWritten(ctx, feature, written) {
   return records.length > 0;
 }
 
-function noteFeature(controlRoot, feature, record) {
+function noteFeature(controlRoot, feature, record, rearm) {
   if (!record || record.kind === 'quick' || record.kind === 'program') return;
-  protectedFeature.tryNote(controlRoot, {
-    feature, branch: record.branch, state: record.state, home: record.home, identity: protectedFeature.identityOf(controlRoot, feature, record),
-  });
+  const info = { feature, branch: record.branch, state: record.state, home: record.home, identity: protectedFeature.identityOf(controlRoot, feature, record) };
+  if (rearm) protectedFeature.tryRearm(controlRoot, info);
+  else protectedFeature.tryNote(controlRoot, info);
 }
 
 function appendTo(ctx, feature, events, options) {
@@ -165,7 +165,7 @@ function create(ctx, type, data) {
   try {
     if (replace) setAside(featurePaths, ctx.now());
     const result = appendTo(ctx, d.feature, events);
-    noteFeature(ctx.controlRoot, d.feature, result.control);
+    noteFeature(ctx.controlRoot, d.feature, result.control, type === 'feature.adopted');
     ctx.reload();
     return { seq: result.seq, feature: d.feature };
   } catch (err) {
@@ -358,10 +358,20 @@ function moveRecord(controlRoot, from, to) {
   });
 }
 
-/** Move the record of the feature to another branch: { seq }. Without a feature on this branch it takes the one whose home is this checkout. */
+/**
+ * Move the record of the feature to another branch: { seq }. Without a feature on this branch it takes the one whose home is this checkout.
+ * A feature found through its protected row (via 'protected') moves from the branch of its registry record.
+ * <remarks>The protected branch moves only outside the sandbox. Under the sandbox the PreSkillShellCommand hook of /forge:start moved it first;
+ * a move it did not record leaves the protected branch, so both branches stay locked (why 'damaged').</remarks>
+ */
 function rebranch(ctx, to) {
   if (typeof to !== 'string' || to === '') throw fail('EREPO', 'the target branch is missing');
-  let target = ctx.feature ? { feature: ctx.feature.name, branch: ctx.lookup.recordBranch } : null;
+  let target = null;
+  if (ctx.feature) {
+    const from = ctx.lookup.via === 'protected' ? registry.mainBranchOf(registry.read(ctx.controlRoot), ctx.feature.name) : ctx.lookup.recordBranch;
+    if (!from) throw fail('ENOFEATURE', `the feature ${ctx.feature.name} has no branch record to move`);
+    target = { feature: ctx.feature.name, branch: from };
+  }
   if (!target) target = movedFeature(ctx);
   if (!target) throw fail('ENOFEATURE', 'no single forge feature belongs to this checkout');
   if (target.branch === to) return { seq: control.load(path.join(ctx.controlRoot, target.feature)).ledger.seq };
@@ -369,6 +379,7 @@ function rebranch(ctx, to) {
   moveRecord(ctx.controlRoot, target.branch, to);
   try {
     const result = appendTo(ctx, target.feature, [event]);
+    protectedFeature.tryMove(ctx.controlRoot, target.feature, target.branch, to);
     ctx.reload();
     return { seq: result.seq };
   } catch (err) {

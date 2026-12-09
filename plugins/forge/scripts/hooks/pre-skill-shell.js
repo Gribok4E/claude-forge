@@ -57,6 +57,26 @@ function markerBreak(command) {
   return rest.slice(first + 1).some((line) => line.trim() !== '');
 }
 
+/** True when the command is the /forge:start injection of this plugin with no user text: the form that moves a feature after a branch rename. */
+function startWithoutText(command, pluginRoot) {
+  const lines = command.replace(/\\/g, '/').split(/\r?\n/);
+  const root = String(pluginRoot).replace(/\\/g, '/').replace(/\/+$/, '');
+  const head = new RegExp(`^node "([^"]+)/scripts/cli\\.js" entry start --session "[^"]*" --stdin <<'${DELIMITER}'$`).exec(lines[0]);
+  if (!head || head[1] !== root) return false;
+  const end = lines.indexOf(DELIMITER, 1);
+  return end !== -1 && lines.slice(1, end).every((line) => line.trim() === '') && lines.slice(end + 1).every((line) => line.trim() === '');
+}
+
+/** The user typed /forge:start with no text: record a K07 branch move in the protected store here, outside the sandbox. A failure changes nothing. */
+function recordMove(input, command, pluginRoot, cwd) {
+  if (input.invoked_by !== 'user' || text(input.command_name).replace(/^\/+/, '') !== 'forge:start' || !startWithoutText(command, pluginRoot)) return;
+  try {
+    require('../lib/protected-feature').moveForStart(require('../lib/gitdir').findRepo(cwd));
+  } catch (err) {
+    void err;
+  }
+}
+
 /** Run the typed action here, outside the sandbox, and write its result ticket into the protected folder. */
 async function act(h, input, parsed, cwd) {
   const typed = require('../typed');
@@ -74,7 +94,7 @@ async function act(h, input, parsed, cwd) {
 }
 
 /**
- * PreSkillShellCommand: liveness; for a typed forge command the check that the user typed it, then the action itself.
+ * PreSkillShellCommand: liveness; for a typed forge command the check that the user typed it, then the action itself; for /forge:start with no text the protected branch move.
  * <remarks>The injection that runs after this hook is sandboxed and only prints the result. Without this hook a typed command changes nothing.</remarks>
  */
 async function run(h) {
@@ -84,7 +104,10 @@ async function run(h) {
   const command = commandOf(input);
   if (markerBreak(command)) return h.out.deny(messages['K-MARKER']());
   const parsed = tickets.parseInjection(command, h.pluginRoot);
-  if (!parsed.isTyped) return h.out.pass();
+  if (!parsed.isTyped) {
+    recordMove(input, command, h.pluginRoot, cwd);
+    return h.out.pass();
+  }
   const name = nameOf(input, parsed.argv);
   if (input.invoked_by !== 'user') return h.out.deny(messages['K-NOTUSER'](name));
   if (text(input.command_name).replace(/^\/+/, '') !== 'forge:' + parsed.argv[0]) return h.out.deny(messages['K-NOTUSER']('forge:' + parsed.argv[0]));
@@ -93,4 +116,4 @@ async function run(h) {
   return h.out.pass();
 }
 
-module.exports = { blocking: true, scope: 'always', run, messages, markerBreak };
+module.exports = { blocking: true, scope: 'always', run, messages, markerBreak, startWithoutText };

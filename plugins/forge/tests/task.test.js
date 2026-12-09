@@ -125,7 +125,7 @@ test('task: start, red, green print their lines; a refusal is exit 1 with the ex
   assert.strictEqual(red.lines[1], 'failing: 2 new, 0 known   total 3');
   const refused = await run(toy, ['green', 'T-002']);
   assert.strictEqual(refused.code, 1);
-  assert.match(refused.error, /^T-002 red: 2 failed\. /);
+  assert.match(refused.error, /^T-002 green failed: 2 failed\. /);
   assert.deepStrictEqual(await run(toy, ['retry', 'T-002', '--decision', 'D-001']), { code: 1, lines: [], error: 'T-002 is not stopped' });
   assert.deepStrictEqual(await run(toy, ['reopen-test', 'src/base.txt', '--reason', 'too short']), { code: 1, lines: [], error: '--reason is required (10 characters or more)' });
   const reopened = await run(toy, ['reopen-test', 'tests/value.cases', '--reason', 'the spec says the text is trimmed']);
@@ -154,7 +154,7 @@ test('output limit: 500 failing tests print at most 40 lines', async () => {
   const green = await run(toy, ['green', 'T-002']);
   assert.strictEqual(green.code, 1);
   assert.ok(green.error.length < 1200, `${green.error.length} characters`);
-  assert.match(green.error, /^T-002 red: 500 failed\. /);
+  assert.match(green.error, /^T-002 green failed: 500 failed\. /);
 });
 
 test('task: the real CLI gives exit 0, 1, 2 and 3', () => {

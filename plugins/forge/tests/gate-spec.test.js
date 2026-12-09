@@ -400,7 +400,7 @@ test('summary: the contract shape, at most 34 lines, the lists of the sample', (
   assert.ok(s.what.length <= 3 && s.extra.length <= 20);
   assert.ok(s.what.length + s.extra.length + s.sourcesNotChecked.length + s.weakened.length + s.notVerified.length + s.veto.length <= 34);
   assert.match(s.what[0], /size M, depth standard\. Gates after this: design, plan, m<N>, finish$/);
-  assert.strictEqual(s.what[1], `Read: ${SPEC} (73 prose lines, 5 tables)`);
+  assert.strictEqual(s.what[1], `Read: ${SPEC} (68 prose lines, 5 tables)`);
   assert.strictEqual(s.what[2], 'Requirements 5, criteria 12');
   const extra = s.extra.join('\n');
   assert.match(extra, /^Rules: BR-014 new, BR-015 relied on, BR-016 new, BR-017 new\. Edge rows 11, abuse rows 4, 9 unlisted state pairs rejected\.$/m);
@@ -472,6 +472,20 @@ test('tier S: the plan part is linted, the summary adds the plan lines, the gate
   assert.ok(s.extra.some((line) => /^Plan verify: task /.test(line)));
   const can = gate.canApprove(fresh(w));
   assert.deepStrictEqual([can.ok, can.extras.tier, can.extras.gates, can.extras.ui], [true, 'S', ['finish'], false]);
+});
+
+test('tier S: a manifest file in the plan part is red at the spec gate (lint "tier") and in lint all, before any code', async () => {
+  const w = checked(smallWorld());
+  w.repo.write(SPEC, w.repo.read(SPEC).replace('(files: src/Reports/**)', '(files: src/Reports/**, package.json)'));
+  const results = await runLints(fresh(w));
+  assert.deepStrictEqual(red(results), ['tier']);
+  assert.match(results.tier.lines[0], /^Tier S does not fit: the plan part names package\.json \(manifest file\)\. Ask the user, then run forgectl change tier M\.$/);
+  assert.strictEqual(gate.lintNames(fresh(w)).includes('tier'), true);
+  assert.strictEqual(gate.lintNames(fresh(world())).includes('tier'), false, 'tier M has the tier lint at the plan gate');
+  const all = forgectl(w, ['lint', 'all']);
+  assert.strictEqual(all.code, 1, all.out + all.err);
+  assert.match(all.out, /^lint all: FAIL .*, tier FAIL$/m);
+  assert.match(all.out, /^tier: FAIL {2}Tier S does not fit: the plan part names package\.json/m);
 });
 
 test('extras.ui is true only when the UI track of tier M or L was started', () => {

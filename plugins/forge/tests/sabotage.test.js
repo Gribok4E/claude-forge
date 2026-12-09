@@ -222,6 +222,25 @@ test('sabotage: no run when a data target is not local', async () => {
   await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, SIGN] }), 'ETARGETS', /^sabotage: data targets are not all local \(forgectl targets\)\. No run\.$/);
 });
 
+test('sabotage: the throwaway checkout is a shared clone, so it works when .git cannot get a worktrees folder', async () => {
+  const w = world({ audit: true });
+  const gitDir = path.join(w.repo.top, '.git');
+  fs.mkdirSync(w.ctx.tempRoot, { recursive: true });
+  created.list(w.ctx, {});
+  const mode = fs.statSync(gitDir).mode & 0o777;
+  fs.chmodSync(gitDir, 0o555);
+  let done;
+  try {
+    done = await sabotage.withWorktree(w.ctx, 'canary', [], async (dir) => [fs.readFileSync(path.join(dir, 'src', 'calc.js'), 'utf8'), fs.statSync(path.join(dir, '.git')).isDirectory()]);
+  } finally {
+    fs.chmodSync(gitDir, mode);
+  }
+  assert.deepStrictEqual(done.value, [w.repo.read('src/calc.js'), true]);
+  assert.deepStrictEqual([done.removed, done.mainUntouched], [true, true]);
+  assert.ok(!fs.existsSync(path.join(gitDir, 'worktrees')));
+  assert.strictEqual(liveWorktrees(w), 1);
+});
+
 test('sabotage: a leftover worktree of a dead session is removed by the next run', async () => {
   const w = world({ audit: true });
   const old = path.join(w.ctx.tempRoot, 'sabotage-old');

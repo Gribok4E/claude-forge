@@ -12,7 +12,7 @@ const tracelib = require('../lib/tracelib');
 const TRACE_CODES = ['T01', 'T02', 'T10', 'T15', 'T21', 'T25', 'T30', 'T60'];
 const BUDGET_CODES = ['B01', 'B02'];
 const CITE_CODES = ['C01', 'C02', 'C03', 'C04', 'C05'];
-const PLAN_PART_CODES = ['P2', 'P3', 'P4'];
+const PLAN_PART_CODES = ['P2', 'P3', 'P4', 'tier'];
 const SIGNALS = 'signals';
 const RULES = 'rules';
 const BR = /^BR-\d{3}$/;
@@ -139,8 +139,13 @@ function approvedSet(ctx) {
 function planPartProblems(ctx) {
   if (ctx.feature.control.tier !== 'S') return [];
   const plandoc = optional(ctx, 'lib', 'plandoc');
-  if (!plandoc || typeof plandoc.lintPlan !== 'function') return [];
-  return plandoc.lintPlan(ctx, { tier: 'S' }).map((item) => ({ code: String(item.id), id: 'plan part', msg: item.msg, level: item.level === 'warn' ? 'warn' : 'error' }));
+  const out = [];
+  if (plandoc && typeof plandoc.lintPlan === 'function') {
+    out.push(...plandoc.lintPlan(ctx, { tier: 'S' }).map((item) => ({ code: String(item.id), id: 'plan part', msg: item.msg, level: item.level === 'warn' ? 'warn' : 'error' })));
+  }
+  const result = require('../lib/tiercheck').recheck(ctx);
+  if (!result.ok) out.push(problem('tier', 'plan part', result.message));
+  return out;
 }
 
 function committedProblems(ctx) {

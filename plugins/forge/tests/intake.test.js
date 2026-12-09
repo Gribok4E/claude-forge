@@ -185,6 +185,21 @@ test('check: refusals with their exact text (no repo, detached, rebase, active f
   assert.strictEqual(run(sick, armArgs()).err, failed.err);
 });
 
+test('check: a saved hooks-alive failure does not refuse while a hook is alive now, the same rule as the machine line of /forge:start', () => {
+  const entrylib = require('../scripts/lib/entrylib');
+  const repo = repoWith();
+  saveDoctor(repo, [{ name: 'hooks-alive', status: 'fail', line: 'no hook has ever run in this repository', fix: 'start a new session' }]);
+  const cold = run(repo, ['check']);
+  assert.deepStrictEqual([cold.code, cold.err], [1, 'Doctor failed: hooks-alive: no hook has ever run in this repository. Fix: start a new session. Run /forge:doctor.']);
+  touchAlive(repo);
+  const ctx = ctxFor(repo);
+  assert.strictEqual(entrylib.machine(ctx).fail, null);
+  assert.strictEqual(entrylib.failedCheck(ctx, { results: [{ name: 'hooks-alive', status: 'fail' }] }), null);
+  const warm = run(repo, ['check']);
+  assert.strictEqual(warm.code, 0, warm.err);
+  assert.ok(warm.lines.some((line) => /^doctor\s+ok \(cached\)$/.test(line)) || warm.lines.join('\n').includes('ok (cached)'), warm.lines.join('\n'));
+});
+
 test('check: a bad shape is exit 2 with one line per error; unknown flags and sub-commands are exit 2', () => {
   const repo = repoWith();
   const bad = run(repo, ['check', '--shape', 'features=1,req=0,areas=1,data=some,contract=add,component=no,ui=none']);

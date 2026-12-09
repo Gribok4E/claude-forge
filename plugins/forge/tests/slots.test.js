@@ -50,6 +50,27 @@ test('slots: slotOf is 0 for the main checkout, an unknown folder and a broken f
   assert.deepStrictEqual(slots.read(ctx.controlRoot), []);
 });
 
+test('slots: when git cannot write .git/worktrees (the sandbox), add refuses with the command for the user terminal and keeps no live record', (t) => {
+  const w = programWorld(t);
+  const ctx = w.ctxAt(w.repo.top);
+  const denied = path.join(w.repo.top, '.git', 'worktrees');
+  fs.mkdirSync(denied, { recursive: true });
+  const before = created.list(ctx, {}).length;
+  const mode = fs.statSync(denied).mode & 0o777;
+  fs.chmodSync(denied, 0o555);
+  let got;
+  try {
+    got = codeOf(() => w.add('F-01'));
+  } finally {
+    fs.chmodSync(denied, mode);
+  }
+  assert.strictEqual(got.code, 'ESLOT_SANDBOX');
+  assert.match(got.message, /^refused: git cannot write the new checkout from here .+ The user runs it in a terminal: cd ".+" && node ".+cli\.js" wt add F-01$/);
+  assert.strictEqual(created.list(ctx, {}).length, before);
+  assert.deepStrictEqual(slots.read(ctx.controlRoot).filter((row) => row.slot > 0), []);
+  assert.strictEqual(w.add('F-01').slot, 1, 'a later run outside the sandbox works');
+});
+
 test('slots: lowest free slot; a 4th checkout refused; a non-program refused; linked items refused', (t) => {
   const w = programWorld(t);
   const ctx = w.ctxAt(w.repo.top);

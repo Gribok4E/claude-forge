@@ -176,7 +176,7 @@ function lastDoctor(ctx) {
 function doctorFact(ctx) {
   const run = lastDoctor(ctx);
   if (!run) return { text: 'WARN: not run in the last 12 hours. The user can type /forge:doctor', warn: true };
-  const failed = run.results.find((item) => item && item.status === 'fail');
+  const failed = require('../lib/entrylib').failedCheck(ctx, run);
   if (failed) {
     const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim().replace(/[.]+$/, '');
     throw refusal(1, `Doctor failed: ${failed.name}: ${clean(failed.line)}. Fix: ${clean(failed.fix) || 'see /forge:doctor'}. Run /forge:doctor.`);

@@ -80,6 +80,36 @@ test('canary: the real recipes name only steps that the standard run plants', ()
   assert.deepStrictEqual(canary.STANDARD_STEPS, ['format', 'lint', 'test']);
 });
 
+test('canary: nodeTestFolder reads the folder of a "node --test" line; another runner gives null', () => {
+  const f = canary.nodeTestFolder;
+  assert.strictEqual(f(['node', '--test', 'test/'], ''), 'test');
+  assert.strictEqual(f(['node', '--test', '--test-reporter', 'junit', '--test-reporter-destination', 'out/j.xml', 'spec/unit'], ''), 'spec/unit');
+  assert.strictEqual(f(['node', '--test', '--test-reporter=junit', 'test/**/*.test.js'], 'pkg'), 'pkg/test');
+  assert.strictEqual(f(['node', '--test', 'test/a.test.js'], ''), 'test');
+  assert.strictEqual(f(['node', '--test'], ''), 'test');
+  assert.strictEqual(f(['npx', 'vitest', 'run'], ''), null);
+  assert.strictEqual(f(['node', 'run-tests.js'], ''), null);
+  const vitest = { step: 'unit-tests', file: 'src/forge-canary.test.ts', content: "import { test } from 'vitest';\n" };
+  const info = { fast: ['node', '--test', 'test/'], cwd: '' };
+  assert.deepStrictEqual(canary.canariesFor([CANARIES[0], vitest], info).map((c) => [c.step, c.file]), [['format', 'src/ForgeCanaryFormat.js'], ['unit-tests', 'test/forge-canary.test.js']]);
+  assert.deepStrictEqual(canary.canariesFor([CANARIES[0]], info).map((c) => c.step), ['format', 'unit-tests'], 'a recipe without a test canary gets one');
+  assert.deepStrictEqual(canary.canariesFor([vitest], { fast: ['npx', 'vitest'], cwd: '' }), [vitest]);
+});
+
+test('canary: a "node --test" line with a junit file in an ignored folder: the control run is green and the node:test canary goes red', async () => {
+  const vitest = { step: 'unit-tests', file: 'src/forge-canary.test.ts', content: "import { expect, test } from 'vitest';\n\ntest('canary must fail', () => {\n  expect(true).toBe(false);\n});\n" };
+  const task = 'node --test --test-reporter=junit --test-reporter-destination=results/junit.xml test/';
+  const w = world({ task, recipe: { steps: [], canaries: [vitest], worktreeLinks: [], worktreePrepare: [] } });
+  w.repo.write('test/sum.test.js', "'use strict';\nconst test = require('node:test');\nconst assert = require('node:assert');\ntest('sum', () => assert.strictEqual(1 + 1, 2));\n");
+  w.repo.commit('a node test');
+  const result = await canary.run(w.ctx, { depth: 'standard' });
+  assert.strictEqual(result.control.state, 'green', 'the results folder is made before the control run');
+  const step = result.steps.find((s) => s.step === 'unit-tests');
+  assert.deepStrictEqual([step.file, step.state], ['test/forge-canary.test.js', 'red-unnamed'], 'red: the junit reporter writes to a file, so the output does not name it');
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(fs.existsSync(path.join(w.repo.top, 'test', 'forge-canary.test.js')), false);
+});
+
 test('canary: deep depth plants a canary for every step', async () => {
   const w = world();
   const result = await canary.run(w.ctx, { depth: 'deep' });

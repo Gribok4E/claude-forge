@@ -527,6 +527,46 @@ function failedOutside(result) {
   return result.set.result.tests.filter((test) => test.outcome === 'failed' && names.has(baselineLib.testName(test))).map(verdict.displayName).sort();
 }
 
+function testIds(name, pattern) {
+  const found = new Set();
+  for (const m of String(name).matchAll(pattern)) {
+    const id = verdict.normalizeId(m[0]);
+    found.add(id);
+    found.add(id.replace(/\.\d+$/, ''));
+  }
+  return found;
+}
+
+/**
+ * Failed tests outside the baseline that test only IDs of later cards of the same milestone (not started yet): baseline names.
+ * The test author writes the held tests of a whole milestone, so the tests of a later card fail until that card is built.
+ */
+function laterHeldFailures(ctx, card, st, result, coverage) {
+  if (!card.milestone || isSmall(ctx)) return [];
+  const own = new Set();
+  const later = new Set();
+  for (const other of cards(ctx)) {
+    if (other.milestone !== card.milestone) continue;
+    const t = st.tasks[other.id];
+    const waiting = other.id !== card.id && (!t || t.state === 'todo');
+    for (const id of automatedIds(other, coverage)) (waiting ? later : own).add(id);
+  }
+  if (later.size === 0) return [];
+  const pattern = verdict.idPattern(ctx.pluginRoot);
+  const names = new Set(baselineLib.outside(result.set.result, result.base).failed);
+  return result.set.result.tests.filter((test) => {
+    if (test.outcome !== 'failed' || !names.has(baselineLib.testName(test))) return false;
+    const ids = [...testIds(test.name, pattern)];
+    return ids.some((id) => later.has(id)) && !ids.some((id) => own.has(id));
+  }).map(baselineLib.testName);
+}
+
+function withExpected(base, names) {
+  if (names.length === 0) return base;
+  const record = base && base.kind !== 'empty' ? base : {};
+  return Object.assign({}, record, { kind: record.kind || 'later-cards', failed: (record.failed || []).concat(names) });
+}
+
 function failingIds(result, ids) {
   return ids.filter((id) => !(result.set.ids[id] || []).some((item) => item.status === 'failed'));
 }
@@ -774,11 +814,13 @@ async function red(ctx, id) {
     throw refuse(`the run wrote no test results: this is not a red test run. log: ${result.log}`);
   }
   const failed = failedOutside(result);
-  if (failed.length === 0) {
+  const all = automatedIds(card, contract.coverage);
+  const wanted = all.filter((item) => !t.proven.includes(item));
+  const restart = wanted.length === 0 && all.length > 0;
+  if (failed.length === 0 && !restart) {
     closeRun(result, 'green', []);
     throw refuse('no test failed: a test must fail before the code exists');
   }
-  const wanted = automatedIds(card, contract.coverage).filter((item) => !t.proven.includes(item));
   const missing = failingIds(result, wanted);
   if (missing.length > 0) {
     closeRun(result, 'red', [`no failing test for ${missing.length} IDs`]);
@@ -798,6 +840,7 @@ async function red(ctx, id) {
     lines: [
       `${id} red (run ${result.run.run}, ${Math.round(result.r.seconds)} s)`,
       `failing: ${failed.length} new, ${known} known   total ${result.set.total}`,
+      ...(restart && failed.length === 0 ? [`restart: every ID was red before (${listed(all, 12)}); no new failing test is needed`] : []),
       ...namesBlock(failed, 5),
       `frozen: ${files.length} test files (${held} held, ${files.length - held} new)`,
       `next: write the code, then: forgectl task green ${id}`,
@@ -866,7 +909,7 @@ function failedRun(ctx, id, t, result, tree, reasons) {
     reason: reasons.includes('zero tests ran') ? 'zero-tests' : cut(reasons.join('; '), 200), text: cut(reasons.join('; '), 200),
   });
   const count = result.set.failed > 0 ? `${result.set.failed} failed. ${names.slice(0, 5).map((name) => cut(name, NAME_CHARS)).join('; ')}` : reasons.join('; ');
-  let text = `${id} red: ${count}`;
+  let text = `${id} green failed: ${count}`;
   if (attempt === 2) text += ' Second failed run: read the debug guide: forgectl guide debug';
   if (attempt >= MAX_FAILS) text += ' ' + stopText(id);
   return refuse(`${text} log: ${result.log}`);
@@ -903,7 +946,8 @@ async function green(ctx, id) {
     closeRun(result, 'invalid', ['the code changed during the run']);
     throw refuse('the code changed during the run. Run it again.');
   }
-  const judged = verdict.judge(result.set, result.r.exit, result.base);
+  const later = laterHeldFailures(ctx, card, st, result, contract.coverage);
+  const judged = verdict.judge(result.set, result.r.exit, withExpected(result.base, later));
   if (judged.status !== 'green') throw failedRun(ctx, id, t, result, tree, judged.reasons);
   const stillRed = notPassing(result, redNames(ctx, t));
   if (stillRed.length > 0) {
@@ -932,6 +976,7 @@ async function green(ctx, id) {
     `${id} green (run ${result.run.run}, ${Math.round(result.r.seconds)} s)   total ${set.total}, passed ${set.passed}${set.skipped > 0 ? `, skipped ${set.skipped} (baseline)` : ''}${set.failed > 0 ? `, failed ${set.failed} (baseline)` : ''}`,
     card.files.length > 0 ? `scope: ${changed.length} ${changed.length === 1 ? 'file' : 'files'}, all in the card` : `scope: ${changed.length} files (the card names no files)`,
   ];
+  if (later.length > 0) lines.push(`expected to fail: ${later.length} held tests of later cards of ${card.milestone} (${listed(later.map((name) => cut(name, NAME_CHARS)), 3)})`);
   if (flaky.length > 0) lines.push(`flaky: ${listed(flaky.map((name) => cut(name, NAME_CHARS)), 3)} (listed at the gate)`);
   if (protectedChanged.length > 0) lines.push(`protected files changed: ${listed(protectedChanged, 5)} (listed at the gate)`);
   const next = nextCard(cards(ctx), st, id);

@@ -385,7 +385,12 @@ function parseDomain(text) {
   return out;
 }
 
-/** Count prose lines: not empty, not in a code fence, not a table row, not an HTML comment. options.untilMarker: stop at that line. */
+const STRUCTURE_LINE = /^(#{2,6} (R|BR)-\d{3}\b|(conditions|examples):$|- (AC-\d{3}\.\d+|R-\d{3}|BR-\d{3}(\.\d+)?):? \(?withdrawn\)?$)/;
+
+/**
+ * Count prose lines: not empty, not in a code fence, not a table row, not an HTML comment. options.untilMarker: stop at that line.
+ * The structure lines that the templates require do not count: the R- and BR- headings, the "conditions:" and "examples:" labels and withdrawn stubs.
+ */
 function proseLines(text, options) {
   const until = options && options.untilMarker ? options.untilMarker : null;
   let count = 0;
@@ -397,7 +402,7 @@ function proseLines(text, options) {
       fence = !fence;
       continue;
     }
-    if (fence || trimmed === '' || trimmed.startsWith('|') || isComment(trimmed)) continue;
+    if (fence || trimmed === '' || trimmed.startsWith('|') || isComment(trimmed) || STRUCTURE_LINE.test(trimmed)) continue;
     count += 1;
   }
   return count;

@@ -196,6 +196,31 @@ test('start after a branch rename (K07): no text moves the feature here; an idea
   assert.strictEqual(store.gateView(repo.top).control.branch, 'feature/invoice-export');
 });
 
+test('start after a rename under the sandbox: the hook moved the protected branch first, the entry moves the ledger and the gate is not damaged', () => {
+  const pf = require('../scripts/lib/protected-feature');
+  const gitdir = require('../scripts/lib/gitdir');
+  const repo = newRepo();
+  const ctx = armFixture(repo, { feature: 'inv-export' });
+  store.gateView(repo.top);
+  repo.git(['branch', '-m', 'feature/invoice-export']);
+  assert.deepStrictEqual(pf.moveForStart(gitdir.findRepo(repo.top)), { feature: 'inv-export', from: 'feature/inv-export', to: 'feature/invoice-export' });
+  const before = store.gateView(repo.top);
+  assert.deepStrictEqual([before.armed, before.lock.why], [true, 'damaged'], 'locked until the entry runs');
+  const dir = path.join(ctx.controlRoot, 'approvals');
+  const list = [dir].concat(fs.readdirSync(dir).map((name) => path.join(dir, name)));
+  const modes = list.map((file) => fs.statSync(file).mode & 0o777);
+  list.forEach((file) => fs.chmodSync(file, fs.statSync(file).isDirectory() ? 0o555 : 0o444));
+  let moved;
+  try {
+    moved = call('start', repo, '');
+  } finally {
+    list.forEach((file, i) => fs.chmodSync(file, modes[i]));
+  }
+  assert.strictEqual(moved.lines[0], 'Moved: the feature inv-export now belongs to branch feature/invoice-export (it was feature/inv-export). The gate is on for this branch.');
+  const after = store.gateView(repo.top);
+  assert.deepStrictEqual([after.armed, after.feature, after.control.branch, after.lock.why === 'damaged'], [true, 'inv-export', 'feature/invoice-export', false]);
+});
+
 test('start on a branch with a quick record takes the path of a branch with no feature', () => {
   const repo = newRepo();
   const armed = armFixture(repo, { feature: '20261207-quick-000001', kind: 'quick' });

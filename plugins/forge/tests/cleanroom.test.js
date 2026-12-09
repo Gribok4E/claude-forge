@@ -23,7 +23,7 @@ function worktreeDirs(toy) {
   return toy.repo.git(['worktree', 'list', '--porcelain']).split(/\r?\n/).filter((line) => line.startsWith('worktree ')).map((line) => line.slice(9));
 }
 
-test('cleanroom: a detached checkout of the commit in the temp folder, removed by close', () => withToy((toy, ctx) => {
+test('cleanroom: a detached shared clone of the commit in the temp folder, removed by close', () => withToy((toy, ctx) => {
   const head = toy.repo.git(['rev-parse', 'HEAD']);
   const room = cleanroom.open(ctx, 'HEAD');
   assert.strictEqual(room.sha, head);
@@ -32,7 +32,8 @@ test('cleanroom: a detached checkout of the commit in the temp folder, removed b
   assert.ok(!paths.isInside(room.dir, toy.top));
   assert.strictEqual(fs.readFileSync(path.join(room.dir, 'src', 'value.txt'), 'utf8'), 'ok\n');
   assert.strictEqual(room.tree, ctx.live.tree());
-  assert.strictEqual(worktreeDirs(toy).length, 2);
+  assert.strictEqual(worktreeDirs(toy).length, 1, 'no git worktree');
+  assert.ok(fs.existsSync(path.join(room.dir, '.git', 'objects', 'info', 'alternates')), 'a shared clone');
   assert.strictEqual(toy.repo.git(['-C', room.dir, 'rev-parse', '--abbrev-ref', 'HEAD']), 'HEAD', 'detached');
 
   const entries = created.list(ctx, {});
@@ -97,7 +98,7 @@ test('cleanroom: an older commit, and a leftover folder is replaced', () => with
   const again = cleanroom.open(ctx, first, { purpose: 'wave-test' });
   assert.strictEqual(again.dir, old.dir);
   assert.ok(!fs.existsSync(path.join(again.dir, 'left.txt')));
-  assert.strictEqual(worktreeDirs(toy).length, 2);
+  assert.strictEqual(worktreeDirs(toy).length, 1);
   again.close();
   old.close();
   assert.strictEqual(worktreeDirs(toy).length, 1);
@@ -109,12 +110,17 @@ test('cleanroom: an older commit, and a leftover folder is replaced', () => with
   third.close();
 }));
 
-test('cleanroom: a locked checkout is refused', () => withToy((toy, ctx) => {
-  const room = cleanroom.open(ctx, 'HEAD');
-  toy.repo.git(['worktree', 'lock', room.dir]);
+test('cleanroom: a locked worktree left by an older forge is refused; an unlocked one is replaced', () => withToy((toy, ctx) => {
+  const head = toy.repo.git(['rev-parse', 'HEAD']);
+  const dir = path.join(ctx.tempRoot, `final-${head.slice(0, 7)}`);
+  fs.mkdirSync(ctx.tempRoot, { recursive: true });
+  toy.repo.git(['worktree', 'add', '--detach', '-q', dir, head]);
+  toy.repo.git(['worktree', 'lock', dir]);
   assert.throws(() => cleanroom.open(ctx, 'HEAD'), (err) => err.code === 'EREFUSED' && /exists and is locked/.test(err.message));
-  assert.ok(fs.existsSync(path.join(room.dir, 'dev')));
-  toy.repo.git(['worktree', 'unlock', room.dir]);
+  assert.ok(fs.existsSync(path.join(dir, 'dev')));
+  toy.repo.git(['worktree', 'unlock', dir]);
+  const room = cleanroom.open(ctx, 'HEAD');
+  assert.strictEqual(worktreeDirs(toy).length, 1, 'the old worktree is gone');
   room.close();
   assert.ok(!fs.existsSync(room.dir));
 }));
@@ -127,7 +133,7 @@ test('cleanroom: unknown commit, no repository', () => withToy((toy, ctx) => {
   assert.strictEqual(worktreeDirs(toy).length, 1);
 }));
 
-test('cleanroom: clone: true makes a shared clone and writes nothing under .git/worktrees, even when .git is read-only', () => withToy((toy, ctx) => {
+test('cleanroom: the clone writes nothing under .git/worktrees, even when .git is read-only', () => withToy((toy, ctx) => {
   const head = toy.repo.git(['rev-parse', 'HEAD']);
   const gitDir = path.join(toy.top, '.git');
   fs.mkdirSync(ctx.tempRoot, { recursive: true });
@@ -136,7 +142,7 @@ test('cleanroom: clone: true makes a shared clone and writes nothing under .git/
   fs.chmodSync(gitDir, 0o555);
   let room;
   try {
-    room = cleanroom.open(ctx, 'HEAD', { purpose: 'final', clone: true });
+    room = cleanroom.open(ctx, 'HEAD', { purpose: 'final' });
   } finally {
     fs.chmodSync(gitDir, mode);
   }

@@ -31,16 +31,16 @@ function known(top, dir) {
   return worktrees(top).find((item) => paths.same(item.dir, dir)) || null;
 }
 
-function removeWorktree(top, dir) {
-  git.git(top, ['worktree', 'remove', '--force', dir], { timeoutMs: GIT_TIMEOUT_MS });
+function removeDir(top, dir, worktree) {
+  if (worktree) git.git(top, ['worktree', 'remove', '--force', dir], { timeoutMs: GIT_TIMEOUT_MS });
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
-  git.git(top, ['worktree', 'prune']);
+  if (worktree) git.git(top, ['worktree', 'prune']);
 }
 
 function clearOld(top, dir) {
   const old = known(top, dir);
   if (old && old.locked) throw fail('EREFUSED', `the clean checkout ${dir} exists and is locked. Remove it with: git worktree unlock, then git worktree remove`);
-  if (old || fs.existsSync(dir)) removeWorktree(top, dir);
+  if (old || fs.existsSync(dir)) removeDir(top, dir, Boolean(old));
 }
 
 /**
@@ -54,9 +54,9 @@ function cloneAt(top, dir, commit) {
 }
 
 /**
- * A throwaway checkout of one commit: open(ctx, sha, { purpose, clone }) -> { dir, sha, tree, close() }.
- * It is a detached git worktree in the temp folder of the repo, written to created.jsonl first. With clone: true it is a shared clone instead. tree is its code tree id (the docs folder of the feature is left out, as in ctx.live.tree).
- * close() removes it and may be called twice. Throws EREFUSED when the folder is a locked worktree, ESHA for an unknown commit.
+ * A throwaway checkout of one commit: open(ctx, sha, { purpose }) -> { dir, sha, tree, close() }.
+ * It is a detached shared clone in the temp folder of the repo, written to created.jsonl first. tree is its code tree id (the docs folder of the feature is left out, as in ctx.live.tree).
+ * close() removes it and may be called twice. Throws EREFUSED when the folder is a locked worktree left by an older forge, ESHA for an unknown commit.
  */
 function open(ctx, sha, options) {
   if (!ctx || !ctx.repo) throw fail('EREPO', 'not inside a git repository');
@@ -69,19 +69,18 @@ function open(ctx, sha, options) {
   clearOld(top, dir);
   const entry = created.add(ctx, { kind: 'worktree', path: dir, scope: 'run', meta: { purpose, sha: commit } });
   fs.mkdirSync(path.dirname(dir), { recursive: true });
-  const clone = Boolean(options && options.clone);
-  const added = clone ? cloneAt(top, dir, commit) : git.git(top, ['worktree', 'add', '--detach', dir, commit], { timeoutMs: GIT_TIMEOUT_MS });
+  const added = cloneAt(top, dir, commit);
   if (added.code !== 0) {
-    removeWorktree(top, dir);
+    removeDir(top, dir, false);
     created.markRemoved(ctx, entry.id, { how: 'failed' });
-    throw fail('EGIT', `${clone ? 'git clone' : 'git worktree add'} failed: ${added.stderr.trim().split(/\r?\n/).pop()}`);
+    throw fail('EGIT', `git clone failed: ${added.stderr.trim().split(/\r?\n/).pop()}`);
   }
   const docsRel = ctx.feature && ctx.feature.docsRel ? ctx.feature.docsRel : null;
   let closed = false;
   function close() {
     if (closed) return;
     closed = true;
-    removeWorktree(top, dir);
+    removeDir(top, dir, false);
     created.markRemoved(ctx, entry.id, { how: 'cleanroom' });
   }
   try {

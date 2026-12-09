@@ -103,14 +103,19 @@ function lastDoctor(ctx) {
 }
 
 /**
- * The machine line from the saved doctor run of this repository: { line, fail }. fail is the line of the first failed check, or null.
+ * The first failed check of a saved doctor run, or null.
  * <remarks>A saved hooks-alive failure does not count while a hook touched the alive file in the last 60 s.</remarks>
  */
+function failedCheck(ctx, run) {
+  const hookNow = Boolean(ctx.alive && ctx.alive.fresh);
+  return (run && Array.isArray(run.results) ? run.results : []).find((item) => item && item.status === 'fail' && !(hookNow && item.name === 'hooks-alive')) || null;
+}
+
+/** The machine line from the saved doctor run of this repository: { line, fail }. fail is the line of the first failed check (see failedCheck), or null. */
 function machine(ctx) {
   const run = lastDoctor(ctx);
   if (!run) return { line: 'Machine: not checked in the last 12 hours. The user can type /forge:doctor', fail: null };
-  const hookNow = Boolean(ctx.alive && ctx.alive.fresh);
-  const failed = run.results.find((item) => item && item.status === 'fail' && !(hookNow && item.name === 'hooks-alive'));
+  const failed = failedCheck(ctx, run);
   if (failed) return { line: 'Machine: FAIL', fail: oneLine(failed.line || failed.name || 'a check failed') };
   const warns = run.results.filter((item) => item && item.status === 'warn').length;
   return { line: `Machine: ok (last doctor run${warns > 0 ? `, ${warns} warning${warns > 1 ? 's' : ''}` : ''})`, fail: null };
@@ -157,6 +162,6 @@ function hasGuide(ctx, name) {
 }
 
 module.exports = {
-  textOf, stop, stopWith, refuse, refusalOf, brokenReason, featureLine, textLines, saveDraft, machine, hasGuide,
+  textOf, stop, stopWith, refuse, refusalOf, brokenReason, featureLine, textLines, saveDraft, machine, failedCheck, hasGuide,
   MAX_TEXT_LINES, NO_FEATURE, BEGIN, DOCTOR,
 };

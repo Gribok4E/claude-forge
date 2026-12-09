@@ -288,10 +288,53 @@ function wantedIds(ctx) {
   const wanted = Object.keys(map).map((id) => ({ ac: id, milestone: map[id].milestone || null, level: map[id].level }));
   const rules = guarded('./rules');
   const required = rules && typeof rules.requiredIds === 'function' ? rules.requiredIds(ctx) || [] : [];
+  const owners = required.some((id) => !map[id]) ? ruleMilestones(ctx, map) : new Map();
   for (const id of required) {
-    if (!map[id]) wanted.push({ ac: id, milestone: null, level: 'rule' });
+    if (!map[id]) wanted.push({ ac: id, milestone: owners.get(String(id).split('.')[0]) || null, level: 'rule' });
   }
   return wanted;
+}
+
+function planCards(ctx) {
+  const rel = `${ctx.feature.docsRel}/plan.md`;
+  let text = require('./approved').text(ctx, 'plan', rel);
+  if (text === null) {
+    try {
+      text = fs.readFileSync(path.join(ctx.feature.docsAbs, 'plan.md'), 'utf8');
+    } catch (err) {
+      return [];
+    }
+  }
+  return require('./plandoc').parseTasks(text);
+}
+
+function specAcs(ctx) {
+  try {
+    return require('./specdoc').loadDocs(ctx).spec.reqs.flatMap((req) => req.acs.filter((ac) => !ac.withdrawn));
+  } catch (err) {
+    return [];
+  }
+}
+
+/**
+ * The milestone that owns each rule: rule id -> 'M<n>', the lowest milestone of the cards whose "rules:" line names it
+ * and of the coverage rows of the ACs whose text names it. A rule that no card and no AC names has no owner: every milestone wants it.
+ */
+function ruleMilestones(ctx, map) {
+  const out = new Map();
+  const take = (rule, milestone) => {
+    const n = milestoneNumber(milestone);
+    if (typeof n !== 'number') return;
+    const held = milestoneNumber(out.get(rule));
+    if (typeof held !== 'number' || n < held) out.set(rule, `M${n}`);
+  };
+  for (const card of planCards(ctx)) for (const rule of card.rules || []) take(rule, card.milestone);
+  for (const ac of specAcs(ctx)) {
+    const row = map[ac.id];
+    if (!row) continue;
+    for (const rule of String(ac.text || '').match(/BR-\d{3}/g) || []) take(rule, row.milestone);
+  }
+  return out;
 }
 
 function inScope(row, upTo) {

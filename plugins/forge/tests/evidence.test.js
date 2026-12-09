@@ -258,6 +258,23 @@ test('evidence: acStatus reads only a record of the current code tree, and never
   assert.strictEqual(evidence.acStatus(ctx, { upTo: 'M1' })[0].state, 'green');
 }));
 
+test('evidence: a rule row belongs to the lowest milestone of the cards and ACs that name its rule; M1 does not want the rules of M2', (t) => {
+  const rules = require('../scripts/lib/rules');
+  t.mock.method(rules, 'requiredIds', () => ['BR-009.1', 'BR-009.2', 'BR-010.1', 'BR-011.1', 'BR-012.1']);
+  const { PLAN } = require('./fixtures/05-build-verify/toy');
+  const plan = PLAN + '\n### T-002 Export the value\n\n- milestone: M2\n- covers: AC-003.1\n- rules: BR-009, BR-012\n- files: src/**\n\n### T-003 Read early\n\n- milestone: M1\n- covers: AC-001.2\n- rules: BR-012\n- files: src/**\n';
+  withToy({ plan }, (toy, ctx) => {
+    toy.repo.write(`docs/${ctx.feature.name}/spec.md`, '# Spec\n\n## Requirements\n\n### R-003 Export\n\n- AC-003.1: Given a value, when exported, then BR-010 holds.\n');
+    const rows = evidence.acStatus(ctx, { upTo: 'all' }).filter((row) => row.level === 'rule');
+    assert.deepStrictEqual(rows.map((row) => [row.ac, row.milestone]), [
+      ['BR-009.1', 'M2'], ['BR-009.2', 'M2'], ['BR-010.1', 'M2'], ['BR-011.1', null], ['BR-012.1', 'M1'],
+    ]);
+    const m1 = evidence.acStatus(ctx, { upTo: 'M1' }).map((row) => row.ac);
+    assert.deepStrictEqual(m1.filter((id) => id.startsWith('BR-')), ['BR-011.1', 'BR-012.1'], 'a rule no card names stays wanted at every milestone');
+    assert.strictEqual(evidence.acStatus(ctx, { upTo: 'M2' }).filter((row) => row.level === 'rule').length, 5);
+  });
+});
+
 test('evidence: acStatus without an approved plan is ENOPLAN', () => withToy({ plan: false }, (toy, ctx) => {
   assert.throws(() => evidence.acStatus(ctx, { upTo: 'all' }), { code: 'ENOPLAN' });
 }));

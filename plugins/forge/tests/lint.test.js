@@ -13,7 +13,7 @@ const { makeWorld, runCommand, forgectl } = require('./fixtures/03-intake-discov
 isolateGit();
 
 const SPEC = `docs/${mutations.FEATURE}/spec.md`;
-const SHAPE = '(5 R, 12 AC, 4 tables, 18 rows, 1 state table, 4 abuse rows, 73 prose lines)';
+const SHAPE = '(5 R, 12 AC, 4 tables, 18 rows, 1 state table, 4 abuse rows, 68 prose lines)';
 const worlds = [];
 test.after(() => worlds.forEach((world) => world.repo.cleanup()));
 

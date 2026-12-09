@@ -50,6 +50,23 @@ function localClone(from, to, options = {}) {
   return { code: r.code, stdout: r.stdout, stderr: r.stderr };
 }
 
+/**
+ * Copy the objects of one revision of a local repository into top, with every protocol but "file" refused: localFetch(top, from, rev) -> { code, stdout, stderr }.
+ * It writes no ref and no FETCH_HEAD.
+ */
+function localFetch(top, from, rev, options = {}) {
+  if (typeof from !== 'string' || from === '' || typeof rev !== 'string' || !/^[0-9A-Za-z][0-9A-Za-z/._-]*$/.test(rev)) throw fail('ECLONE', 'localFetch needs a source folder and a revision');
+  const source = path.resolve(from);
+  if (!fs.existsSync(source) || !fs.statSync(source).isDirectory()) throw fail('ECLONE', 'the fetch source is not a local folder');
+  const args = ['--no-optional-locks', '-C', top, '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always',
+    'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--', source, rev];
+  const r = run('git', args, {
+    timeoutMs: options.timeoutMs || 120000,
+    env: { GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'file' },
+  });
+  return { code: r.code, stdout: r.stdout, stderr: r.stderr };
+}
+
 function gitError(args, r) {
   const message = `git ${args.join(' ')} failed (exit ${r.code}): ${r.stderr.trim()}`;
   return fail('EGIT', message, { exitCode: r.code, stderr: r.stderr });
@@ -109,4 +126,4 @@ function mergeBase(top, a, b) {
   return oneOrNone(top, ['merge-base', a, b]);
 }
 
-module.exports = { git, gitOk, statusPorcelain, headSha, currentBranch, isAncestor, mergeBase, localClone };
+module.exports = { git, gitOk, statusPorcelain, headSha, currentBranch, isAncestor, mergeBase, localClone, localFetch };

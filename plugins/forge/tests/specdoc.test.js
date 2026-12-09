@@ -142,6 +142,15 @@ test('proseLines: empty lines, table rows, code fences and HTML comments do not 
   assert.strictEqual(specdoc.proseLines(''), 0);
 });
 
+test('proseLines: the structure lines of the templates do not count, so a withdrawn item lowers the count', () => {
+  const rule = ['### BR-009 Cut at a word', 'conditions:', 'examples:', 'A word is cut at the last space.', '## Goals'];
+  const stubs = ['### R-002 (withdrawn)', '- AC-002.1 (withdrawn)', '- BR-011 withdrawn', '- BR-012 (withdrawn)'];
+  assert.strictEqual(specdoc.proseLines(rule.concat(stubs).join('\n')), 2, 'another heading is still counted');
+  const live = ['### R-002 Export', '- AC-002.1: Given a value, when exported, then the file has it.', 'More text.'];
+  assert.ok(specdoc.proseLines(live.join('\n')) > specdoc.proseLines(['### R-002 (withdrawn)', '- AC-002.1 (withdrawn)'].join('\n')));
+  assert.strictEqual(specdoc.proseLines('conditions: total and tier\n- AC-002.1 (withdrawn) because of D-004'), 2, 'a label or stub with more text is prose');
+});
+
 test('rulesHash: stable when another rule or the glossary changes; changes with a touched block or a missing rule', () => {
   const ids = ['BR-014', 'BR-017'];
   const before = specdoc.rulesHash(base.domain, ids);

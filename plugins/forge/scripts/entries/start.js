@@ -27,7 +27,14 @@ function movedItems(ctx) {
   return (ctx.check || []).filter((item) => item && item.code === 'K07');
 }
 
-/** Case K07: the record of the feature belongs to another branch of this checkout. Moves it here. Returns false when the entry must stop. */
+/** The feature that the protected store already holds on this branch while its ledger names another branch: the hook recorded a typed move. */
+function protectedMove(ctx) {
+  const found = ctx.lookup || {};
+  if (!ctx.feature || found.via !== 'protected' || !found.forged || ctx.feature.control.branch === ctx.branch) return [];
+  return [{ feature: ctx.feature.name, from: ctx.feature.control.branch }];
+}
+
+/** Case K07, or a move the hook recorded: the record of the feature belongs to another branch of this checkout. Moves it here. Returns false when the entry must stop. */
 function moveHere(ctx, items) {
   if (items.length > 1) {
     lib.stop(ctx, 'more than one forge feature can belong to this branch', lib.DOCTOR);
@@ -114,7 +121,7 @@ function run(ctx, argv, input) {
   if (broken) return lib.stopWith(ctx, broken);
   const quick = quickOf(ctx);
   if (quick) return withoutFeature(ctx, text, input, null, quick);
-  const moved = ctx.feature ? [] : movedItems(ctx);
+  const moved = ctx.feature ? protectedMove(ctx) : movedItems(ctx);
   if (moved.length > 0 && text === '' && !moveHere(ctx, moved)) return 0;
   if (ctx.feature) return withFeature(ctx, text);
   return withoutFeature(ctx, text, input, moved.length > 0 ? moved[0] : null, null);

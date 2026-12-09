@@ -167,8 +167,11 @@ function runAll(ctx, argv) {
     rules: c.rules, verified: c.verified, unverified: c.unverified, conflict: c.conflict, stale: c.stale,
     notChecked: cite.notChecked.map((item) => item.source),
   });
-  const ok = spec.ok && trace.ok && budget.ok && citeOk;
-  ctx.out.line(`lint all: ${ok ? 'OK' : 'FAIL'}  spec ${spec.ok ? 'ok' : 'FAIL'}, trace ${trace.ok ? 'ok' : 'FAIL'}, budget ${budget.ok ? 'ok' : 'FAIL'}, cite ${citeOk ? 'ok' : 'FAIL'}`);
+  const tier = ctx.feature.control.tier === 'S' ? require('../lib/tiercheck').recheck(ctx) : null;
+  const ok = spec.ok && trace.ok && budget.ok && citeOk && (!tier || tier.ok);
+  const tierPart = tier ? `, tier ${tier.ok ? 'ok' : 'FAIL'}` : '';
+  ctx.out.line(`lint all: ${ok ? 'OK' : 'FAIL'}  spec ${spec.ok ? 'ok' : 'FAIL'}, trace ${trace.ok ? 'ok' : 'FAIL'}, budget ${budget.ok ? 'ok' : 'FAIL'}, cite ${citeOk ? 'ok' : 'FAIL'}${tierPart}`);
+  if (tier && !tier.ok) ctx.out.line(`tier: FAIL  ${tier.message}`);
   ctx.out.line(spec.head);
   ctx.out.lines(problemLines(spec.problems));
   ctx.out.line(trace.head);

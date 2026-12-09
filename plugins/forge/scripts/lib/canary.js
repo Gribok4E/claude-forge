@@ -7,6 +7,7 @@ const diffcheck = require('./diffcheck');
 const gitlib = require('./git');
 const proc = require('./proc');
 const quality = require('./quality');
+const runner = require('./runner');
 const sabotage = require('./sabotage');
 const secretscan = require('./secretscan');
 const store = require('./store');
@@ -20,6 +21,8 @@ const PREPARE_TAIL_CHARS = 400;
 const SECRET_FILES = ['forge-canary.env', '.env'];
 const SKIP_LINES = ["it.skip('forge canary', () => {});", '[Fact(Skip = "forge canary")]', '@pytest.mark.skip(reason="forge canary")'];
 const STEP_ALIASES = { test: ['test', 'unit-tests'], 'unit-tests': ['test', 'unit-tests'] };
+const NODE_TEST_CANARY = "'use strict';\nconst test = require('node:test');\nconst assert = require('node:assert');\n\ntest('forge canary must fail', () => {\n  assert.strictEqual(1, 2);\n});\n";
+const NODE_VALUE_FLAGS = /^(--(test-reporter|test-reporter-destination|test-name-pattern|test-skip-pattern|test-concurrency|test-timeout|test-shard|import|require|loader|experimental-loader|conditions|env-file)|-r)$/;
 
 function fail(code, message, extra) {
   return Object.assign(new Error(message), { code }, extra);
@@ -113,6 +116,33 @@ function wanted(ctx, canaries, depth) {
   return out;
 }
 
+/** The folder, relative to the repo, where a test file runs under a "node --test" task line, or null for another runner. */
+function nodeTestFolder(argv, cwd) {
+  if (!Array.isArray(argv) || !/^node(\.exe)?$/i.test(path.basename(String(argv[0] || ''))) || !argv.includes('--test')) return null;
+  let target = null;
+  for (let i = argv.indexOf('--test') + 1; i < argv.length; i += 1) {
+    const arg = String(argv[i]);
+    if (NODE_VALUE_FLAGS.test(arg)) i += 1;
+    else if (!arg.startsWith('-')) target = arg;
+  }
+  const parts = String(target || 'test').replace(/\\/g, '/').replace(/^\.\//, '').split('/').filter(Boolean);
+  const glob = parts.findIndex((part) => /[*?{[]/.test(part));
+  let folder = glob >= 0 ? parts.slice(0, glob) : parts;
+  if (glob < 0 && /\.[cm]?[jt]s$/.test(parts[parts.length - 1] || '')) folder = parts.slice(0, -1);
+  return String(cwd || '').split('/').filter(Boolean).concat(folder).join('/');
+}
+
+/** The canaries of the recipe; under a "node --test" task line the test canary is a node:test file in the folder the line runs. */
+function canariesFor(list, info) {
+  const folder = nodeTestFolder(info.fast, info.cwd);
+  if (folder === null) return list;
+  const file = (folder ? folder + '/' : '') + 'forge-canary.test.js';
+  const isTest = (c) => c && (STEP_ALIASES[c.step] || []).length > 0;
+  const own = { step: 'unit-tests', file, content: NODE_TEST_CANARY };
+  const out = list.map((c) => (isTest(c) ? Object.assign({}, own, { step: c.step }) : c));
+  return out.some(isTest) ? out : out.concat(own);
+}
+
 function tailOf(r) {
   const text = `${r.stdout || ''}\n${r.stderr || ''}`.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-PREPARE_TAIL_LINES).join(' | ');
   if (secretscan.scanText(text).length > 0) return '(output hidden: it looks like a secret)';
@@ -132,6 +162,7 @@ async function plant(dir, canary, argv, opts) {
   if (fs.existsSync(file)) return { step: canary.step, file: canary.file, state: 'green', exit: null, note: 'the canary file exists in the repository' };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, canary.content);
+  if (opts.contract) runner.makeResultFolders(opts.contract, opts.cwd);
   let r;
   try {
     r = await proc.runAsync(argv[0], argv.slice(1), opts);
@@ -179,7 +210,7 @@ async function run(ctx, options) {
   const guard = targets.guard(ctx, 'attack');
   if (!guard.ok) throw fail('ETARGETS', 'canary: data targets are not all local (forgectl targets). No run.');
   const rec = sabotage.recipe(ctx);
-  const picked = wanted(ctx, Array.isArray(rec.canaries) ? rec.canaries : [], depth);
+  const picked = wanted(ctx, canariesFor(Array.isArray(rec.canaries) ? rec.canaries : [], info), depth);
   const canaries = picked.plant;
   const env = sabotage.runEnv(ctx, info, guard);
   const cwdOf = (dir) => path.join(dir, ...String(info.cwd || '').split('/').filter(Boolean));
@@ -189,10 +220,11 @@ async function run(ctx, options) {
     if (prepared && prepared.code !== 0) {
       return { control: { state: 'prepare-failed', exit: prepared.code, ms: 0, command: prepare.join(' '), tail: tailOf(prepared) }, steps: [] };
     }
+    runner.makeResultFolders({ results: info.resultLines }, cwdOf(dir));
     const first = await proc.runAsync(info.fast[0], info.fast.slice(1), { cwd: cwdOf(dir), env, timeoutMs: opts.controlTimeoutMs || info.timeoutMs || CONTROL_TIMEOUT_MS });
     const control = { state: first.timedOut ? 'timeout' : first.code === 0 ? 'green' : 'red', exit: first.code, ms: first.durationMs };
     if (control.state !== 'green') return { control, steps: [] };
-    const each = { cwd: cwdOf(dir), env, timeoutMs: Math.max(opts.minTimeoutMs || MIN_TIMEOUT_MS, 3 * first.durationMs) };
+    const each = { cwd: cwdOf(dir), env, contract: { results: info.resultLines }, timeoutMs: Math.max(opts.minTimeoutMs || MIN_TIMEOUT_MS, 3 * first.durationMs) };
     const steps = [];
     for (const canary of canaries) steps.push(await plant(dir, canary, info.fast, each));
     return { control, steps };
@@ -239,4 +271,4 @@ function lines(result) {
 
 // #endregion
 
-module.exports = { due, run, lines, protectedHash, builtIn, STANDARD_STEPS };
+module.exports = { due, run, lines, protectedHash, builtIn, nodeTestFolder, canariesFor, STANDARD_STEPS };
