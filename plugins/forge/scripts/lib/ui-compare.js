@@ -12,7 +12,7 @@ const STYLE = ['color', 'background-color', 'border-top-color', 'border-top-widt
 const LOOPBACK = ['127.0.0.1', 'localhost', '[::1]', '::1'];
 const MAX_GROUPS = 10;
 const PIXEL_RATIO = 0.001;
-const PRODUCT_NOT_BUILT = ['product token and text files (forgectl ui gen --product) and the lint of product UI files (forgectl ui check --product): not built in this version'];
+const PRODUCT_THEME = 'a product theme must read the CSS variables (forgectl ui gen --product writes CSS variables only; a MudTheme, Tailwind or JS theme is not checked)';
 const AX_SKIP = new Set(['generic', 'none', 'InlineTextBox', 'StaticText', 'LineBreak', 'paragraph', 'LayoutTable', 'LayoutTableRow', 'LayoutTableCell', 'rowgroup', 'RootWebArea']);
 const RUN_LINE = 'forgectl ui check --built --base-url <loopback url>';
 
@@ -418,7 +418,7 @@ function milestoneLint(ctx, options) {
   }
   const flagged = Array.isArray(record.mustLook) ? record.mustLook.length : 0;
   if (flagged > 0) lines.push(`UI pixels: the picture of ${flagged} built cell(s) differs from the approved picture. Look at them: forgectl ui page --built`);
-  return { ok: true, lines, notVerified: PRODUCT_NOT_BUILT.concat((record.notRun || []).map((item) => 'UI compare: ' + item)) };
+  return { ok: true, lines, notVerified: (milestone === 1 ? [PRODUCT_THEME] : []).concat((record.notRun || []).map((item) => 'UI compare: ' + item)) };
 }
 
 function verdictOf(groups, sabotage) {
@@ -520,5 +520,5 @@ async function compareBuilt(ctx, opts) {
 
 module.exports = {
   compareBuilt, compare, group, accept, PLANTS, parityState, milestoneLint, sabotagePrints, capture, snapshot, isLoopback, builtUrl,
-  lastRecord, deviations, pixelFlag, LEVELS, STYLE, MAX_GROUPS, PIXEL_RATIO, PRODUCT_NOT_BUILT,
+  lastRecord, deviations, pixelFlag, LEVELS, STYLE, MAX_GROUPS, PIXEL_RATIO, PRODUCT_THEME,
 };

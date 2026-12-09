@@ -212,7 +212,7 @@ test('evidence: acStatus joins IDs with both spellings', () => withToy({}, (toy,
     ['AC-001.1', 'M1', 'unit', 'no-test'], ['AC-001.2', 'M1', 'unit', 'no-test'], ['AC-002.1', 'M1', 'manual', 'manual'],
     ['AC-003.1', 'M2', 'e2e', 'no-test'], ['AC-004.1', 'M2', 'nv', 'nv'],
   ]);
-  assert.deepStrictEqual(evidence.counts(none), { automatedGreen: 0, manual: 1, nv: 1, withoutProof: 3 });
+  assert.deepStrictEqual(evidence.counts(none), { automatedGreen: 0, manual: 1, nv: 1, withoutProof: 3, deferred: 0 });
 
   const run = finished(ctx, { milestone: 'M2' }, (record) => {
     record.ids = {
@@ -226,7 +226,7 @@ test('evidence: acStatus joins IDs with both spellings', () => withToy({}, (toy,
   assert.deepStrictEqual(rows.map((row) => row.state), ['green', 'red', 'manual', 'red', 'nv']);
   assert.deepStrictEqual(rows[0].tests, [{ test: 'toy :: AC-001.1 the value is stored', status: 'passed', run: run.run }]);
   assert.deepStrictEqual([rows[2].mark, rows[2].tests, rows[4].mark, rows[0].mark], ['manual', [], 'nv', null]);
-  assert.deepStrictEqual(evidence.counts(rows), { automatedGreen: 1, manual: 1, nv: 1, withoutProof: 2 });
+  assert.deepStrictEqual(evidence.counts(rows), { automatedGreen: 1, manual: 1, nv: 1, withoutProof: 2, deferred: 0 });
 
   assert.deepStrictEqual(evidence.acStatus(ctx, { upTo: 'M1' }).map((row) => row.ac), ['AC-001.1', 'AC-001.2', 'AC-002.1']);
   assert.deepStrictEqual(evidence.acStatus(ctx, { upTo: 1 }).length, 3);
@@ -272,6 +272,28 @@ test('evidence: a rule row belongs to the lowest milestone of the cards and ACs 
     const m1 = evidence.acStatus(ctx, { upTo: 'M1' }).map((row) => row.ac);
     assert.deepStrictEqual(m1.filter((id) => id.startsWith('BR-')), ['BR-011.1', 'BR-012.1'], 'a rule no card names stays wanted at every milestone');
     assert.strictEqual(evidence.acStatus(ctx, { upTo: 'M2' }).filter((row) => row.level === 'rule').length, 5);
+  });
+});
+
+test('evidence: a rule named by cards of M1 and M2 is deferred at M1 for rows without a test; tested rows still count; trace names a card edit it does not read', (t) => {
+  const rules = require('../scripts/lib/rules');
+  t.mock.method(rules, 'requiredIds', () => ['BR-012.1', 'BR-012.2']);
+  const { PLAN } = require('./fixtures/05-build-verify/toy');
+  const plan = PLAN + '\n### T-002 Export the value\n\n- milestone: M2\n- covers: AC-003.1\n- rules: BR-012\n- files: src/**\n\n### T-003 Read early\n\n- milestone: M1\n- covers: AC-001.2\n- rules: BR-012\n- files: src/**\n';
+  withToy({ plan }, (toy, ctx) => {
+    assert.deepStrictEqual(evidence.ruleMilestones(ctx, {}).get('BR-012'), { first: 'M1', last: 'M2' });
+    const rule = (upTo) => evidence.acStatus(ctx, { upTo }).filter((row) => row.level === 'rule').map((row) => [row.ac, row.state]);
+    assert.deepStrictEqual(rule('M1'), [['BR-012.1', 'deferred'], ['BR-012.2', 'deferred']], 'M2 may still prove the rows');
+    assert.deepStrictEqual(rule('M2'), [['BR-012.1', 'no-test'], ['BR-012.2', 'no-test']]);
+    assert.deepStrictEqual(rule('all'), [['BR-012.1', 'no-test'], ['BR-012.2', 'no-test']]);
+    finished(ctx, {}, (record) => { record.ids = { 'BR-012.1': [{ test: 'toy :: BR-012.1 the unit name', status: 'failed', step: 'check' }] }; });
+    const m1 = evidence.acStatus(ctx, { upTo: 'M1' });
+    assert.deepStrictEqual(rule('M1'), [['BR-012.1', 'red'], ['BR-012.2', 'deferred']], 'a row with a test is checked at M1');
+    assert.match(evidence.formatTrace(m1).pop(), /without proof, 1 rule rows wait for a later milestone$/);
+    assert.strictEqual(evidence.counts(m1).deferred, 1);
+    assert.strictEqual(evidence.planNote(ctx), null);
+    toy.repo.write(`docs/${ctx.feature.name}/plan.md`, plan.replace('- rules: BR-012\n- files: src/**\n\n### T-003', '- rules: BR-013\n- files: src/**\n\n### T-003'));
+    assert.match(String(evidence.planNote(ctx)), /^trace reads the "rules:" lines of the approved plan\. The working plan\.md differs for T-002: /);
   });
 });
 

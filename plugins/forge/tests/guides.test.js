@@ -194,3 +194,12 @@ test('every recipe of this plugin can be read as a guide and has at most 150 lin
     assert.ok(got.lines.length > 0, name);
   }
 });
+
+test('ui-build guide: the plan holds both --product commands and a milestone 1 task runs gen --product', () => {
+  const text = fs.readFileSync(path.join(__dirname, '..', 'guides', 'ui-build.md'), 'utf8');
+  assert.ok(!/not built in this version/.test(text), 'no "not built" line is left');
+  assert.ok(!/no script writes them/.test(text));
+  assert.match(text, /verify commands of every milestone and of finish hold `forgectl ui gen --product --check`, `forgectl ui check --product`/);
+  assert.match(text, /a milestone 1 task runs `forgectl ui gen --product`/);
+  assert.match(text, /Write `ui\/product\.json` in the plan step/);
+});

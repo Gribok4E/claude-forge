@@ -191,10 +191,12 @@ test('ui-handoff: planCheck names a cell without a milestone', (t) => {
   w.repo.write('docs/inv/plan.md', plan(['| AC-003.1 | e2e | SC-020 |']).replace('forgectl ui check --built', 'forgectl ui check --kit').replace('FL-001, ', '').replace('handoff/authz.md', 'the rules'));
   assert.deepStrictEqual(handoff.planCheck(w.ctx).problems, ['flow FL-001 has no coverage row', 'the rows of handoff/authz.md have no test row (the plan does not name authz)', 'the verify commands lack: forgectl ui check --built']);
   w.repo.write('docs/inv/plan.md', plan(['| AC-003.1 | e2e | SC-020 |']).replace('forgectl ui check --built', 'forgectl ui check --product\nforgectl ui gen --product --check\nforgectl ui check --built'));
-  assert.deepStrictEqual(handoff.planCheck(w.ctx).problems, [
-    'the verify commands hold "forgectl ui check --product". It is not built in this version and is never green: remove it',
-    'the verify commands hold "forgectl ui gen --product". It is not built in this version and is never green: remove it',
-  ], 'a command that always exits 1 must not be a verify command');
+  assert.deepStrictEqual(handoff.planCheck(w.ctx), { ok: true, problems: [] }, 'the two --product commands are built: a plan may hold them');
+  w.repo.write('docs/inv/ui/product.json', JSON.stringify({ v: 1, tokens: 'src/web/forge-tokens.css', copy: null, roots: ['src/web'] }));
+  assert.deepStrictEqual(handoff.planCheck(w.ctx), { ok: true, problems: [] });
+  w.repo.write('docs/inv/plan.md', plan(['| AC-003.1 | e2e | SC-020 |']));
+  assert.deepStrictEqual(handoff.planCheck(w.ctx).problems, ['the verify commands lack: forgectl ui gen --product --check', 'the verify commands lack: forgectl ui check --product'], 'with product.json the plan holds both');
+  fs.rmSync(path.join(w.repo.top, 'docs', 'inv', 'ui', 'product.json'));
   assert.strictEqual(handoff.generate(w.ctx).written > 0, true);
   w.repo.write('docs/inv/plan.md', plan(['| AC-003.1 | e2e | SC-020 |']));
   handoff.generate(w.ctx);

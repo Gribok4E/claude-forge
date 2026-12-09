@@ -219,6 +219,8 @@ function runEvidence(ctx, args) {
   ctx.out.lines(evidence.formatTrace(rows));
   for (const id of absent) ctx.out.line(`${id}: not in the coverage map of the plan`);
   if (rows.length === 0) ctx.out.line('trace tests: FAIL  no criterion to check');
+  const note = !ok && typeof evidence.planNote === 'function' ? evidence.planNote(ctx) : null;
+  if (note) ctx.out.line(note);
   record(ctx, ok, missing.concat(absent));
   return ok ? 0 : 1;
 }

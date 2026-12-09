@@ -169,6 +169,8 @@ test('gate-milestone: the summary and a real proposal', async () => {
   assert.ok(s.notVerified.length <= 9);
   assert.ok(s.notVerified.includes('AC-002.1 has no automated test: it is checked by hand.'));
   assert.deepStrictEqual([s.sourcesNotChecked, s.veto], [[], []]);
+  ctx0.append('task.red', { task: 'T-099', milestone: 1, tests: {}, run: 'r-0000', failed: [], acs: [], unchanged: ['AC-001.2'], decision: 'D-001' });
+  assert.ok(gate.summary(gateCtx(toy)).weakened.includes('IDs without a new failing test, unchanged by decision D-001 (T-099): AC-001.2'), 'an --unchanged red record is listed at the gate');
 
   const proposed = await walk.runCommand(toy, 'propose', (ctx) => propose.run(ctx, ['m1']));
   assert.strictEqual(proposed.code, 0, proposed.lines.join('\n') + (proposed.error || ''));

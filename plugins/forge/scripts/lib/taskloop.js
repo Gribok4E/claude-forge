@@ -129,7 +129,7 @@ function testFiles(card, changedFiles) {
 function newTask() {
   return {
     state: 'todo', enabling: false, milestone: null, checkout: null, head: null, redRun: null, redFailed: [], fails: 0, retries: 0,
-    greenTree: null, greenRun: null, commit: null, flaky: [], stale: false, redIds: [], proven: [],
+    greenTree: null, greenRun: null, commit: null, flaky: [], stale: false, redIds: [], proven: [], unchangedIds: [],
   };
 }
 
@@ -164,6 +164,8 @@ const FOLD = {
     t.redRun = d.run || null;
     t.redFailed = Array.isArray(d.failed) ? d.failed : [];
     t.redIds = Array.isArray(d.acs) ? d.acs : [];
+    t.unchangedIds = Array.isArray(d.unchanged) ? d.unchanged : [];
+    if (t.unchangedIds.length > 0) out.unchanged.push({ task: d.task, milestone: d.milestone === undefined ? t.milestone : d.milestone, ids: t.unchangedIds, decision: d.decision || null });
     freeze(out, d.tests, d.task, 'task');
   },
   'task.green'(out, t, d) {
@@ -179,7 +181,7 @@ const FOLD = {
     }
   },
   'task.committed'(out, t, d) {
-    Object.assign(t, { state: 'done', commit: d.commit || null, stale: false, proven: [...new Set(t.proven.concat(t.redIds))] });
+    Object.assign(t, { state: 'done', commit: d.commit || null, stale: false, proven: [...new Set(t.proven.concat(t.redIds, t.unchangedIds))] });
   },
   'task.retried'(out, t) {
     t.fails = 0;
@@ -193,10 +195,11 @@ const FOLD = {
  * retries, greenTree, greenRun, commit, flaky, stale } }, frozen: { lowerPath: { task, sha256, kind, path } }, held: { milestone: files },
  * reopened: [], reworks: { milestone: n }, openRework: { milestone: { count, reason, head } } }. States: todo, started, red, green, done, stopped.
  * @remarks A task.green event with `refused: true` (scope or frozen-test refusal) is no failed run. `proven` holds the IDs that had a red record
- * in an earlier committed round of the task; a change that names an ID removes it. A rework is open until a task of its milestone starts.
+ * in an earlier committed round of the task, or that a decision marked unchanged (`unchanged`: [{ task, milestone, ids, decision }]);
+ * a change that names an ID removes it. A rework is open until a task of its milestone starts.
  */
 function fold(events) {
-  const out = { tasks: {}, frozen: {}, held: {}, reopened: [], reworks: {}, openRework: {}, heldPaths: new Set() };
+  const out = { tasks: {}, frozen: {}, held: {}, reopened: [], unchanged: [], reworks: {}, openRework: {}, heldPaths: new Set() };
   const taskOf = (id) => {
     if (!out.tasks[id]) out.tasks[id] = newTask();
     return out.tasks[id];
@@ -769,6 +772,7 @@ function start(ctx, id) {
   if (proven.length > 0) {
     const fresh = automatedIds(card, contract.coverage).filter((item) => !proven.includes(item));
     lines.push(`restart: a failing test is needed only for new or changed IDs: ${fresh.length > 0 ? listed(fresh, 12) : 'none (one failing test for the new case)'}. Red before: ${listed(proven, 12)}`);
+    if (fresh.length > 0) lines.push(`if the change did not change the behaviour of an ID, no honest failing test exists. Ask the user, then: forgectl task red ${id} --unchanged <IDs> --decision D-nnn`);
   }
   lines.push(enabling ? `next: write the code, then: forgectl task green ${id}` : `next: write the failing test, then: forgectl task red ${id}`);
   return { ok: true, lines };
@@ -793,9 +797,27 @@ function namesBlock(names, max) {
   return names.slice(0, max).map((name) => '  ' + cut(name, NAME_CHARS));
 }
 
-/** forgectl task red <T>: { ok, lines }. Runs the task line, needs a failing test per automated ID, freezes the test files. */
-async function red(ctx, id) {
+function unchangedProblem(result, wanted, unchanged) {
+  const extra = unchanged.filter((item) => !wanted.includes(item));
+  if (extra.length > 0) return `--unchanged names IDs that need no new failing test here: ${extra.join(', ')}. New or changed IDs: ${wanted.length > 0 ? wanted.join(', ') : 'none'}`;
+  const notPassing = unchanged.filter((item) => {
+    const tests = result.set.ids[item] || [];
+    return tests.length === 0 || tests.some((test) => test.status !== 'passed');
+  });
+  if (notPassing.length > 0) return `--unchanged needs a passing test for each ID. No passing test carries: ${notPassing.join(', ')}`;
+  return null;
+}
+
+/**
+ * forgectl task red <T> [--unchanged <IDs> --decision D-nnn]: { ok, lines }. Runs the task line, needs a failing test per automated ID, freezes the test files.
+ * @remarks `--unchanged` is the way out after a change that did not change behaviour: those IDs need a passing test instead of a failing one,
+ * the decision is recorded and the IDs are listed at the gate.
+ */
+async function red(ctx, id, options) {
   needFeature(ctx);
+  const opts = options || {};
+  const unchanged = [...new Set((Array.isArray(opts.unchanged) ? opts.unchanged : []).map((item) => String(item).trim()).filter(Boolean))];
+  if (unchanged.length > 0) needDecision(ctx, opts.decision);
   const card = cardOf(ctx, id);
   const { st, t } = openOwn(ctx, id);
   if (t.state === 'stopped') throw refuse(stopText(id));
@@ -815,7 +837,15 @@ async function red(ctx, id) {
   }
   const failed = failedOutside(result);
   const all = automatedIds(card, contract.coverage);
-  const wanted = all.filter((item) => !t.proven.includes(item));
+  const open = all.filter((item) => !t.proven.includes(item));
+  if (unchanged.length > 0) {
+    const problem = unchangedProblem(result, open, unchanged);
+    if (problem) {
+      closeRun(result, 'red', ['--unchanged refused']);
+      throw refuse(problem);
+    }
+  }
+  const wanted = open.filter((item) => !unchanged.includes(item));
   const restart = wanted.length === 0 && all.length > 0;
   if (failed.length === 0 && !restart) {
     closeRun(result, 'green', []);
@@ -833,6 +863,7 @@ async function red(ctx, id) {
   ctx.append('task.red', {
     task: id, milestone: t.milestone, tests, run: result.run.run,
     failed: failed.slice(0, MAX_EVENT_NAMES).map((name) => cut(name, NAME_CHARS)), acs: wanted,
+    ...(unchanged.length > 0 ? { unchanged, decision: opts.decision } : {}),
   });
   const held = files.filter((file) => heldPaths.includes(file)).length;
   return {
@@ -840,7 +871,8 @@ async function red(ctx, id) {
     lines: [
       `${id} red (run ${result.run.run}, ${Math.round(result.r.seconds)} s)`,
       `failing: ${failed.length} new, ${known} known   total ${result.set.total}`,
-      ...(restart && failed.length === 0 ? [`restart: every ID was red before (${listed(all, 12)}); no new failing test is needed`] : []),
+      ...(unchanged.length > 0 ? [`unchanged by decision ${opts.decision}: ${listed(unchanged, 12)}. Their passing tests count; the IDs are listed at the gate.`] : []),
+      ...(restart && failed.length === 0 ? [`restart: every ID was red before${unchanged.length > 0 ? ' or is unchanged' : ''} (${listed(all, 12)}); no new failing test is needed`] : []),
       ...namesBlock(failed, 5),
       `frozen: ${files.length} test files (${held} held, ${files.length - held} new)`,
       `next: write the code, then: forgectl task green ${id}`,

@@ -149,7 +149,19 @@ function deltaOf(ctx, doc) {
     return { delta: d, cards: [], sourceOnly: sourceOnly(before, now, d.changed) };
   }
   const cards = docdelta.delta(plandoc.split(before).tasks, plandoc.split(now).tasks);
-  return { delta: docdelta.delta(plandoc.split(before).contract, plandoc.split(now).contract), cards: uniq(cards.changed.concat(cards.added, cards.removed)) };
+  const d = docdelta.delta(plandoc.split(before).contract, plandoc.split(now).contract);
+  const same = sameCoverage(ctx, before, now);
+  d.editorial.push(...d.changed.filter(same));
+  d.changed = d.changed.filter((id) => !same(id));
+  return { delta: d, cards: uniq(cards.changed.concat(cards.added, cards.removed)) };
+}
+
+/** True for a coverage ID whose milestone and level are the same in both plans: a split or reworded row does not change the ID. */
+function sameCoverage(ctx, before, now) {
+  const tier = ctx.feature.control.tier === 'S' ? 'S' : 'M';
+  const old = plandoc.coverage(before, [], { tier, known: [] }).map;
+  const fresh = plandoc.coverage(now, [], { tier, known: [] }).map;
+  return (id) => Boolean(old[id] && fresh[id]) && old[id].milestone === fresh[id].milestone && old[id].level === fresh[id].level;
 }
 
 function cardDelta(ctx) {

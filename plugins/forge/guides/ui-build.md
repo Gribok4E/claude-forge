@@ -2,9 +2,8 @@ Used by: phase `build` and `finish` of a feature with UI (after the gate `plan`)
 Reads: `ui/cells.json`, `ui/handoff/`, `ui/deviations.json`, `plan.md`
 Exit: forgectl verify --milestone <n>
 
-1. The plan: every cell has exactly one milestone. The verify commands of the plan hold `forgectl ui check --built --base-url <loopback url>`.
-   - `forgectl ui check --product` and `forgectl ui gen --product` are not built in this version. They always exit 1. Never put them in the plan. Verify lists them under "Not verified".
-2. Milestone 1 builds the kit: the token and text files of the product (the builder writes them from `ui/kit/tokens.css` and `ui/copy.json`; no script writes them in this version), the kit components, and the dev-only routes `/_kit` and `/_cells/<id>?state=&role=&record=` where the recipe supports them. A test proves that both routes give 404 outside Development.
+1. The plan: every cell has exactly one milestone. Write `ui/product.json` in the plan step: `{ "v": 1, "tokens": "<path>.css", "copy": "<path with {locale}>.json" or null, "roots": ["<folder>"] }`. The verify commands of every milestone and of finish hold `forgectl ui gen --product --check`, `forgectl ui check --product` and `forgectl ui check --built --base-url <loopback url>`.
+2. Milestone 1 builds the kit: a milestone 1 task runs `forgectl ui gen --product` (it writes the token and text files of the product from `ui/kit/tokens.css` and `ui/copy.json`), the kit components, and the dev-only routes `/_kit` and `/_cells/<id>?state=&role=&record=` where the recipe supports them. A test proves that both routes give 404 outside Development.
    - Library kit (MudBlazor, MUI): the user signs the real look on `/_kit` at the gate `m1`.
 3. A builder never invents UI. A missing screen, state or text: the builder reports `NEEDS_DESIGN`. Run `forgectl ui needs-design --task <T-nnn> --screen <SC-nnn> --what "<text>"`, then `forgectl incident`. The user runs `/forge:change "add UI: <what>"`.
 4. `forgectl ui check --built --base-url <url>` compares each built cell with its approved cell, in one run on one machine:

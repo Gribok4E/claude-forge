@@ -239,6 +239,9 @@ function weakenedLines(ctx, n, record) {
   for (const item of st.reopened.filter((row) => row.milestone === n || row.milestone === null)) {
     out.push(`reopened test ${item.file} (${item.task || '-'}): ${cut(item.reason, 80)}${item.decision ? ` [${item.decision}]` : ''}`);
   }
+  for (const item of (st.unchanged || []).filter((row) => row.milestone === n)) {
+    out.push(`IDs without a new failing test, unchanged by decision${item.decision ? ' ' + item.decision : ''} (${item.task}): ${item.ids.join(', ')}`);
+  }
   for (const name of (record && record.flaky) || []) out.push(`flaky test (failed, then passed twice on the same code): ${cut(name, 90)}`);
   const skipped = record ? record.steps.filter((step) => step.status === 'skipped').map((step) => step.id) : [];
   if (skipped.length > 0) out.push(`verify steps that did not run: ${skipped.join(', ')}`);

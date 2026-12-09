@@ -19,6 +19,7 @@ Code is written only inside a task. Every task ends with one commit, and every c
    2. Write the missing tests (unit level). Each test name carries its ID, for example `AC-012.3 rejects a negative amount`.
    3. `forgectl task red <T>`. It needs a result file and a failing test for every ID of the card. It freezes the test files.
       A task that was done before and starts again (after `/forge:change` or a rework) needs a failing test only for the IDs that are new or changed. `forgectl task start` prints them.
+      The change did not change what an ID does (a fixed example, a moved row): no honest failing test exists. Ask the user, write the answer as `D-nnn`, then `forgectl task red <T> --unchanged <IDs> --decision D-nnn`. Those IDs need a passing test. They are listed at the gate.
    4. Write the code. Stay inside the `files` of the card.
    5. `forgectl task green <T>`. On the second failed run read `forgectl guide debug`. On `STOP` stop and ask the user.
    6. Commit: one commit, the subject starts with the task ID, in the message format of the repo. Stage explicit paths. Then `forgectl next`.

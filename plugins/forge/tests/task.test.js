@@ -64,13 +64,15 @@ function forgectl(toy, args) {
 }
 
 test('task: parseArgs reads every sub-command', () => {
-  const none = { from: null, reason: null, decision: null };
+  const none = { from: null, reason: null, decision: null, unchanged: null };
   assert.deepStrictEqual(command.parseArgs(['start', 'T-012']), Object.assign({ sub: 'start', target: 'T-012' }, none));
   assert.deepStrictEqual(command.parseArgs(['hold', 'M2', '--from', '/tmp/a b']), Object.assign({ sub: 'hold', target: 'M2' }, none, { from: '/tmp/a b' }));
   assert.deepStrictEqual(
     command.parseArgs(['reopen-test', 'tests/a.cs', '--reason', 'the spec says 422', '--decision', 'D-031']),
-    { sub: 'reopen-test', target: 'tests/a.cs', from: null, reason: 'the spec says 422', decision: 'D-031' },
+    { sub: 'reopen-test', target: 'tests/a.cs', from: null, reason: 'the spec says 422', decision: 'D-031', unchanged: null },
   );
+  assert.deepStrictEqual(command.parseArgs(['red', 'T-012', '--unchanged', 'AC-003.4,AC-009.1', '--decision', 'D-043']),
+    Object.assign({ sub: 'red', target: 'T-012' }, none, { decision: 'D-043', unchanged: ['AC-003.4', 'AC-009.1'] }));
   assert.deepStrictEqual(command.parseArgs(['retry', 'T-012', '--decision', 'D-031']), Object.assign({ sub: 'retry', target: 'T-012' }, none, { decision: 'D-031' }));
 });
 
@@ -96,6 +98,8 @@ test('task: a usage error is exit 2 and names the fault', () => {
   assert.strictEqual(fault(['hold', 'first', '--from', 'x']), 'forgectl task: "first" is not a milestone (M<n>)');
   assert.strictEqual(fault(['hold', 'M1', '--from']), 'forgectl task: --from needs a value');
   assert.strictEqual(fault(['retry', 'T-001']), 'forgectl task: --decision D-nnn is needed');
+  assert.strictEqual(fault(['red', 'T-001', '--unchanged', 'AC-001.1']), 'forgectl task: --unchanged and --decision D-nnn go together');
+  assert.strictEqual(fault(['red', 'T-001', '--decision', 'D-001']), 'forgectl task: --unchanged and --decision D-nnn go together');
   assert.strictEqual(fault(['retry', 'T-001', '--decision', 'yes']), 'forgectl task: "yes" is not a decision id (D-nnn)');
   assert.strictEqual(fault(['reopen-test', '--reason', 'long enough reason']), 'forgectl task: a file is needed');
 });
@@ -175,7 +179,7 @@ test('task: the real CLI gives exit 0, 1, 2 and 3', () => {
   assert.strictEqual(green.code, 0, green.err + green.out);
   assert.match(green.out, /T-001 green \(run r-0001/);
   const help = forgectl(toy, ['help', 'task']);
-  assert.match(help.out, /^usage: forgectl task start <T> \| red <T> \| green <T> \| hold <M> --from <dir>/);
+  assert.match(help.out, /^usage: forgectl task start <T> \| red <T> \[--unchanged <IDs> --decision D-nnn\] \| green <T> \| hold <M> --from <dir>/);
 
   fs.rmSync(path.join(toy.top, '.git', 'forge', 'alive'), { force: true });
   const dead = forgectl(toy, ['task', 'green', 'T-001']);

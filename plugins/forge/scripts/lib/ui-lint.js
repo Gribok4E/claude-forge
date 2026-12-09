@@ -54,6 +54,9 @@ const RULES = {
   M10: 'one cell per record status on detail and edit screens',
   M11: 'no open judgement call',
   M12: 'every kit need is in the kit or in requests.json',
+  P01: 'no colour literal in changed product UI files',
+  P02: 'no size literal in changed product UI files',
+  P03: 'only classes of the approved kit in changed product UI files',
 };
 const SCREEN_DIRS = ['screens', 'emails', 'print', 'system'];
 const CONTROLS = ['a', 'button', 'input', 'select', 'textarea'];
@@ -67,7 +70,7 @@ const MOCK_LINE = /^window\.__forgeMock = window\.__forgeMock \|\| \{\}; window\
 const EFFECT_WORDS = /\b(creates?|saves?|saved|deletes?|deleted|updates?|updated|sends?|sent|stores?|stored|removes?|removed|adds?|added|changes?|changed|imports?|approves?|approved|rejects?|cancels?|cancelled)\b/i;
 const UI_WORDS = /\b(screen|page|button|click|form|dialog|menu|field|list|table|shows?|sees?|displays?|e-?mail|print|pdf|export|download)\b/i;
 const SURFACE_KINDS = { web: ['screen', 'system'], email: ['email'], print: ['print'], export: ['export'] };
-const KNOWN_FILES = /^(brief\.md|formats\.json|map\.json|screens\.md|flows\.md|copy\.json|cells\.json|deviations\.json|kit\/(kit\.json|requests\.json|tokens\.css|kit\.css|index\.html|looks\/axes\.json))$/;
+const KNOWN_FILES = /^(brief\.md|formats\.json|map\.json|product\.json|screens\.md|flows\.md|copy\.json|cells\.json|deviations\.json|kit\/(kit\.json|requests\.json|tokens\.css|kit\.css|index\.html|looks\/axes\.json))$/;
 const KNOWN_DIRS = /^(screens|emails|print|system)\/SC-\d{3}[a-z0-9-]*\.(html|txt)$|^mock\/[a-z0-9-]+\.js$|^kit\/(tokens|looks)\/[a-z0-9-]+\.tokens\.json$|^kit\/(components|additions)\/[a-z0-9-]+\.(css|html)$|^kit\/(patterns|templates)\/[a-z0-9-]+\.html$|^kit\/icons\/[a-z0-9-]+\.svg$|^kit\/fonts\/|^kit\/runtime\/(shell\.js|shell\.css|pin\.js|render\.js|data\.js)$|^handoff\/(e2e|authz|kit-needs|trace)\.md$|^handoff\/seed\.json$|^review\//;
 
 function words(value) {
@@ -131,6 +134,12 @@ function kitClassesOf(env) {
     for (const rule of css.split('}')) for (const m of rule.split('{')[0].matchAll(/\.([a-zA-Z][\w-]*)/g)) classes.add(m[1]);
   }
   return classes;
+}
+
+/** The classes of the approved kit of a UI folder: kit/kit.css, kit/components/*.css and kit/additions/*.css. */
+function kitClassesIn(uiDir) {
+  const kitCss = ['kit/kit.css'].concat(uiHash.listFiles(uiDir, 'kit', []).filter((rel) => /^kit\/(components|additions)\/.+\.css$/.test(rel)).sort());
+  return kitClassesOf({ uiDir, kitCss });
 }
 
 function makeEnv(ctx) {
@@ -953,4 +962,4 @@ function bakeCell(ctx, cell, options) {
   return uiRender.html(renderCell(env, cell, options));
 }
 
-module.exports = { lintFiles, lintKit, lintFlows, lintMap, RULES, CHECKS, formatProblem, parseMock, loadMock, bakeCell, FILE_RULES, KIT_RULES };
+module.exports = { lintFiles, lintKit, lintFlows, lintMap, kitClassesIn, RULES, CHECKS, formatProblem, parseMock, loadMock, bakeCell, FILE_RULES, KIT_RULES };

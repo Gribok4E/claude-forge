@@ -122,6 +122,17 @@ test('ui-render: plural forms by count, and the pseudo locale only on texts with
   assert.equal(pseudo, '<p data-copy="k">[Sàvé··]</p><p>INV-1</p>');
 });
 
+test('ui-render: pseudo long data stretches text binds and fills money and number', () => {
+  const html = '<p data-bind="item.name"></p><p data-bind="item.id" data-format="text"></p><i data-bind="item.price" data-format="money"></i><b data-bind="item.price" data-format="number"></b><u data-bind="item.status" data-format="enum:x"></u>';
+  const long = bake(html, { locale: 'pseudo' });
+  assert.equal(long, '<p data-bind="item.name">Alder Alder Alder Alder Alder Alder Alde</p><p data-bind="item.id" data-format="text">A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A</p><i data-bind="item.price" data-format="money">99,999,999.99 €</i><b data-bind="item.price" data-format="number">99,999,999.99</b><u data-bind="item.status" data-format="enum:x">Open</u>');
+  for (const text of long.match(/<p[^>]*>([^<]*)<\/p>/g)) assert.equal(text.replace(/<[^>]+>/g, '').length, 40);
+  const name = 'N'.repeat(30);
+  const wide = uiRender.bake(tree('<p data-bind="item.name"></p>'), { mock: { item: { default: [{ name }] } }, formats: FORMATS, cell: { state: 'default', locale: 'pseudo' } });
+  assert.equal(wide, '<p data-bind="item.name">' + (name + ' ' + name).slice(0, 60) + '</p>');
+  assert.equal(bake('<p data-bind="item.name"></p>'), '<p data-bind="item.name">Alder</p>', 'the base locale keeps the data');
+});
+
 test('ui-render: the same file loads as a classic script and gives the same output', () => {
   const sandbox = { self: {} };
   sandbox.self = sandbox;

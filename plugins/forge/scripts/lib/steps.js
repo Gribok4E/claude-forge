@@ -244,7 +244,9 @@ function traceStep(ctx, env) {
   const lines = evidence.formatTrace(rows);
   const detail = lines[lines.length - 1];
   if (ok) return { status: 'green', detail, reasons: [], data: sum };
-  return { status: 'red', detail, reasons: lines.slice(0, MAX_REASONS).map((line) => cut(line, TEXT_CHARS)), data: Object.assign({ missing: missing.slice(0, 50) }, sum) };
+  const note = evidence.planNote(ctx);
+  const reasons = lines.slice(0, MAX_REASONS).map((line) => cut(line, TEXT_CHARS)).concat(note ? [cut(note, TEXT_CHARS)] : []);
+  return { status: 'red', detail, reasons, data: Object.assign({ missing: missing.slice(0, 50) }, sum) };
 }
 
 const OWN = { frozen: frozenStep, trace: traceStep };

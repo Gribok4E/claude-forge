@@ -169,10 +169,23 @@
     return (opts.cell || {}).locale === 'pseudo' && scope.copy ? pseudo(out) : out;
   }
 
+  function stretch(text) {
+    if (!text) return text;
+    var size = Math.max(40, text.length * 2);
+    var out = text;
+    while (out.length < size) out += ' ' + text;
+    return out.slice(0, size);
+  }
+
   function bindText(attrs, scope, opts) {
     var parts = String(attrs['data-bind']).split('.');
     var record = scope.object === parts[0] && scope.record ? scope.record : single(opts, parts[0]);
-    return format(record ? record[parts[1]] : undefined, attrs['data-format'], opts.formats);
+    var value = record ? record[parts[1]] : undefined;
+    var type = attrs['data-format'];
+    if ((opts.cell || {}).locale !== 'pseudo' || value === undefined || value === null) return format(value, type, opts.formats);
+    if (type === 'money' || type === 'number') return format(99999999.99, type, opts.formats);
+    if (!type || type === 'text') return stretch(format(value, type, opts.formats));
+    return format(value, type, opts.formats);
   }
 
   function copyAttrs(attrs) {

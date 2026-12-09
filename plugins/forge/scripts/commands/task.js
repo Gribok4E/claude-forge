@@ -1,12 +1,12 @@
 'use strict';
 const taskloop = require('../lib/taskloop');
 
-const USAGE = 'forgectl task start <T> | red <T> | green <T> | hold <M> --from <dir> | reopen-test <file> --reason "<text, 10+ characters>" [--decision D-nnn] | retry <T> --decision D-nnn';
+const USAGE = 'forgectl task start <T> | red <T> [--unchanged <IDs> --decision D-nnn] | green <T> | hold <M> --from <dir> | reopen-test <file> --reason "<text, 10+ characters>" [--decision D-nnn] | retry <T> --decision D-nnn';
 const TASK = /^T-\d{3}$/;
 const MILESTONE = /^[Mm]\d{1,2}$/;
 const DECISION = /^D-\d{3}$/;
 const REFUSAL_CODES = new Set(['EREFUSED', 'ENOTASK', 'ENOPLAN']);
-const FLAGS = { hold: ['from'], 'reopen-test': ['reason', 'decision'], retry: ['decision'] };
+const FLAGS = { red: ['unchanged', 'decision'], hold: ['from'], 'reopen-test': ['reason', 'decision'], retry: ['decision'] };
 
 function refusal(exit, text) {
   return Object.assign(new Error(text), { exit });
@@ -16,12 +16,12 @@ function usage(text) {
   return refusal(2, `forgectl task: ${text}. usage: ${USAGE}`);
 }
 
-/** Parse the arguments: { sub, target, from, reason, decision }. Throws a refusal with exit 2. */
+/** Parse the arguments: { sub, target, from, reason, decision, unchanged }. Throws a refusal with exit 2. */
 function parseArgs(argv) {
   const list = Array.isArray(argv) ? argv : [];
   const sub = list[0];
   if (!['start', 'red', 'green', 'hold', 'reopen-test', 'retry'].includes(sub)) throw usage(sub ? `unknown sub-command "${sub}"` : 'a sub-command is needed');
-  const args = { sub, target: null, from: null, reason: null, decision: null };
+  const args = { sub, target: null, from: null, reason: null, decision: null, unchanged: null };
   const allowed = FLAGS[sub] || [];
   for (let i = 1; i < list.length; i += 1) {
     const word = String(list[i]);
@@ -44,12 +44,14 @@ function parseArgs(argv) {
   if (sub === 'hold' && args.from === null) throw usage('--from <dir> is needed');
   if (args.decision !== null && !DECISION.test(args.decision)) throw usage(`"${args.decision}" is not a decision id (D-nnn)`);
   if (sub === 'retry' && args.decision === null) throw usage('--decision D-nnn is needed');
+  if (sub === 'red' && (args.unchanged === null) !== (args.decision === null)) throw usage('--unchanged and --decision D-nnn go together');
+  if (args.unchanged !== null) args.unchanged = args.unchanged.split(/[,\s]+/).filter(Boolean);
   return args;
 }
 
 function call(ctx, args) {
   if (args.sub === 'start') return taskloop.start(ctx, args.target);
-  if (args.sub === 'red') return taskloop.red(ctx, args.target);
+  if (args.sub === 'red') return taskloop.red(ctx, args.target, args.unchanged ? { unchanged: args.unchanged, decision: args.decision } : undefined);
   if (args.sub === 'green') return taskloop.green(ctx, args.target);
   if (args.sub === 'hold') return taskloop.hold(ctx, args.target, args.from);
   if (args.sub === 'retry') return taskloop.retry(ctx, args.target, args.decision);

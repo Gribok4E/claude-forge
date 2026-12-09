@@ -7,6 +7,7 @@ const gateparts = require('../lib/gateparts');
 const packet = require('../lib/ui-packet');
 const feedback = require('../lib/ui-feedback');
 const handoff = require('../lib/ui-handoff');
+const product = require('../lib/ui-product');
 
 const USAGE = 'forgectl ui init | gen | check | shots | page | feedback | needs-design';
 const USAGES = {
@@ -23,8 +24,8 @@ const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const MAX_PROBLEMS = 30;
 const LOOKS = ['a', 'b', 'c'];
 const NOT_BUILT = 'is not in this plugin copy';
-const NOT_IN_VERSION = 'It is not a verify command of the plan. The step "ui" of verify lists it under "Not verified".';
 const MAX_WHAT = 200;
+const KIT_GALLERY = /^kit\/(components|additions)\/[^/]+\.html$/;
 
 function refusal(exit, text) {
   return Object.assign(new Error(text), { exit });
@@ -126,7 +127,7 @@ function mapRefusal(ctx, sub, err) {
 /** The refusal for an error of a UI library, or the error itself when it is not one. */
 function translate(ctx, sub, err) {
   if (err.code === 'EUIMAP') return mapRefusal(ctx, sub, err);
-  if (['EUIGEN', 'EUIFEEDBACK', 'EUIPACKET', 'EUILOOPBACK', 'EUICELLS', 'EUIDEP'].includes(err.code)) return refusal(1, err.message);
+  if (['EUIGEN', 'EUIFEEDBACK', 'EUIPACKET', 'EUILOOPBACK', 'EUICELLS', 'EUIDEP', 'EUIPRODUCT'].includes(err.code)) return refusal(1, err.message);
   if (err.code === 'EUIUSAGE') return refusal(2, err.message);
   return err;
 }
@@ -275,18 +276,35 @@ function runInit(ctx, argv) {
 
 // #region gen
 
+function genProduct(ctx, check) {
+  needGate(ctx, 'gen --product', 'plan');
+  const result = product.generate(ctx, { check });
+  ctx.append('ui.generated', { form: 'product', files: result.files.length, cells: 0, check, stale: result.stale.length, designHash: result.design });
+  if (check) {
+    if (result.stale.length > 0) {
+      ctx.out.line(`ui gen --product --check: stale or hand-edited: ${result.stale[0]}${result.stale.length > 1 ? ` (+${result.stale.length - 1} more)` : ''}. Run: forgectl ui gen --product`);
+      return 1;
+    }
+    ctx.out.line(`ui gen --product --check: ${count(result.files.length, 'file')} up to date`);
+    return 0;
+  }
+  ctx.out.line(`ui gen --product: ${count(result.written, 'file')} written, ${result.unchanged} unchanged (design ${result.design.slice(0, 11)}..)`);
+  const tokens = result.files.find((file) => file.kind === 'tokens');
+  ctx.out.line(`tokens: ${tokens.rel} (${count(result.vars, 'variable')}, ${result.themes})`);
+  const texts = result.files.filter((file) => file.kind === 'copy');
+  if (result.config.copy === null) ctx.out.line('texts: not written ("copy" is null in product.json)');
+  else if (texts.length === 0) ctx.out.line('texts: not written (map.json names no language)');
+  else ctx.out.line(`texts: ${texts.map((file, i) => `${i === 0 ? file.rel : path.posix.basename(file.rel)} (${count(file.keys.length, 'key')})`).join(', ')}`);
+  return 0;
+}
+
 function runGen(ctx, argv) {
   const args = parse(argv, 'gen', { flags: ['stubs', 'handoff', 'product', 'check'], values: [] });
   const forms = ['stubs', 'handoff', 'product'].filter((name) => args[name]);
   if (args._.length > 0 || forms.length > 1 || (args.stubs && args.check)) throw usage('gen');
   needUi(ctx);
   const form = forms[0] || 'base';
-  if (form === 'product') {
-    needGate(ctx, 'gen --product', 'plan');
-    ctx.append('ui.generated', { form: 'product', files: 0, cells: 0, notRun: true });
-    ctx.out.line(`ui gen --product: not run: the token and text output for the product is not built in this version. ${NOT_IN_VERSION}`);
-    return 1;
-  }
+  if (form === 'product') return genProduct(ctx, args.check === true);
   if (form === 'stubs') {
     const made = guardMap(ctx, 'gen', () => handoff.stubs(ctx));
     ctx.append('ui.generated', { form, files: made.written.length, cells: 0 });
@@ -353,15 +371,17 @@ function anchorMeasures(measures) {
   return out;
 }
 
-async function browserChecks(ctx, cells) {
+async function browserChecks(ctx, cells, scope) {
+  const empty = { views: 0, problems: [], notRun: [], browser: null, measures: {}, ran: [], byRule: {} };
   const probe = packet.dep(ctx, 'ui-probe');
-  if (!probe || typeof probe.probe !== 'function') return { views: 0, problems: [], notRun: [`browser checks B01-B12: the probe module ${NOT_BUILT}`], browser: null, measures: {} };
-  if (cells.length === 0) return { views: 0, problems: [], notRun: ['browser checks B01-B12: no cell to check'], browser: null, measures: {} };
+  if (!probe || typeof probe.probe !== 'function') return Object.assign(empty, { notRun: [`browser checks B01-B12: the probe module ${NOT_BUILT}`] });
+  const kitInScope = scope.scope === 'kit' || scope.scope === 'flows' || list(scope.files).some((file) => KIT_GALLERY.test(file));
+  if (cells.length === 0 && !kitInScope) return Object.assign(empty, { notRun: ['browser checks B01-B12: no cell to check'] });
   try {
-    const got = await probe.probe(ctx, cells, {});
-    return { views: got.views || 0, problems: list(got.problems), notRun: list(got.notRun), browser: got.browser || null, measures: anchorMeasures(got.measures) };
+    const got = await probe.probe(ctx, cells, scope);
+    return { views: got.views || 0, problems: list(got.problems), notRun: list(got.notRun), browser: got.browser || null, measures: anchorMeasures(got.measures), ran: list(got.ran), byRule: got.byRule && typeof got.byRule === 'object' ? got.byRule : {} };
   } catch (err) {
-    return { views: 0, problems: [], notRun: ['browser checks B01-B12: ' + String(err.message).slice(0, 120)], browser: null, measures: {} };
+    return Object.assign(empty, { notRun: ['browser checks B01-B12: ' + String(err.message).slice(0, 120)] });
   }
 }
 
@@ -393,6 +413,7 @@ async function checkSet(ctx, scope, args) {
   const started = Date.now();
   let source;
   let cells = packet.cellsOf(ctx);
+  let files = [];
   const extra = [];
   if (scope === 'map') {
     source = guardMap(ctx, 'check', () => sourceLint(ctx, 'lintMap'));
@@ -406,30 +427,30 @@ async function checkSet(ctx, scope, args) {
     extra.push(...gateLintProblems(ctx, ['pending', 'kit-base']));
   } else {
     const d = packet.dirs(ctx);
-    const files = String(args.files).split(/[,\s]+/).filter(Boolean).map((file) => {
+    files = String(args.files).split(/[,\s]+/).filter(Boolean).map((file) => {
       const rel = file.replace(/\\/g, '/');
       return rel.startsWith(d.uiRel + '/') ? rel.slice(d.uiRel.length + 1) : rel;
     });
     source = guardMap(ctx, 'check', () => sourceLint(ctx, 'lintFiles', files));
     cells = cells.filter((cell) => files.includes(cell.file));
   }
-  const browser = scope === 'map' ? { views: 0, problems: [], notRun: [], browser: null, measures: {} } : await browserChecks(ctx, cells);
+  const browser = scope === 'map' ? { views: 0, problems: [], notRun: [], browser: null, measures: {}, ran: [], byRule: {} } : await browserChecks(ctx, cells, scope === 'files' ? { scope, files } : { scope });
   const lines = source.problems.map((item) => formatProblem(ctx, item)).concat(extra.map((item) => item.text), browser.problems.map((item) => formatProblem(ctx, item)));
   const notRun = source.notRun.concat(browser.notRun);
   const ok = lines.length === 0 && source.notRun.length === 0;
-  const files = new Set(source.problems.map((item) => item.file).filter(Boolean));
+  const hit = new Set(source.problems.map((item) => item.file).filter(Boolean));
   const ms = Date.now() - started;
   if (Object.keys(browser.measures).length > 0) {
     const file = path.join(packet.dirs(ctx).control, 'measures.json');
     packet.writeJson(file, Object.assign({}, packet.readJson(file), browser.measures));
   }
-  const event = ctx.append('ui.checked', { scope, ok, problems: lines.length, cells: scope === 'map' ? packet.cellsOf(ctx).length : cells.length, views: browser.views, notRun: notRun.map((item) => String(item).slice(0, 160)).slice(0, 8), ms, hash: setHash(ctx, scope), tree: null, browser: browser.browser });
+  const event = ctx.append('ui.checked', { scope, ok, problems: lines.length, cells: scope === 'map' ? packet.cellsOf(ctx).length : cells.length, views: browser.views, notRun: notRun.map((item) => String(item).slice(0, 160)).slice(0, 8), ms, hash: setHash(ctx, scope), tree: null, browser: browser.browser, ran: browser.ran, byRule: browser.byRule });
   if (args.json) {
     ctx.out.line(JSON.stringify({ scope, ok, problems: lines.slice(0, 200), cells: cells.length, views: browser.views, notRun, browser: browser.browser }));
     return ok ? 0 : 1;
   }
   const head = `ui check --${scope}: ${ok ? 'GREEN' : 'RED'}`;
-  ctx.out.line(`${head}  ${count(lines.length, 'problem')}${files.size > 0 ? ` in ${count(files.size, 'file')}` : ''} (${count(cells.length, 'cell')}, ${count(browser.views, 'view')}, ${(ms / 1000).toFixed(1)} s)`);
+  ctx.out.line(`${head}  ${count(lines.length, 'problem')}${hit.size > 0 ? ` in ${count(hit.size, 'file')}` : ''} (${count(cells.length, 'cell')}, ${count(browser.views, 'view')}, ${(ms / 1000).toFixed(1)} s)`);
   for (const line of lines.slice(0, MAX_PROBLEMS)) ctx.out.line(line);
   if (lines.length > MAX_PROBLEMS) ctx.out.line(`... and ${lines.length - MAX_PROBLEMS} more`);
   ctx.out.line(`browser: ${browser.browser || 'none'}. not run: ${notRun.length === 0 ? 'none' : notRun.join('; ')}`);
@@ -562,6 +583,48 @@ async function checkBuilt(ctx, args) {
   return green ? 0 : 1;
 }
 
+function codeTree(ctx) {
+  try {
+    const docsRel = ctx.feature.docsRel;
+    return require('../lib/treeid').codeTreeId(ctx.repo.top, { exclude: docsRel ? [docsRel] : [] });
+  } catch (err) {
+    return null;
+  }
+}
+
+function checkProduct(ctx, args) {
+  needGate(ctx, 'check --product', 'plan');
+  const started = Date.now();
+  const result = product.check(ctx);
+  const lines = result.problems.map((item) => formatProblem(ctx, item));
+  const ok = lines.length === 0 && result.notRun.length === 0;
+  const ms = Date.now() - started;
+  ctx.append('ui.checked', { scope: 'product', ok, problems: lines.length, cells: 0, views: 0, notRun: result.notRun, ms, tree: result.notRun.length > 0 ? null : codeTree(ctx), files: result.files, skipped: result.skipped, byRule: result.byRule });
+  if (args.json) {
+    ctx.out.line(JSON.stringify({ scope: 'product', ok, problems: lines.slice(0, 200), files: result.files, skipped: result.skipped, notRun: result.notRun }));
+    return ok ? 0 : 1;
+  }
+  if (result.notRun.length > 0) {
+    ctx.out.line(`ui check --product: not run: ${result.notRun[0]}`);
+    return 1;
+  }
+  if (result.files === 0) {
+    ctx.out.line('ui check --product: GREEN  0 files changed under the roots');
+    return 0;
+  }
+  const files = new Set(result.problems.map((item) => item.file));
+  const timing = `${count(result.files, 'file')} checked, ${(ms / 1000).toFixed(1)} s`;
+  ctx.out.line(`ui check --product: ${ok ? 'GREEN' : 'RED'}  ${count(lines.length, 'problem')}${files.size > 0 ? ` in ${count(files.size, 'file')}` : ''} (${timing})`);
+  for (const line of lines.slice(0, MAX_PROBLEMS)) ctx.out.line(line);
+  if (lines.length > MAX_PROBLEMS) ctx.out.line(`... and ${lines.length - MAX_PROBLEMS} more`);
+  if (result.skipped > 0) ctx.out.line(`skipped: ${count(result.skipped, 'class list')} built at run time (not checked)`);
+  if (!ok) {
+    const log = logFile(ctx, 'check', lines);
+    if (log) ctx.out.line(`log: ${log}`);
+  }
+  return ok ? 0 : 1;
+}
+
 async function runCheck(ctx, argv) {
   const args = parse(argv, 'check', { flags: ['map', 'kit', 'flows', 'impact', 'product', 'built', 'all', 'sabotage', 'json'], values: ['files', 'findings', 'base-url'] });
   const scopes = ['map', 'kit', 'flows', 'files', 'findings', 'impact', 'product', 'built'].filter((name) => args[name] !== undefined);
@@ -573,12 +636,7 @@ async function runCheck(ctx, argv) {
   if (scope === 'findings') return checkFindings(ctx, args.findings);
   if (scope === 'impact') return checkImpact(ctx);
   if (scope === 'built') return checkBuilt(ctx, args);
-  if (scope === 'product') {
-    needGate(ctx, 'check --product', 'plan');
-    ctx.append('ui.checked', { scope: 'product', ok: false, problems: 0, cells: 0, views: 0, notRun: ['the product check is not built in this version'], ms: 0, tree: null });
-    ctx.out.line(`ui check --product: not run: the check of product UI files (raw colours and sizes, kit classes) is not built in this version. ${NOT_IN_VERSION}`);
-    return 1;
-  }
+  if (scope === 'product') return checkProduct(ctx, args);
   return checkSet(ctx, scope, args);
 }
 

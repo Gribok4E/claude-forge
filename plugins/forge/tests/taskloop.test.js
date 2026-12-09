@@ -116,7 +116,7 @@ test('fold: states, frozen entries, the failure count, retry, reopen and stale',
   st = taskloop.fold([e('acceptance.held', { milestone: 2, files: [{ path: 'a' }] }), e('rework.started', { milestone: 2 }), e('rework.started', { milestone: 2 })]);
   assert.deepStrictEqual(st.held, { 2: [{ path: 'a' }] });
   assert.deepStrictEqual(st.reworks, { 2: 2 });
-  assert.deepStrictEqual(taskloop.fold([]), { tasks: {}, frozen: {}, held: {}, reopened: [], reworks: {}, openRework: {} });
+  assert.deepStrictEqual(taskloop.fold([]), { tasks: {}, frozen: {}, held: {}, reopened: [], unchanged: [], reworks: {}, openRework: {} });
 });
 
 test('testFiles: an ID in the "tests" line is no glob', () => {
@@ -396,6 +396,38 @@ test('taskloop: a restarted task needs a failing test only for IDs without an ea
   taskloop.start(changed.ctx, 'T-002');
   changed.write('tests/more.cases', 'Keeps a second value | src/second.txt | new\n');
   assert.strictEqual(await message(() => taskloop.red(changed.ctx, 'T-002')), 'no failing test for: AC-001.2');
+});
+
+test('taskloop: after a change that did not change behaviour, red --unchanged with a decision closes the restart (no deadlock)', async () => {
+  const toy = await redSecond();
+  const { ctx } = toy;
+  writeCode(toy);
+  await taskloop.green(ctx, 'T-002');
+  toy.commit('T-002 store the value');
+  taskloop.settleCommit(ctx);
+  evidence.markStale(ctx, { tasks: ['T-002'], milestones: [1], reason: 'change C-001' });
+  ctx.append('change.assessed', { id: 'C-001', gates: [], changed: ['AC-001.2'], added: [], removed: [], staleTasks: ['T-002'], staleMilestones: ['M1'] });
+  const started = taskloop.start(ctx, 'T-002');
+  assert.ok(started.lines.includes('if the change did not change the behaviour of an ID, no honest failing test exists. Ask the user, then: forgectl task red T-002 --unchanged <IDs> --decision D-nnn'), started.lines.join('\n'));
+  toy.write('tests/more.cases', 'Keeps a second value | src/second.txt | new\n');
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'no failing test for: AC-001.2');
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.2'], decision: 'D-009' })), 'D-009 is not an answered decision in decisions.md');
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.1'], decision: 'D-001' })), '--unchanged names IDs that need no new failing test here: AC-001.1. New or changed IDs: AC-001.2');
+  toy.write('src/refuse.txt', 'no\n');
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.2'], decision: 'D-001' })), '--unchanged needs a passing test for each ID. No passing test carries: AC-001.2');
+  toy.write('src/refuse.txt', 'yes\n');
+  const red = await taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.2'], decision: 'D-001' });
+  assert.ok(red.lines.includes('unchanged by decision D-001: AC-001.2. Their passing tests count; the IDs are listed at the gate.'), red.lines.join('\n'));
+  const data = store.lastEvent(ctx, 'task.red').data;
+  assert.deepStrictEqual([data.acs, data.unchanged, data.decision], [[], ['AC-001.2'], 'D-001']);
+  toy.write('src/second.txt', 'new\n');
+  assert.match((await taskloop.green(ctx, 'T-002')).lines[0], /^T-002 green/);
+  toy.commit('T-002 again');
+  taskloop.settleCommit(ctx);
+  const st = taskloop.state(ctx);
+  assert.strictEqual(st.tasks['T-002'].state, 'done');
+  assert.ok(st.tasks['T-002'].proven.includes('AC-001.2'), 'the unchanged ID counts as proven for a later restart');
+  assert.deepStrictEqual(st.unchanged, [{ task: 'T-002', milestone: 1, ids: ['AC-001.2'], decision: 'D-001' }]);
 });
 
 test('taskloop: red without a failing test, without an AC test, without results is refused', async () => {

@@ -49,6 +49,7 @@ input.on('data', (chunk) => {
     const message = JSON.parse(buffer.subarray(0, end).toString('utf8'));
     buffer = buffer.subarray(end + 1);
     if (rules.hang) continue;
+    if ((rules.errors || {})[message.method]) { out({ id: message.id, error: { code: -32000, message: rules.errors[message.method] } }); continue; }
     out({ id: message.id, result: answer(message) });
     if (message.method === 'Browser.close') setTimeout(() => process.exit(0), 10);
   }
@@ -58,7 +59,7 @@ input.on('end', () => process.exit(0));
 
 /**
  * Write a stand-in browser (a Node script that speaks the pipe protocol) and return its path.
- * rules: { product, exit, hang, png, noLoad: [url part], console: [{ url, text }], clicks: [{ url, to }], evaluate: [{ match, url, value, json }] }.
+ * rules: { product, exit, hang, png, noLoad: [url part], console: [{ url, text }], clicks: [{ url, to }], evaluate: [{ match, url, value, json }], errors: { method: message } }.
  */
 function fakeBrowser(dir, rules, name) {
   const file = path.join(dir, name || 'fake-browser.js');

@@ -290,22 +290,41 @@ function wantedIds(ctx) {
   const required = rules && typeof rules.requiredIds === 'function' ? rules.requiredIds(ctx) || [] : [];
   const owners = required.some((id) => !map[id]) ? ruleMilestones(ctx, map) : new Map();
   for (const id of required) {
-    if (!map[id]) wanted.push({ ac: id, milestone: owners.get(String(id).split('.')[0]) || null, level: 'rule' });
+    if (map[id]) continue;
+    const owner = owners.get(String(id).split('.')[0]) || null;
+    const row = { ac: id, milestone: owner ? owner.first : null, level: 'rule' };
+    if (owner && owner.last !== owner.first) row.until = owner.last;
+    wanted.push(row);
   }
   return wanted;
 }
 
-function planCards(ctx) {
-  const rel = `${ctx.feature.docsRel}/plan.md`;
-  let text = require('./approved').text(ctx, 'plan', rel);
-  if (text === null) {
-    try {
-      text = fs.readFileSync(path.join(ctx.feature.docsAbs, 'plan.md'), 'utf8');
-    } catch (err) {
-      return [];
-    }
+function workingPlan(ctx) {
+  try {
+    return fs.readFileSync(path.join(ctx.feature.docsAbs, 'plan.md'), 'utf8');
+  } catch (err) {
+    return null;
   }
-  return require('./plandoc').parseTasks(text);
+}
+
+function planCards(ctx) {
+  const text = require('./approved').text(ctx, 'plan', `${ctx.feature.docsRel}/plan.md`);
+  const used = text === null ? workingPlan(ctx) : text;
+  return used === null ? [] : require('./plandoc').parseTasks(used);
+}
+
+/** A line when the "rules:" lines of the working cards differ from the approved plan that trace reads, else null. */
+function planNote(ctx) {
+  const approvedText = require('./approved').text(ctx, 'plan', `${ctx.feature.docsRel}/plan.md`);
+  const now = workingPlan(ctx);
+  if (approvedText === null || now === null) return null;
+  const plandoc = require('./plandoc');
+  const rulesOf = (text) => new Map(plandoc.parseTasks(text).map((card) => [card.id, (card.rules || []).slice().sort().join(',')]));
+  const before = rulesOf(approvedText);
+  const after = rulesOf(now);
+  const differ = [...after.keys()].filter((id) => before.has(id) && before.get(id) !== after.get(id)).sort();
+  if (differ.length === 0) return null;
+  return `trace reads the "rules:" lines of the approved plan. The working plan.md differs for ${differ.join(', ')}: that edit counts after the next approval of the plan (/forge:change).`;
 }
 
 function specAcs(ctx) {
@@ -317,18 +336,22 @@ function specAcs(ctx) {
 }
 
 /**
- * The milestone that owns each rule: rule id -> 'M<n>', the lowest milestone of the cards whose "rules:" line names it
- * and of the coverage rows of the ACs whose text names it. A rule that no card and no AC names has no owner: every milestone wants it.
+ * The milestones of each rule: rule id -> { first: 'M<n>', last: 'M<n>' }, the lowest and the highest milestone of the cards whose
+ * "rules:" line names it and of the coverage rows of the ACs whose text names it. A rule that no card and no AC names has no owner: every milestone wants it.
+ * @remarks A row of the rule is wanted from `first`. Before `last` a row without a test is deferred, not missing: a later card may prove it.
  */
-function ruleMilestones(ctx, map) {
+function ruleMilestones(ctx, map, cards) {
   const out = new Map();
   const take = (rule, milestone) => {
     const n = milestoneNumber(milestone);
     if (typeof n !== 'number') return;
-    const held = milestoneNumber(out.get(rule));
-    if (typeof held !== 'number' || n < held) out.set(rule, `M${n}`);
+    const held = out.get(rule);
+    if (!held) return out.set(rule, { first: `M${n}`, last: `M${n}` });
+    if (n < milestoneNumber(held.first)) held.first = `M${n}`;
+    if (n > milestoneNumber(held.last)) held.last = `M${n}`;
+    return null;
   };
-  for (const card of planCards(ctx)) for (const rule of card.rules || []) take(rule, card.milestone);
+  for (const card of cards || planCards(ctx)) for (const rule of card.rules || []) take(rule, card.milestone);
   for (const ac of specAcs(ctx)) {
     const row = map[ac.id];
     if (!row) continue;
@@ -349,9 +372,11 @@ function proofRecord(ctx) {
   return list(ctx, { tree }).find((record) => record.scope === 'milestone' || record.scope === 'final') || null;
 }
 
-function stateOf(row, tests) {
+function stateOf(row, tests, upTo) {
   if (row.level === 'manual') return 'manual';
   if (row.level === 'nv') return 'nv';
+  const limit = upTo === undefined || upTo === null || upTo === 'all' ? null : milestoneNumber(upTo);
+  if (tests.length === 0 && row.until && typeof limit === 'number' && limit < milestoneNumber(row.until)) return 'deferred';
   if (tests.length === 0) return 'no-test';
   return tests.every((test) => test.status === 'passed') ? 'green' : 'red';
 }
@@ -362,7 +387,7 @@ function idOrder(a, b) {
 
 /**
  * The proof state of every wanted ID: acStatus(ctx, { upTo }) -> [{ ac, milestone, level, mark, tests: [{ test, status, run }], state }].
- * upTo: a milestone ('M2' or 2) or 'all'. state: 'green', 'red', 'no-test', 'manual', 'nv'.
+ * upTo: a milestone ('M2' or 2) or 'all'. state: 'green', 'red', 'no-test', 'manual', 'nv', 'deferred' (a rule row without a test that a later card also names).
  * Tests come from the newest milestone or final record of the current code tree.
  */
 function acStatus(ctx, options) {
@@ -372,15 +397,16 @@ function acStatus(ctx, options) {
   return wantedIds(ctx).filter((row) => inScope(row, upTo)).sort(idOrder).map((row) => {
     const automated = row.level !== 'manual' && row.level !== 'nv';
     const tests = automated ? (ids[row.ac] || []).map((item) => ({ test: item.test, status: item.status, run: record.run })) : [];
-    return { ac: row.ac, milestone: row.milestone, level: row.level, mark: automated ? null : row.level, tests, state: stateOf(row, tests) };
+    return { ac: row.ac, milestone: row.milestone, level: row.level, mark: automated ? null : row.level, tests, state: stateOf(row, tests, upTo) };
   });
 }
 
-/** Counts of acStatus rows: { automatedGreen, manual, nv, withoutProof }. */
+/** Counts of acStatus rows: { automatedGreen, manual, nv, withoutProof, deferred }. */
 function counts(rows) {
-  const out = { automatedGreen: 0, manual: 0, nv: 0, withoutProof: 0 };
+  const out = { automatedGreen: 0, manual: 0, nv: 0, withoutProof: 0, deferred: 0 };
   for (const row of Array.isArray(rows) ? rows : []) {
     if (row.state === 'green') out.automatedGreen += 1;
+    else if (row.state === 'deferred') out.deferred += 1;
     else if (row.state === 'manual') out.manual += 1;
     else if (row.state === 'nv') out.nv += 1;
     else out.withoutProof += 1;
@@ -402,7 +428,7 @@ function formatTrace(rows) {
     .filter((row) => row.state === 'red' || row.state === 'no-test')
     .map((row) => [row.ac.padEnd(8), String(row.milestone || '-').padEnd(2), String(row.level || '').padEnd(4), row.state.padEnd(7), traceDetail(row)].join('  '));
   const sum = counts(all);
-  lines.push(`ACs: ${sum.automatedGreen} automated green, ${sum.manual} manual, ${sum.nv} not verifiable here, ${sum.withoutProof} without proof`);
+  lines.push(`ACs: ${sum.automatedGreen} automated green, ${sum.manual} manual, ${sum.nv} not verifiable here, ${sum.withoutProof} without proof${sum.deferred > 0 ? `, ${sum.deferred} rule rows wait for a later milestone` : ''}`);
   return lines;
 }
 
@@ -445,5 +471,5 @@ function testPassed(ctx, name) {
 
 module.exports = {
   newRun, read, list, findGreen, resumeSteps, markStale, isStale, acStatus, formatTrace, counts, testPassed, milestoneNumber,
-  KINDS, SCOPES,
+  planNote, ruleMilestones, KINDS, SCOPES,
 };

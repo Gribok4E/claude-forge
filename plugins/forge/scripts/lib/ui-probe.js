@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const cdpLib = require('./ui-cdp');
+const rules = require('./ui-probe-rules');
 
 const AXE_FILE = path.join(__dirname, '..', '..', 'vendor', 'axe', 'axe.min.js');
 const ERROR_EVENTS = ['Runtime.exceptionThrown', 'Runtime.consoleAPICalled', 'Log.entryAdded'];
@@ -11,8 +12,9 @@ const TARGET_MIN_PX = 24;
 const TAB_REPEATS = 6;
 const TAB_MAX_STEPS = 80;
 const ANCHOR_MAX = 400;
-const CACHE_VERSION = 2;
-const NOT_BUILT = ['B07 pseudo-locale and long data', 'B08 forced hover, focus, active', 'B09 print to PDF', 'B10 render twice', 'B12 bake equals browser digest'];
+const CACHE_VERSION = 3;
+const RULE_SET = 'B01-B10,B12';
+const NOT_BUILT = [];
 const CELL_DIRS = ['screens', 'emails', 'print', 'system', 'kit/patterns', 'kit'];
 
 const QUIET = "document.head && document.head.insertAdjacentHTML('beforeend', '<style>*{transition:none!important;animation:none!important;caret-color:transparent!important}</style>')";
@@ -325,13 +327,32 @@ function themesFor(uiDir, options) {
   return Array.isArray(map.themes) && map.themes.length ? map.themes : ['light'];
 }
 
-function cacheKey(uiDir, cell, width, theme) {
+function runtimeHash(uiDir) {
+  const dir = path.join(uiDir, 'kit', 'runtime');
+  const hash = crypto.createHash('sha256');
+  let names = [];
+  try {
+    names = fs.readdirSync(dir).sort();
+  } catch (err) {
+    names = [];
+  }
+  for (const name of names) {
+    try {
+      hash.update(name + '\0').update(fs.readFileSync(path.join(dir, name))).update('\0');
+    } catch (err) {
+      hash.update(name + '\0?\0');
+    }
+  }
+  return hash.digest('hex');
+}
+
+function cacheKey(uiDir, cell, width, theme, locale, runtime) {
   const uiHash = optional('./ui-hash');
   if (!uiHash || typeof uiHash.cellHash !== 'function') return null;
   try {
     const hash = uiHash.cellHash(uiDir, cell);
     if (!hash) return null;
-    return crypto.createHash('sha256').update([hash, cell.id, width, theme, axeFile() ? 'axe' : 'no-axe'].join('\0')).digest('hex');
+    return crypto.createHash('sha256').update([hash, cell.id, width, theme, locale || '', RULE_SET, runtime, axeFile() ? 'axe' : 'no-axe'].join('\0')).digest('hex');
   } catch (err) {
     return null;
   }
@@ -344,10 +365,11 @@ function writeJson(file, value) {
   fs.renameSync(tmp, file);
 }
 
-async function measureView(session, url, width, opts) {
+async function measureView(session, url, width, opts, after) {
   await session.open(url, width);
   const measure = JSON.parse(await session.evaluate(measureExpr(width)));
   measure.errors = session.errors();
+  if (after) await after(measure);
   const walk = await tabWalk(session, measure.targets);
   measure.tabOrder = walk.order;
   measure.trap = walk.trap;
@@ -357,60 +379,223 @@ async function measureView(session, url, width, opts) {
   return measure;
 }
 
+function byRuleOf(problems) {
+  const out = {};
+  for (const item of problems) out[item.rule] = (out[item.rule] || 0) + 1;
+  return out;
+}
+
+function cached(file, test) {
+  const entry = file ? readJson(file) : null;
+  return entry && entry.v === CACHE_VERSION && test(entry) ? entry : null;
+}
+
 /**
- * Browser checks for cells: { views, problems, notRun, measures, browser }.
+ * Browser checks for cells: { views, problems, notRun, measures, browser, ran, byRule }.
  * No browser is never a pass: `views` is 0 and `notRun` names the reason.
+ * `opts.scope` ('kit', 'flows', 'files') and `opts.files` choose the kit gallery files of B08; without a scope B08 reads `opts.kitFiles`.
+ * `opts.bake(tree, options)` replaces `ui-render.bake` for B12 (tests only).
  */
 async function probe(ctx, cells, opts) {
   const options = Object.assign({ cache: true }, opts);
   const uiDir = options.uiDir || uiDirOf(ctx);
-  const out = { views: 0, problems: [], notRun: [], measures: {}, browser: null };
+  const out = { views: 0, problems: [], notRun: [], measures: {}, browser: null, ran: [], byRule: {} };
   const got = await acquire(ctx, options);
   if (got.notRun) {
     out.notRun.push('browser checks B01-B12: ' + got.notRun);
     return out;
   }
   out.browser = got.label;
-  const cacheDir = ctx && ctx.feature ? path.join(controlUiDir(ctx), 'cache') : null;
+  const cacheDir = ctx && ctx.feature && options.cache ? path.join(controlUiDir(ctx), 'cache') : null;
+  const ran = new Set();
+  const lines = new Set();
+  const notRun = (rule, reason) => {
+    const line = rules.notRunLine(rule, reason);
+    if (!lines.has(line)) out.notRun.push(line);
+    lines.add(line);
+  };
+  const widths = widthsFor(uiDir, options);
+  const themes = themesFor(uiDir, options);
+  const wide = Math.max(...widths);
+  const narrow = Math.min(...widths);
+  const mainTheme = themes.includes('light') ? 'light' : themes[0];
+  const runtime = runtimeHash(uiDir);
+  let data = null;
+  let bakeDir = cacheDir ? path.join(cacheDir, 'bake') : null;
+  let tempBake = null;
+  const keyFile = (key) => (key && cacheDir ? path.join(cacheDir, key + '.json') : null);
   let session = null;
   const axeMissing = new Set();
+
+  async function renderTwice(view, url, width, first) {
+    if (!first.digest) return null;
+    try {
+      const second = await rules.secondDigest(openSession, got.cdp, url, width, measureExpr(width));
+      return rules.judgeTwice(view, first.digest, second);
+    } catch (err) {
+      if (err.code === 'EUIBROWSER') throw err;
+      notRun('B10', `${view}: ${rules.firstLine(err)}`);
+      return null;
+    }
+  }
+
+  async function bakeEqual(view, cell, width, key, first) {
+    if (!first.ax) return null;
+    let html;
+    try {
+      data = data || rules.bakeData(uiDir);
+      html = rules.bakePage(uiDir, cell, data, options.bake);
+    } catch (err) {
+      return [{ rule: 'B12', view, anchor: null, msg: `bake failed: ${rules.firstLine(err)}`, value: null }];
+    }
+    try {
+      if (!bakeDir) {
+        tempBake = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'forge-bake-'));
+        bakeDir = tempBake;
+      }
+      const file = path.join(bakeDir, (key || rules.sha(cell.id + '\0' + html)) + '.html');
+      fs.mkdirSync(bakeDir, { recursive: true });
+      fs.writeFileSync(file, html);
+      await session.open(pathToFileURL(file).href, width);
+      return rules.judgeBake(view, first.ax, await rules.axOf(session));
+    } catch (err) {
+      if (err.code === 'EUIBROWSER') throw err;
+      notRun('B12', `${view}: ${rules.firstLine(err)}`);
+      return null;
+    }
+  }
+
+  async function plainView(cell, theme, width) {
+    const view = `${cell.id}@${width}/${theme}`;
+    const isWide = width === wide && theme === mainTheme;
+    const key = cacheDir ? cacheKey(uiDir, cell, width, theme, '', runtime) : null;
+    const file = keyFile(key);
+    let entry = cached(file, (item) => item.measure && (!isWide || (Array.isArray(item.b10) && Array.isArray(item.b12))));
+    if (!entry) {
+      const url = cellUrl(uiDir, cell, Object.assign({}, options, { theme }));
+      const first = {};
+      const after = isWide ? async () => {
+        try {
+          first.digest = await rules.digest(session, measureExpr(width));
+        } catch (err) {
+          notRun('B10', `${view}: ${rules.firstLine(err)}`);
+        }
+        try {
+          first.ax = await rules.axOf(session);
+        } catch (err) {
+          notRun('B12', `${view}: ${rules.firstLine(err)}`);
+        }
+      } : null;
+      let measure;
+      try {
+        measure = await measureView(session, url, width, options, after);
+      } catch (err) {
+        if (err.code === 'EUIBROWSER') throw err;
+        out.notRun.push(`${view}: ${String(err.message).split('\n')[0]}`);
+        return;
+      }
+      entry = { v: CACHE_VERSION, view, measure };
+      if (isWide) {
+        entry.b10 = await renderTwice(view, url, width, first);
+        entry.b12 = await bakeEqual(view, cell, width, key, first);
+      }
+      if (file && (!isWide || (entry.b10 && entry.b12))) writeJson(file, entry);
+    }
+    const measure = entry.measure;
+    out.views += 1;
+    out.measures[view] = measure;
+    out.problems.push(...judge(view, measure));
+    if (measure.axe) {
+      ran.add('B04');
+      out.problems.push(...axeProblems(view, measure.axe, options.axeBaseline));
+    } else axeMissing.add(measure.axeNotRun || 'axe file missing');
+    for (const rule of ['B10', 'B12']) {
+      const found = entry[rule.toLowerCase()];
+      if (!Array.isArray(found)) continue;
+      ran.add(rule);
+      out.problems.push(...found);
+    }
+  }
+
+  async function longView(cell, width) {
+    const view = `${cell.id}@${width}/light/pseudo`;
+    const file = keyFile(cacheDir ? cacheKey(uiDir, cell, width, 'light', 'pseudo', runtime) : null);
+    let entry = cached(file, (item) => Array.isArray(item.problems));
+    if (!entry) {
+      try {
+        entry = { v: CACHE_VERSION, view, problems: await rules.checkLong(session, cellUrl(uiDir, cell, Object.assign({}, options, { theme: 'light', locale: 'pseudo' })), view, width) };
+      } catch (err) {
+        if (err.code === 'EUIBROWSER') throw err;
+        notRun('B07', `${view}: ${rules.firstLine(err)}`);
+        return;
+      }
+      if (file) writeJson(file, entry);
+    }
+    out.views += 1;
+    ran.add('B07');
+    out.problems.push(...entry.problems);
+  }
+
+  async function printView(cell) {
+    const paper = rules.paperOf(readJson(path.join(uiDir, 'formats.json')));
+    const view = `${cell.id}@${paper.px}/light`;
+    const pdf = path.join(uiDir, 'review', 'print', shotName(cell.id, paper.px).replace(/\.png$/, '.pdf'));
+    let result;
+    try {
+      result = await rules.checkPrint(session, cellUrl(uiDir, cell, Object.assign({}, options, { theme: 'light' })), view, paper, pdf);
+    } catch (err) {
+      if (err.code === 'EUIBROWSER') throw err;
+      notRun('B09', `${view}: ${rules.firstLine(err)}`);
+      return;
+    }
+    out.views += 1;
+    ran.add('B09');
+    out.problems.push(...result.problems);
+    if (result.notRun) notRun('B09', result.notRun);
+  }
+
+  async function kitView(rel, theme, kit) {
+    const file = keyFile(cacheDir ? rules.kitKey(uiDir, rel, wide, theme, CACHE_VERSION + RULE_SET) : null);
+    let entry = cached(file, (item) => Array.isArray(item.problems));
+    if (!entry) {
+      try {
+        const found = await rules.checkForced(session, pathToFileURL(path.join(uiDir, ...rel.split('/'))).href, rel, wide, theme, kit);
+        entry = { v: CACHE_VERSION, view: `${rel}@${wide}/${theme}`, problems: found.problems, ran: found.ran };
+      } catch (err) {
+        if (err.code === 'EUIBROWSER') throw err;
+        notRun('B08', err.code === 'EUICDP' ? rules.firstLine(err) : `${rel}@${wide}/${theme}: ${rules.firstLine(err)}`);
+        return;
+      }
+      if (file) writeJson(file, entry);
+    }
+    out.views += 1;
+    if (entry.ran) ran.add('B08');
+    out.problems.push(...entry.problems);
+  }
+
   try {
     session = await openSession(got.cdp);
     for (const raw of cells) {
       const cell = normCell(uiDir, raw);
-      for (const theme of themesFor(uiDir, options)) {
-        for (const width of widthsFor(uiDir, options)) {
-          const view = `${cell.id}@${width}/${theme}`;
-          const key = options.cache && cacheDir ? cacheKey(uiDir, cell, width, theme) : null;
-          const file = key ? path.join(cacheDir, key + '.json') : null;
-          const cached = file ? readJson(file) : null;
-          let measure = cached && cached.v === CACHE_VERSION ? cached.measure : null;
-          if (!measure) {
-            try {
-              measure = await measureView(session, cellUrl(uiDir, cell, Object.assign({}, options, { theme })), width, options);
-            } catch (err) {
-              if (err.code === 'EUIBROWSER') throw err;
-              out.notRun.push(`${view}: ${String(err.message).split('\n')[0]}`);
-              continue;
-            }
-            if (file) writeJson(file, { v: CACHE_VERSION, view, measure });
-          }
-          out.views += 1;
-          out.measures[view] = measure;
-          out.problems.push(...judge(view, measure));
-          if (measure.axe) out.problems.push(...axeProblems(view, measure.axe, options.axeBaseline));
-          else axeMissing.add(measure.axeNotRun || 'axe file missing');
-        }
-      }
+      for (const theme of themes) for (const width of widths) await plainView(cell, theme, width);
+      const kind = rules.kindOf(cell);
+      if (['screen', 'email', 'system'].includes(kind) && cell.file) for (const width of Array.from(new Set([narrow, wide]))) await longView(cell, width);
+      if (kind === 'print' && cell.file) await printView(cell);
     }
+    const kitFiles = rules.kitFilesFor(uiDir, options);
+    const kit = readJson(path.join(uiDir, 'kit', 'kit.json')) || {};
+    for (const rel of kitFiles) for (const theme of themes) await kitView(rel, theme, kit);
   } catch (err) {
     out.notRun.push('browser checks stopped: ' + (err.reason || String(err.message).split('\n')[0]));
   } finally {
     if (session) await session.close();
     await got.release();
+    if (tempBake) fs.rmSync(tempBake, { recursive: true, force: true });
   }
   for (const reason of axeMissing) out.notRun.push('B04 axe: ' + reason);
-  out.notRun.push(...NOT_BUILT.map((name) => name + ': not built in this version'));
+  const measured = Object.keys(out.measures).length > 0;
+  out.ran = ['B01', 'B02', 'B03', 'B04', 'B05', 'B06', 'B07', 'B08', 'B09', 'B10', 'B12'].filter((rule) => (measured && ['B01', 'B02', 'B03', 'B05', 'B06'].includes(rule)) || ran.has(rule));
+  out.byRule = byRuleOf(out.problems);
   return out;
 }
 
@@ -482,5 +667,5 @@ async function shoot(ctx, view, file, opts) {
 
 module.exports = {
   probe, replay, shoot, axe, judge, acquire, openSession, tabWalk, uiDirOf, controlUiDir, normCell, cellUrl, axeProblems,
-  optional, readJson, writeJson, shotName, AXE_FILE, NOT_BUILT, TARGET_MIN_PX,
+  optional, readJson, writeJson, shotName, measureExpr, AXE_FILE, NOT_BUILT, TARGET_MIN_PX, CACHE_VERSION,
 };

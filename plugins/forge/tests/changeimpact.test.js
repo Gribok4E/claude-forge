@@ -250,3 +250,13 @@ test('changeimpact: a ctx without a feature has no change', () => {
   assert.strictEqual(codeOf(() => changeimpact.compute({ feature: null })), 'ENOFEATURE');
   assert.ok(docs.FEATURE);
 });
+
+test('changeimpact: a split coverage row with the same milestone and level changes no ID; a moved or re-levelled row does', () => {
+  const w = opened();
+  w.edit('plan', '| AC-001.1..2 | e2e | |', '| AC-001.1 | e2e | |\n| AC-001.2 | e2e | the tenant check |');
+  let impact = changeimpact.compute(w.ctx);
+  assert.deepStrictEqual([impact.changed, impact.tasks, impact.milestones], [[], [], []], 'splitting AC-001.1..2 marks no AC as changed');
+  w.edit('plan', '| AC-001.2 | e2e | the tenant check |', '| AC-001.2 | unit | the tenant check |');
+  impact = changeimpact.compute(w.ctx);
+  assert.deepStrictEqual(impact.changed, ['AC-001.2'], 'a new level is a change');
+});

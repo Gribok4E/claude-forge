@@ -10,6 +10,7 @@ Part A, builder questions. For each task of M0 and M1 answer: could a builder st
 2. Unclear file scope: `files` is too wide, too narrow, or names a path that does not exist.
 3. A test that cannot be written first: the card names no test, or the test needs code of a later task.
 4. A hidden dependency on a later task or a later milestone.
+5. A rule (`BR-nnn`) named by cards of two milestones: say which example rows each milestone proves. The gate summary lists such rules.
 
 Part B, risk review. The question is: "the feature failed after the merge: why?" Walk this list:
 

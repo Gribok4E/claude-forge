@@ -234,3 +234,32 @@ test('gate plan: forgectl propose plan is refused without a baseline', async () 
   assert.match(lines.join('\n'), /REFUSED P06: lint failed: baseline\./);
   assert.strictEqual(store.lastEvent(ctx, 'gate.proposed', (event) => event.data.gate === 'plan'), null);
 });
+
+test('gate plan: ui/product.json is a document of the gate; an edit after the approval makes the plan stale and locks code', async () => {
+  const w = ready();
+  const product = 'docs/inv-export/ui/product.json';
+  w.repo.write(product, JSON.stringify({ v: 1, tokens: 'src/web/forge-tokens.css', copy: null, roots: ['src/web'] }));
+  assert.deepStrictEqual(gate.documents(w.ctx), [{ path: 'docs/inv-export/plan.md', part: 'contract' }, { path: product }]);
+  assert.match((await runLints(w.ctx)).committed.lines.join('\n'), /product\.json/, 'an uncommitted product.json is red');
+  w.repo.commit('docs');
+  const lines = [];
+  const stream = { write(text) { lines.push(...String(text).split(/\r?\n/).filter(Boolean)); return true; } };
+  const ctx = ctxFor(w.repo, { stream, origin: 'cli', command: 'propose' });
+  assert.strictEqual(await propose.runWith(ctx, ['plan'], { load: () => gate }), 0, lines.join('\n'));
+  ctx.out.finish();
+  const proposed = store.lastEvent(ctx, 'gate.proposed').data;
+  assert.deepStrictEqual(Object.keys(proposed.hashes), ['docs/inv-export/plan.md#contract', product]);
+  require('./helpers/store').approveFixture(w.ctx, 'plan', Object.keys(proposed.hashes));
+  w.ctx.reload();
+  const lock = () => require('../scripts/lib/state').lock(w.ctx.feature.control, require('../scripts/lib/live').hashesFor(w.repo.top, w.ctx.feature.control)).code;
+  assert.strictEqual(lock(), 'open');
+  w.repo.write(product, JSON.stringify({ v: 1, tokens: 'src/web/forge-tokens.css', copy: null, roots: ['nowhere'] }));
+  assert.strictEqual(lock(), 'locked', 'a changed product.json locks code');
+});
+
+test('gate plan: the summary warns when cards of two milestones name one rule', () => {
+  const w = ready();
+  assert.ok(!gate.summary(w.ctx).extra.some((line) => line.startsWith('rule ')), 'both cards of BR-001 are in M1');
+  w.edit('plan', '### T-003 Customer filter\n- milestone: M2\n', '### T-003 Customer filter\n- milestone: M2\n- rules: BR-001\n');
+  assert.ok(gate.summary(w.ctx).extra.includes('rule BR-001 is named by cards of M1 to M2: at M1 its rows without a test wait for M2. Name the row IDs in the tests of the milestone that proves them.'), gate.summary(w.ctx).extra.join('\n'));
+});

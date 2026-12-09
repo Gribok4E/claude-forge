@@ -22,10 +22,14 @@ function withBad(rule, fn) {
   }
 }
 
-test('ui-lint: the rule table has L01-L34 and M01-M12, each with a check and a seeded defect', () => {
-  const ids = Object.keys(uiLint.RULES);
+const SOURCE_RULES = Object.keys(uiLint.RULES).filter((id) => id[0] !== 'P');
+
+test('ui-lint: the rule table has L01-L34 and M01-M12, each with a check and a seeded defect; P01-P03 are checked by ui-product', () => {
+  const ids = SOURCE_RULES;
   assert.equal(ids.filter((id) => id[0] === 'L').length, 34);
   assert.equal(ids.filter((id) => id[0] === 'M').length, 12);
+  assert.deepEqual(Object.keys(uiLint.RULES).filter((id) => id[0] === 'P'), ['P01', 'P02', 'P03']);
+  for (const id of ['P01', 'P02']) assert.equal(typeof require('../scripts/lib/ui-product-lint').CHECKS[id], 'function', id + ' has no check');
   for (const id of ids) {
     assert.equal(typeof uiLint.CHECKS[id], 'function', id + ' has no check');
     assert.equal(typeof BAD[id], 'function', id + ' has no seeded defect');
@@ -46,7 +50,7 @@ test('ui-lint: the clean feature has 0 problems in every scope', () => {
   }
 });
 
-for (const rule of Object.keys(uiLint.RULES)) {
+for (const rule of SOURCE_RULES) {
   test('ui-lint: ' + rule + ' finds its seeded defect', () => {
     withBad(rule, (f) => {
       const result = runFor(rule, f.ctx);

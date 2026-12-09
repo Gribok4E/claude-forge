@@ -16,6 +16,12 @@ function relOf(ctx) {
   return ctx.feature.docsRel + '/plan.md';
 }
 
+/** plan.md, and ui/product.json when the feature has one: the product paths of the UI are approved with the plan. */
+function docRels(ctx) {
+  const product = ctx.feature.docsRel + '/ui/product.json';
+  return fs.existsSync(path.join(ctx.feature.docsAbs, 'ui', 'product.json')) ? [relOf(ctx), product] : [relOf(ctx)];
+}
+
 function textOf(ctx) {
   try {
     return fs.readFileSync(path.join(ctx.feature.docsAbs, 'plan.md'), 'utf8');
@@ -112,6 +118,14 @@ function baselineGaps(record) {
   return out;
 }
 
+/** One line per rule that cards of more than one milestone name: its rows without a test wait for the last of them. */
+function ruleSpanLines(ctx, text) {
+  const spans = [...require('../lib/evidence').ruleMilestones(ctx, {}, plandoc.parseTasks(text)).entries()].filter(([, span]) => span.first !== span.last).sort();
+  const lines = spans.slice(0, MAX_NAMES).map(([rule, span]) => `rule ${rule} is named by cards of ${span.first} to ${span.last}: at ${span.first} its rows without a test wait for ${span.last}. Name the row IDs in the tests of the milestone that proves them.`);
+  if (spans.length > MAX_NAMES) lines.push(`... and ${spans.length - MAX_NAMES} more rules over more than one milestone`);
+  return lines;
+}
+
 function milestoneCount(text) {
   const numbers = plandoc.parseMilestones(text).map((item) => Number(/^M(\d+)$/.exec(item.id)[1]));
   return numbers.length > 0 ? Math.max(...numbers) : 0;
@@ -120,13 +134,13 @@ function milestoneCount(text) {
 /** Gate "plan": the contract part of plan.md, above the marker line. Its approval unlocks code. */
 module.exports = {
   documents(ctx) {
-    return [{ path: relOf(ctx), part: 'contract' }];
+    return [{ path: relOf(ctx), part: 'contract' }].concat(docRels(ctx).slice(1).map((rel) => ({ path: rel })));
   },
 
   lints(ctx) {
     return [
       parts.changeLint(ctx),
-      parts.committedLint(ctx, [relOf(ctx)]),
+      parts.committedLint(ctx, docRels(ctx)),
       planLint(ctx),
       tierLint(ctx),
       baselineLint(ctx),
@@ -144,6 +158,7 @@ module.exports = {
     const head = `plan.md contract part: marker at line ${cut.markerLine === null ? '?' : cut.markerLine}`;
     const extra = lines.slice(2).concat(baselineLine(record), `${planCheckLine(ctx)}.  tier check: ${tier.ok ? `${tier.tier} is right` : tier.message}`);
     const cards = cardsLine(ctx, text);
+    extra.push(...ruleSpanLines(ctx, text));
     return {
       what: [head].concat(lines.slice(0, 2)),
       extra: cards ? extra.concat(cards) : extra,

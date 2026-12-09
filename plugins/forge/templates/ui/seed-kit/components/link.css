@@ -5,6 +5,7 @@
 }
 .kit-link:hover,
 .kit-link.kit-is-hover {
+  color: var(--color-text);
   text-decoration-thickness: var(--border-width-strong);
 }
 .kit-link:focus-visible,
