@@ -10,14 +10,14 @@ Exit: forgectl propose plan
 5. Write the coverage rows per milestone: every AC, AB, S and FL in exactly one row, with its level (`e2e`, `integration`, `unit`, `manual`, `nv`). A flow (`FL-`) is always `e2e`. `manual` and `nv` need a reason in the note.
 6. Write the verify block. Take the commands from the CI files first, then from the repo rules, then from the package scripts. Use the check form of a tool, never a form that changes files. No `cd` and no shell operators: use the keys `cwd` and `env`. The key `results` is required.
 7. Write "Protected files" and "Budgets".
-8. Keep the marker line of the template (the comment line that ends the contract part) alone at column 1, once. Write the tasks below it. Full cards for M0 and M1. Later milestones get stubs: title, milestone, covers. At most 6 tasks per milestone. Every design section needs a task, or a line `no task: DS-nn (reason)` above the marker.
+8. Keep the marker line of the template (the comment line that ends the contract part) alone at column 1, once. Write the tasks below it. Full cards for M0 and M1. Later milestones get stubs: title, milestone, covers. At most 6 tasks per milestone. List the test files of a card under `files:`. The line `tests:` is free text and opens no file. Every design section needs a task, or a line `no task: DS-nn (reason)` above the marker.
 9. More than 4 milestones or 15 tasks: tell the user to split the feature (finish the first part, start the rest as a new feature) or to accept the size. An accepted size is a `D-nnn` row and the line `size-accepted: D-nnn` in the budgets block.
 10. Data targets: run `forgectl targets`. Show the map to the user and wait. No command of the repo runs before the user confirmed the targets.
 11. Run `forgectl baseline env`, then `forgectl baseline run`. When it says `still running`, go on with step 12 and run `forgectl baseline show` later. Red: fix the verify block and run it again. Tests that fail at the baseline: tell the user. They stay excluded.
 12. Plan check: start one `forge:spec-checker` with the text of `forgectl guide plan-check` and the paths of `spec.md`, `design.md` and `plan.md`.
     Deep: two starts in one message, one for part A and one for part B of the brief.
     Drop a finding without an ID. Fix the valid ones. A question for the user is a new `D-nnn` row. Then run `forgectl note "plan-check: <n> findings, <n> fixed, <n> asked"`.
-13. Commit the documents: `git add docs/<feature>` and `git commit -m "docs(<feature>): plan"`. The gate refuses a document that is not committed.
+13. Commit the documents: `git add docs/<feature>` and `git commit -m "docs: plan"` (the subject form of `forgectl guide git`, at most 72 characters; never the feature name in the subject). The gate refuses a document that is not committed.
 14. Run `forgectl propose plan`. A `REFUSED` line names the lint and its log: fix and run it again. A proposal: show the summary and stop (`forgectl guide approval`). The user types `/forge:approve plan`. This approval unlocks code.
 
 After the approval:

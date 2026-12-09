@@ -389,10 +389,58 @@ function manualText(docs) {
   return ` (${manual.length} manual: ${shown.join('; ')}${manual.length > shown.length ? '; ...' : ''})`;
 }
 
-function rulesLine(docs, stats) {
+/** Text of each BR- rule of the "Rule changes" section: its kind, its blocks in the domain file (when given) and its tables in spec.md. */
+function ruleTexts(specText, domainText) {
+  const plain = (text) => String(text || '').replace(/\r\n?/g, '\n');
+  const spec = specdoc.parseSpec(plain(specText));
+  const domain = typeof domainText === 'string' ? specdoc.parseDomain(plain(domainText)) : null;
+  const out = new Map();
+  for (const change of spec.changes.filter((item) => item.id)) {
+    const blocks = domain ? domain.rules.filter((rule) => rule.id === change.id).map((rule) => rule.block.join('\n')) : [];
+    const tables = spec.rules.filter((table) => table.id === change.id).map((table) => JSON.stringify([table.head, table.rows, table.properties, table.conds]));
+    out.set(change.id, [change.how].concat(blocks, tables).join('\n'));
+  }
+  return out;
+}
+
+/** The approved spec.md and domain file of the last spec approval: { spec, domain }, or null when there is no approval. */
+function approvedRuleTexts(ctx) {
+  const record = ctx.feature.control.gates && ctx.feature.control.gates.spec;
+  const approved = record && record.approved ? optional(ctx, 'lib', 'approved') : null;
+  if (!approved) return null;
+  try {
+    const spec = approved.text(ctx, 'spec', specRel(ctx));
+    return spec === null ? null : { spec, domain: approved.text(ctx, 'spec', domainRel(ctx)) };
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
+ * Each rule of the "Rule changes" section against the last spec approval: new, changed or unchanged, and removed rules.
+ * <remarks>"new", "changed" and "relied on" in spec.md say what the feature does to the product; this list says what changed since the approval.</remarks>
+ */
+function rulesSinceApproval(ctx, docs) {
+  const before = approvedRuleTexts(ctx);
+  if (before === null) return null;
+  const domainNow = before.domain === null ? null : docs.texts.domain;
+  const now = ruleTexts(docs.texts.spec, domainNow);
+  const old = ruleTexts(before.spec, before.domain);
+  const how = (id) => (now.get(id) || '').split(/\r?\n/)[0];
+  const items = [...now.keys()].map((id) => {
+    if (!old.has(id)) return `${id} new (spec: ${how(id)})`;
+    return `${id} ${old.get(id) === now.get(id) ? 'unchanged' : 'changed'} (spec: ${how(id)})`;
+  });
+  items.push(...[...old.keys()].filter((id) => !now.has(id)).map((id) => `${id} removed`));
+  return items;
+}
+
+function rulesLine(ctx, docs, stats) {
+  const since = rulesSinceApproval(ctx, docs);
   const changes = docs.spec.changes.filter((change) => change.id).map((change) => `${change.id} ${change.how}`);
   const parts = [];
-  if (changes.length > 0) parts.push(`Rules: ${listed(changes)}.`);
+  if (since !== null && since.length > 0) parts.push(`Rules since the last approval: ${listed(since)}.`);
+  else if (changes.length > 0) parts.push(`Rules: ${listed(changes)}.`);
   parts.push(`Edge rows ${stats.edge}, abuse rows ${stats.abuse}${stats.reject > 0 ? `, ${count(stats.reject, 'unlisted state pair')} rejected` : ''}.`);
   return parts.join(' ');
 }
@@ -482,7 +530,7 @@ function summary(ctx) {
     `Read: ${docs.rel.spec} (${count(stats.prose, 'prose line')}, ${count(stats.tables + stats.states, 'table')})`,
     `Requirements ${stats.reqs}, criteria ${stats.acs}${manualText(docs)}`,
   ];
-  const extra = [changedLine(ctx, docs, label), rulesLine(docs, stats), valuesLine(docs)];
+  const extra = [changedLine(ctx, docs, label), rulesLine(ctx, docs, stats), valuesLine(docs)];
   if (cite.modelRead.length > 0) extra.push('Read by Claude, not checked by a script: ' + listed(cite.modelRead));
   extra.push(...decisionLines(docs, stats, label), targetLine(targets), checkerLine(ctx), ...planLines(ctx, docs));
   const notVerified = [NOT_RUN];

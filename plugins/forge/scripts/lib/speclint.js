@@ -452,12 +452,15 @@ function lintDomain(docs) {
   return { problems };
 }
 
-/** The next free ID of a prefix over all given texts, for example 'BR-018'. */
+/** The next free ID of a prefix over all given texts, for example 'BR-018'. IDs inside HTML comments do not count. */
 function nextId(prefix, texts) {
   const width = prefix === 'DS' || prefix === 'F' ? 2 : 3;
   const pattern = new RegExp(`(?<![A-Za-z0-9-])${prefix}-(\\d{${width}})(?![0-9])`, 'g');
   let max = 0;
-  for (const text of texts) for (const m of String(text || '').matchAll(pattern)) max = Math.max(max, Number(m[1]));
+  for (const text of texts) {
+    const visible = String(text || '').replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+    for (const m of visible.matchAll(pattern)) max = Math.max(max, Number(m[1]));
+  }
   return `${prefix}-${String(max + 1).padStart(width, '0')}`;
 }
 

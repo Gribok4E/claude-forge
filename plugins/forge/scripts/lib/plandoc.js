@@ -23,6 +23,7 @@ const MAX_MILESTONES = 4;
 const MAX_TASKS = 15;
 const COVER_PREFIXES = { AC: 'spec.md', AB: 'spec.md', S: 'design.md', FL: 'ui/' };
 const CI_FILES = ['.gitlab-ci.yml', 'azure-pipelines.yml', 'Jenkinsfile', 'bitbucket-pipelines.yml'];
+const PATH_EXT = /^[\w.-]*\w\.(js|mjs|cjs|jsx|ts|mts|cts|tsx|py|rb|cs|fs|vb|java|kt|go|rs|php|swift|c|h|cpp|sql|feature|cases|json|ya?ml|xml)$/i;
 const FULL_KEYS = ['design', 'rules', 'files', 'tests', 'size', 'risk', 'parallel-safe', 'example', 'kit'];
 
 function fail(code, message) {
@@ -676,6 +677,20 @@ function lintTaskRefs(w, tasks, milestones, add) {
   }
 }
 
+/** The words of a card's "tests" line that look like a file path or a glob. */
+function pathWords(tests) {
+  const words = String(tests || '').split(/[\s,;]+/).map((word) => word.replace(/^[`"'(]+|[`"').:]+$/g, ''));
+  return [...new Set(words.filter((word) => word !== '' && !/^[a-z][a-z0-9+.-]*:\/\//i.test(word) && (/[/\\*]/.test(word) || PATH_EXT.test(word))))];
+}
+
+function lintTestWords(tasks, add) {
+  for (const item of tasks) {
+    const found = pathWords(item.tests);
+    if (found.length === 0) continue;
+    add('P12', `${item.id}: tests names ${found.slice(0, 3).map((word) => `"${word}"`).join(', ')}, which looks like a path. The tests line is free text and gives no test file. List test files under files.`, 'warn');
+  }
+}
+
 function lintTasks(w, text, cover, milestones, budgets, add) {
   const tasks = parseTasks(text);
   const limit = Math.min(budgets['tasks-per-milestone'], MAX_TASKS_PER_MILESTONE);
@@ -687,6 +702,7 @@ function lintTasks(w, text, cover, milestones, budgets, add) {
   const size = sizeProblem(text, (id) => answered(w.docs, id));
   if (size) add('P9', size);
   lintTaskRefs(w, tasks, milestones, add);
+  lintTestWords(tasks, add);
   for (const id of Object.keys(cover.map)) {
     const home = cover.map[id].milestone;
     if (!tasks.some((item) => item.milestone === home && item.covers.includes(id))) add('P11', `${id} is in a coverage row of ${home} but in the covers of no task of ${home}`);

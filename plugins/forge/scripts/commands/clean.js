@@ -185,12 +185,40 @@ function runDry(ctx, view) {
   return 0;
 }
 
+const DENIED = /operation not permitted|EPERM|permission denied/i;
+
+function quote(text) {
+  return "'" + String(text).replace(/'/g, "'\\''") + "'";
+}
+
+/**
+ * The git commands the user runs by hand when the sandbox stopped a removal, or [] when nothing failed with EPERM.
+ * <remarks>failed: the kept items this run added, as { entry, reason }. Only worktrees and branches are listed.</remarks>
+ */
+function manualSteps(top, failed) {
+  const git = failed.filter((item) => item.entry.kind === 'worktree' || item.entry.kind === 'branch');
+  if (!git.some((item) => DENIED.test(String(item.reason || '')))) return [];
+  const prefix = 'git -C ' + quote(top);
+  const worktrees = git.filter((item) => item.entry.kind === 'worktree').map((item) => `${prefix} worktree remove --force ${quote(item.entry.ref)}`);
+  const branches = git.filter((item) => item.entry.kind === 'branch').map((item) => `${prefix} branch -D ${quote(item.entry.ref)}`);
+  return worktrees.concat(`${prefix} worktree prune`, branches);
+}
+
+function printManual(ctx, view, done) {
+  const steps = manualSteps(ctx.repo.top, done.kept.slice(view.keep.length));
+  if (steps.length === 0) return;
+  ctx.out.line('the sandbox stopped git (operation not permitted). Run these commands yourself, in a terminal outside Claude Code:');
+  ctx.out.lines(steps.map((step) => '  ' + step));
+  ctx.out.line('then: forgectl clean --check. To stop this next time, add the allowWrite entry that /forge:doctor prints for .git/worktrees');
+}
+
 async function runPlain(ctx, view) {
   const done = await cleaner.apply(ctx, view);
   ctx.out.line(head(ctx, view.phase));
   ctx.out.line(`removed ${done.removed.length}` + (done.removed.length > 0 ? `: ${counts(done.removed)}` : ''));
   ctx.out.line(`freed ${size(done.bytes)}`);
   ctx.out.lines(done.notes);
+  printManual(ctx, view, done);
   const open = tail(ctx, Object.assign({}, view, { keep: done.kept }));
   return open > 0 ? 1 : 0;
 }
@@ -209,6 +237,7 @@ function guard(ctx) {
 
 module.exports = {
   name: 'clean',
+  manualSteps,
   summary: 'Remove what forge created (worktrees, task branches, temp folders, containers) and list what stays',
   usage: USAGE,
   needs: { repo: false, feature: false, alive: 'never' },

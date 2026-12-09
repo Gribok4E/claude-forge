@@ -52,7 +52,7 @@ The block has this form. `<git common dir>` is the output of `git rev-parse --gi
     "failIfUnavailable": true,
     "allowUnsandboxedCommands": false,
     "filesystem": {
-      "allowWrite": ["<personal>"],
+      "allowWrite": ["<personal>", "<git common dir>/worktrees"],
       "denyWrite": ["<git common dir>/forge/approvals", "<personal>/approved"]
     }
   }

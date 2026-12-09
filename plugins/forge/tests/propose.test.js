@@ -320,15 +320,47 @@ test('the 4th proposal of one gate without an approval adds the note; an approva
   const note = 'This gate was rejected 3 times. Stop patching. Ask the user what is wrong at the root.';
   for (let n = 1; n <= 3; n += 1) {
     const r = await run(w, ['spec']);
-    assert.strictEqual(r.lines[0], `PROPOSAL spec  feature feat  tier M  (proposal ${n} for this gate)`);
+    assert.strictEqual(r.lines[0], `PROPOSAL spec  feature feat  tier M  (proposal ${n} for this gate${n >= 2 ? `, replaces proposal ${n - 1}` : ''})`);
     assert.ok(!r.lines.includes(note));
   }
   const fourth = await run(w, ['spec']);
-  assert.strictEqual(fourth.lines[0], 'PROPOSAL spec  feature feat  tier M  (proposal 4 for this gate)');
+  assert.strictEqual(fourth.lines[0], 'PROPOSAL spec  feature feat  tier M  (proposal 4 for this gate, replaces proposal 3)');
   assert.strictEqual(fourth.lines[fourth.lines.length - 1], note);
   await approveGate(w, 'spec');
   w.repo.write('docs/feat/spec.md', '# Spec\n\nnew text\n');
   assert.strictEqual((await run(w, ['spec'])).lines[0], 'PROPOSAL spec  feature feat  tier M  (proposal 1 for this gate)');
+});
+
+test('a re-proposal says which proposal it replaces; the first proposal after an approval does not', async () => {
+  const w = build();
+  const first = await run(w, ['spec']);
+  assert.strictEqual(first.lines[0], 'PROPOSAL spec  feature feat  tier M  (proposal 1 for this gate)');
+  const second = await run(w, ['spec']);
+  assert.strictEqual(second.lines[0], 'PROPOSAL spec  feature feat  tier M  (proposal 2 for this gate, replaces proposal 1)');
+  await approveGate(w, 'spec');
+  w.repo.write('docs/feat/spec.md', '# Spec\n\nnew text\n');
+  assert.doesNotMatch((await run(w, ['spec'])).lines[0], /replaces/);
+});
+
+test('a re-proposed design: "Full lists" names the lists log, the full diff names the diff log, both exist with one stamp', async () => {
+  const w = build();
+  await pass(w, 'spec');
+  const mods = world.modules();
+  const many = Array.from({ length: 40 }, (_, i) => `D-${100 + i} a decision with a long text that nobody reads`);
+  const own = mods.design.summary;
+  mods.design.summary = (c) => Object.assign({}, own(c), { veto: many });
+  await pass(w, 'design', mods);
+  w.repo.write('docs/feat/design.md', '# Design\n\nchanged D-001\n');
+  const r = await run(w, ['design'], mods);
+  assert.strictEqual(r.code, 0, r.lines.join('\n'));
+  const lists = /^Full lists: (.+)$/.exec(r.lines.find((line) => line.startsWith('Full lists: ')) || '');
+  const diff = /\(full diff: (.+)\)$/.exec(r.lines.find((line) => line.startsWith('Changed since last approval: ')) || '');
+  assert.ok(lists && diff, r.lines.join('\n'));
+  assert.match(path.basename(lists[1]), /^\d{8}T\d{6}Z-propose-design-lists\.log$/);
+  assert.match(path.basename(diff[1]), /^\d{8}T\d{6}Z-propose-design-diff\.log$/);
+  assert.ok(fs.readFileSync(lists[1], 'utf8').includes('D-139 a decision'));
+  assert.ok(fs.readFileSync(diff[1], 'utf8').includes('+ changed D-001'));
+  assert.strictEqual(path.basename(lists[1]).slice(0, 16), path.basename(diff[1]).slice(0, 16));
 });
 
 test('changed since the last approval: counts, IDs and the full diff in a log', async () => {

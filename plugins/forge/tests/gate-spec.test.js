@@ -420,6 +420,24 @@ test('summary: the contract shape, at most 34 lines, the lists of the sample', (
   assert.ok(s.extra.every((line) => line.length <= 200));
 });
 
+test('summary: after an approval each rule is marked new, changed, unchanged or removed against the approved copy', () => {
+  const w = checked(world());
+  const ctx = fresh(w);
+  const dir = path.join(ctx.feature.paths.approved, 'spec');
+  for (const rel of [SPEC, 'docs/domain.md']) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), w.repo.read(rel));
+  }
+  approveFixture(ctx, 'spec', [SPEC, RULES_KEY]);
+  const same = gate.summary(fresh(w)).extra.join('\n');
+  assert.match(same, /^Rules since the last approval: BR-014 unchanged \(spec: new\), BR-015 unchanged \(spec: relied on\), BR-016 unchanged \(spec: new\), BR-017 unchanged \(spec: new\)\. Edge rows /m);
+  w.edit('domain', 'One export holds at most 10,000 invoices.', 'One export holds at most 20,000 invoices.');
+  w.edit('spec', '- BR-017 new', '- BR-018 new');
+  const extra = gate.summary(fresh(w)).extra.join('\n');
+  assert.match(extra, /^Rules since the last approval: BR-014 unchanged \(spec: new\), BR-015 unchanged \(spec: relied on\), BR-016 changed \(spec: new\), BR-018 new \(spec: new\), BR-017 removed\. Edge rows /m);
+  assert.doesNotMatch(extra, /^Rules: /m);
+});
+
 test('summary: a manual criterion is counted with its reason; an empty list gives no line', () => {
   const w = checked(world());
   w.edit('spec', '- AC-005.1:', '- AC-005.1 [manual: no test tool for the audit screen]:');

@@ -277,9 +277,28 @@ function weakenedLines(ctx, n, record) {
   return out.concat(parts.qualityOff(ctx), parts.acceptedTargets(ctx));
 }
 
+/** The task ids the plan still holds: cards whose title does not start with "(withdrawn)". Null when plan.md cannot be read or has no cards. */
+function liveTasks(ctx) {
+  let text;
+  try {
+    text = fs.readFileSync(path.join(ctx.feature.docsAbs, 'plan.md'), 'utf8');
+  } catch (err) {
+    return null;
+  }
+  const cards = plandoc.parseTasks(text);
+  if (cards.length === 0) return null;
+  return new Set(cards.filter((card) => !/^\(withdrawn\)/i.test(String(card.title || ''))).map((card) => card.id));
+}
+
+/**
+ * The tasks of milestone n that are green or done without a red run.
+ * <remarks>A task that the plan withdrew or no longer holds is left out.</remarks>
+ */
 function noRedProof(ctx, n) {
   const tasks = taskloop.state(ctx).tasks;
-  return Object.keys(tasks).filter((id) => tasks[id].milestone === n && ['green', 'done'].includes(tasks[id].state) && (tasks[id].enabling || !tasks[id].redRun)).sort();
+  const live = liveTasks(ctx);
+  return Object.keys(tasks).filter((id) => tasks[id].milestone === n && ['green', 'done'].includes(tasks[id].state) && (tasks[id].enabling || !tasks[id].redRun))
+    .filter((id) => live === null || live.has(id)).sort();
 }
 
 function acLine(ctx, n) {

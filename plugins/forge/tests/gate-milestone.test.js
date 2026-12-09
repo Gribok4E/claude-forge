@@ -160,6 +160,25 @@ test('gate-milestone: weakened keys that the proposal shows do not refuse; the t
   assert.deepStrictEqual(gate.standardsCheck(ctx, 1, { stage: 2, modules: { donelist, canary: null, coldstart: null, diffcheck: null } }).ok, false);
 });
 
+test('gate-milestone: a task that the plan withdrew or no longer holds is not listed without a red proof', () => {
+  const toy = make();
+  const ctx0 = ctxFor(toy.repo);
+  for (const task of ['T-001', 'T-003']) {
+    ctx0.append('task.started', { task, milestone: 1, enabling: true, checkout: '.' });
+    ctx0.append('task.green', { task, verdict: 'pass', ok: true, tree: ctx0.live.tree(), run: 'r-0000', redRun: null, attempt: 1, flaky: [], protectedChanged: [] });
+    ctx0.append('task.committed', { task, commit: 'fixture', tree: ctx0.live.tree() });
+  }
+  const line = (ctx) => gate.summary(ctx).extra.find((item) => item.startsWith('Tasks without a red proof'));
+  assert.strictEqual(line(gateCtx(toy)), 'Tasks without a red proof: T-001, T-003');
+  const plan = `${toy.ctx.feature.docsRel}/plan.md`;
+  const text = toy.repo.read(plan);
+  assert.ok(text.includes('### T-001 Contracts'));
+  toy.write(plan, text.replace('### T-001 Contracts', '### T-001 (withdrawn) Contracts'));
+  assert.strictEqual(line(gateCtx(toy)), 'Tasks without a red proof: T-003');
+  toy.write(plan, toy.repo.read(plan).replace(/### T-003 [^\n]*\n/, '### T-005 Other\n'));
+  assert.strictEqual(line(gateCtx(toy)), undefined);
+});
+
 test('gate-milestone: the summary and a real proposal', async () => {
   const toy = make();
   loop.heldFixture(ctxFor(toy.repo), 1);

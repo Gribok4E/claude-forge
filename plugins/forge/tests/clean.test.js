@@ -220,3 +220,55 @@ test('no-push scan: the scripts of this group never start a push, a prune or gh'
     assert.ok(!/run\(\s*['"`]gh['"`]/.test(text), file + ' starts gh');
   }
 });
+
+test('clean: manualSteps lists git commands only when the sandbox stopped a worktree or a branch', () => {
+  const eperm = 'error: failed to delete \'.git/worktrees/agent-1\': Operation not permitted';
+  const wt = { entry: { kind: 'worktree', ref: '/r/.claude/worktrees/agent-1' }, reason: eperm };
+  const br = { entry: { kind: 'branch', ref: 'worktree-agent-1' }, reason: 'error: cannot delete branch used by worktree' };
+  const dir = { entry: { kind: 'dir', ref: '/t/x' }, reason: 'EPERM' };
+  assert.deepStrictEqual(clean.manualSteps('/r', [wt, br, dir]), [
+    "git -C '/r' worktree remove --force '/r/.claude/worktrees/agent-1'",
+    "git -C '/r' worktree prune",
+    "git -C '/r' branch -D 'worktree-agent-1'",
+  ]);
+  assert.deepStrictEqual(clean.manualSteps("/it's", [{ entry: br.entry, reason: 'Permission denied' }]), [
+    "git -C '/it'\\''s' worktree prune",
+    "git -C '/it'\\''s' branch -D 'worktree-agent-1'",
+  ]);
+  assert.deepStrictEqual(clean.manualSteps('/r', [br]), [], 'no EPERM: no commands');
+  assert.deepStrictEqual(clean.manualSteps('/r', [dir]), [], 'only worktrees and branches');
+  assert.deepStrictEqual(clean.manualSteps('/r', []), []);
+});
+
+test('clean: --drop that fails with EPERM prints the git commands in one block', async (t) => {
+  const { ctx, lines } = setup(t);
+  const cleaner = require('../scripts/lib/cleaner');
+  const realPlan = cleaner.plan;
+  const realApply = cleaner.apply;
+  t.after(() => {
+    cleaner.plan = realPlan;
+    cleaner.apply = realApply;
+  });
+  const old = { entry: { id: 'c-old', kind: 'branch', ref: 'forge/feat/T-9' }, reason: 'not merged', ask: true, decided: false };
+  const wtRef = path.join(ctx.repo.top, '.claude', 'worktrees', 'agent-1');
+  const view = { phase: 'build', keep: [old], unknown: [], wait: [], images: [], notKept: [], refused: [], foreignWorktrees: 0 };
+  cleaner.plan = () => view;
+  cleaner.apply = async () => ({
+    removed: [], bytes: 0, notes: [],
+    kept: [old,
+      { entry: { id: 'c-wt', kind: 'worktree', ref: wtRef }, reason: "error: failed to delete '.git/worktrees/agent-1': Operation not permitted", ask: true, decided: false },
+      { entry: { id: 'c-br', kind: 'branch', ref: 'worktree-agent-1' }, reason: "error: cannot delete branch 'worktree-agent-1' used by worktree", ask: true, decided: false }],
+  });
+  const r = await exitOf(ctx, ['--drop', 'c-wt,c-br']);
+  assert.strictEqual(r.code, 1);
+  const at = lines.indexOf('the sandbox stopped git (operation not permitted). Run these commands yourself, in a terminal outside Claude Code:');
+  assert.ok(at > 0, lines.join('\n'));
+  const top = "'" + ctx.repo.top + "'";
+  assert.deepStrictEqual(lines.slice(at + 1, at + 4), [
+    `  git -C ${top} worktree remove --force '${wtRef}'`,
+    `  git -C ${top} worktree prune`,
+    `  git -C ${top} branch -D 'worktree-agent-1'`,
+  ]);
+  assert.match(lines[at + 4], /^then: forgectl clean --check\./);
+  assert.ok(!lines.join('\n').includes('forge/feat/T-9\''), 'an item kept before the run is not in the block');
+});

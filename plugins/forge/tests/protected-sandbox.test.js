@@ -65,6 +65,9 @@ test('the full block in the local settings: ok, and no weakened line', () => {
   assert.deepStrictEqual(w.facts().problems, []);
   assert.deepStrictEqual(check.judge(w.facts()), { status: 'ok', line: 'sandbox on: Bash cannot write the approvals of forge (2 folders denied)', fix: '' });
   assert.strictEqual(sandbox.weakenedLine(w.ctx()), null);
+  const full = FULL(w.folders);
+  full.sandbox.filesystem.allowWrite = [path.join(w.found.commonDir, 'worktrees')];
+  w.local(full);
   assert.strictEqual(check.run(w.ctx()).status, 'ok');
 });
 
@@ -156,4 +159,47 @@ test('doctor reports a ledger whose identity or branch differs from the protecte
   const file = path.join(ctx.controlRoot, 'feat', 'ledger.jsonl');
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"kind":"feature"', '"kind":"quick"'));
   assert.ok(check.forgeries(ctx.controlRoot).includes('feature "feat": the ledger kind differs from the protected record'), JSON.stringify(check.forgeries(ctx.controlRoot)));
+});
+
+test('git worktrees: the printed block allows the worktrees folder of the repo, and approvals stay denied', () => {
+  const w = world();
+  const worktrees = path.join(w.found.commonDir, 'worktrees');
+  const r = check.run(w.ctx());
+  assert.strictEqual(r.status, 'fail');
+  const printed = JSON.parse(r.fix.slice(r.fix.indexOf('{')));
+  assert.deepStrictEqual(printed.sandbox.filesystem.allowWrite, [w.personal, worktrees]);
+  assert.deepStrictEqual(printed.sandbox.filesystem.denyWrite, w.folders);
+  assert.ok(!w.folders[0].startsWith(worktrees + path.sep), 'the approvals folder is not inside .git/worktrees');
+  w.local(printed);
+  const facts = w.facts();
+  assert.deepStrictEqual(facts.problems, [], 'every protected folder is still denied');
+  assert.strictEqual(check.run(w.ctx()).status, 'ok');
+});
+
+test('git worktrees: the sandbox on without the worktrees entry warns with the block; a denyWrite over it warns too', () => {
+  const w = world();
+  const worktrees = path.join(w.found.commonDir, 'worktrees');
+  w.local(FULL(w.folders));
+  const r = check.run(w.ctx());
+  assert.strictEqual(r.status, 'warn');
+  assert.strictEqual(r.line, `sandbox: Bash cannot write ${worktrees}. forgectl clean cannot remove git worktrees or their branches`);
+  const printed = JSON.parse(r.fix.slice(r.fix.indexOf('{')));
+  assert.ok(printed.sandbox.filesystem.allowWrite.includes(worktrees));
+  const denied = JSON.parse(JSON.stringify(printed));
+  denied.sandbox.filesystem.denyWrite.push(w.found.commonDir);
+  w.local(denied);
+  assert.strictEqual(check.run(w.ctx()).status, 'warn', 'denyWrite wins over allowWrite');
+  w.local({ sandbox: { enabled: false } });
+  assert.strictEqual(check.judge(Object.assign(w.facts(), { worktrees, forged: [] })).status, 'fail', 'sandbox off still fails first');
+});
+
+test('git worktrees: the folder is never added when a protected folder lies inside it; no repo adds nothing', () => {
+  const w = world();
+  const facts = w.facts();
+  const plain = JSON.parse(check.fixBlock(facts));
+  assert.deepStrictEqual(plain.sandbox.filesystem.allowWrite, [w.personal]);
+  const parent = JSON.parse(check.fixBlock(Object.assign({}, facts, { worktrees: w.found.commonDir })));
+  assert.deepStrictEqual(parent.sandbox.filesystem.allowWrite, [w.personal], 'a folder that holds the approvals is never allowed');
+  const outside = sandbox.state({ env: w.env, repo: null, personal: w.personal, platform: 'darwin' });
+  assert.deepStrictEqual(JSON.parse(check.fixBlock(outside)).sandbox.filesystem.allowWrite, [w.personal]);
 });

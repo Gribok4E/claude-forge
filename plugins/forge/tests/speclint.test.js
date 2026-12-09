@@ -217,3 +217,12 @@ test('nextId: the highest number over all texts plus one', () => {
   assert.strictEqual(speclint.nextId('R', [base.spec]), 'R-006', 'BR-017 is not an R');
   assert.strictEqual(speclint.nextId('DS', ['## DS-04 Data']), 'DS-05');
 });
+
+test('nextId: IDs inside HTML comments do not count, for every prefix', () => {
+  const template = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'templates', 'domain.md'), 'utf8');
+  assert.strictEqual(speclint.nextId('BR', [template]), 'BR-001', 'the example rule of the template is not a rule');
+  assert.strictEqual(speclint.nextId('BR', ['<!-- BR-009 -->\n- BR-002 [money] x\n<!--\nBR-007\n-->']), 'BR-003');
+  assert.strictEqual(speclint.nextId('D', ['<!-- D-050 --> D-004']), 'D-005');
+  assert.strictEqual(speclint.nextId('DS', ['<!-- DS-09 -->## DS-01 Data']), 'DS-02');
+  assert.strictEqual(speclint.nextId('AC', ['AC-002 <!-- not closed AC-040']), 'AC-003', 'an open comment hides the rest');
+});

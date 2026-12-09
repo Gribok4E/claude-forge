@@ -22,12 +22,6 @@ const EVENT_TYPES = [
   'task.started', 'task.red', 'task.green', 'task.committed', 'task.retried', 'acceptance.held', 'test.reopened',
   'rework.started', 'evidence.staled', 'change.assessed',
 ];
-const ID_WORD = /^[A-Z]{1,4}-\d+(\.\d+)*$/;
-const CODE_EXTS = new Set([
-  'js', 'mjs', 'cjs', 'jsx', 'ts', 'mts', 'cts', 'tsx', 'py', 'rb', 'cs', 'fs', 'vb', 'java', 'kt', 'kts', 'scala', 'go', 'rs', 'php',
-  'swift', 'm', 'c', 'h', 'cc', 'cpp', 'hpp', 'ex', 'exs', 'erl', 'clj', 'dart', 'lua', 'pl', 'r', 'sh', 'ps1', 'sql', 'feature',
-  'cases', 'json', 'yaml', 'yml', 'xml', 'toml', 'csv', 'txt', 'snap', 'http', 'robot', 'vue', 'svelte',
-]);
 const OPEN_STATES = ['started', 'red', 'green', 'stopped'];
 const MANUAL_LEVELS = ['manual', 'nv'];
 const MAX_FAILS = 3;
@@ -116,20 +110,17 @@ function globMatch(file, globs) {
   });
 }
 
-function fileWord(word) {
-  if (word === '' || ID_WORD.test(word)) return false;
-  if (/[/*]/.test(word)) return true;
-  const ext = /\.([A-Za-z][A-Za-z0-9]{0,7})$/.exec(word);
-  return ext !== null && (CODE_EXTS.has(ext[1].toLowerCase()) || globMatch(word, TEST_GLOBS));
-}
-
+/**
+ * The test-file globs of a card: the entries of its "files" line that match TEST_GLOBS, else TEST_GLOBS.
+ * <remarks>Never reads the free text of the "tests" line: a word there could name a production file.</remarks>
+ */
 function testGlobsOf(card) {
-  const words = String((card && card.tests) || '').split(/[\s,;]+/).map((word) => word.replace(/^[`"'(]+|[`"').:]+$/g, ''));
-  const globs = words.filter(fileWord);
+  const files = Array.isArray(card && card.files) ? card.files : [];
+  const globs = files.filter((file) => typeof file === 'string' && file.trim() !== '' && globMatch(file.trim(), TEST_GLOBS)).map((file) => file.trim());
   return globs.length > 0 ? globs : TEST_GLOBS;
 }
 
-/** The test files of a task among the changed files: the globs of the card's "tests" line, else TEST_GLOBS. */
+/** The test files of a task among the changed files: the test entries of the card's "files" line, else TEST_GLOBS. */
 function testFiles(card, changedFiles) {
   const globs = testGlobsOf(card);
   return (Array.isArray(changedFiles) ? changedFiles : []).filter((file) => globMatch(file, globs));
@@ -208,7 +199,8 @@ const FOLD = {
  * retries, greenTree, greenRun, commit, flaky, stale } }, frozen: { lowerPath: { task, sha256, kind, path } }, held: { milestone: files },
  * reopened: [], reworks: { milestone: n }, openRework: { milestone: { count, reason, head } } }. States: todo, started, red, green, done, stopped.
  * @remarks A task.green event with `refused: true` (scope or frozen-test refusal) is no failed run. `proven` holds the IDs that had a red record
- * in an earlier committed round of the task, or that a decision marked unchanged (`unchanged`: [{ task, milestone, ids, decision }]);
+ * in an earlier committed round of the task or before a test of the open round was reopened, or that a decision marked unchanged
+ * (`unchanged`: [{ task, milestone, ids, decision }]);
  * a change that names an ID removes it. A rework is open until a task of its milestone starts.
  */
 function fold(events) {
@@ -229,7 +221,9 @@ function fold(events) {
       const t = out.tasks[d.task];
       delete out.frozen[lower(d.file || '')];
       out.reopened.push({ file: d.file, task: d.task, kind: d.kind || null, reason: d.reason || null, decision: d.decision || null, milestone: t ? t.milestone : null });
-      if (t && (t.state === 'red' || t.state === 'green')) Object.assign(t, { state: 'started', redRun: null, redFailed: [], greenTree: null, greenRun: null });
+      if (t && (t.state === 'red' || t.state === 'green')) {
+        Object.assign(t, { state: 'started', redRun: null, redFailed: [], greenTree: null, greenRun: null, proven: [...new Set(t.proven.concat(t.redIds, t.unchangedIds))] });
+      }
     } else if (event.type === 'rework.started') {
       out.reworks[String(d.milestone)] = (out.reworks[String(d.milestone)] || 0) + 1;
       out.openRework[String(d.milestone)] = { count: out.reworks[String(d.milestone)], reason: d.reason || '', head: event.head || null };
@@ -1278,7 +1272,7 @@ function reopenTest(ctx, file, options) {
   const back = owner && (owner.state === 'red' || owner.state === 'green');
   const lines = [`${item.path} is open again (${item.kind} test of ${item.task}, reopened tests in ${milestoneName(m) || 'the feature'}: ${before + 1}). It is listed at the gate.`];
   lines.push(back
-    ? `${item.task} is back at "started". Change the test, then: forgectl task red ${item.task}`
+    ? `${item.task} is back at "started". Change the test, then: forgectl task red ${item.task} (the IDs that were red before need no new failing test)`
     : `Change the test inside a task: its next red run freezes the file again.`);
   return { ok: true, lines };
 }
@@ -1426,8 +1420,8 @@ function testAuthorGlobs(ctx) {
     const out = [];
     for (const card of list) {
       const own = testGlobsOf(card);
-      const globs = own === TEST_GLOBS ? (card.files || []).filter((file) => globMatch(file, TEST_GLOBS)) : own;
-      for (const glob of globs) if (!out.includes(glob)) out.push(glob);
+      if (own === TEST_GLOBS) continue;
+      for (const glob of own) if (!out.includes(glob)) out.push(glob);
     }
     return out;
   } catch (err) {
@@ -1528,7 +1522,7 @@ function nextStep(ctx) {
 
 module.exports = {
   TEST_GLOBS, EVENT_TYPES, MAX_FAILS,
-  globMatch, testFiles, fold, state, openTask, checkoutId, cards, automatedIds,
+  globMatch, testGlobsOf, testFiles, fold, state, openTask, checkoutId, cards, automatedIds,
   start, red, green, hold, reopenTest, retry, settleCommit,
   milestoneBase, range, isFrozen, commitCheck, builderStop, testAuthorMayWrite, testAuthorGlobs, resumeLine, nextStep,
 };

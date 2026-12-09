@@ -124,7 +124,7 @@ test('diffcheck: task scope', () => {
     repo.write('docs/feat/.forge-in/input.json', '{}\n');
     repo.write('.claude/worktrees/agent-a1/src/Other.cs', 'class Other\n{\n}\n');
     const result = diffcheck.run(fresh(), { scope: 'task', task: 'T-001' });
-    assert.deepStrictEqual(result.red.map((item) => `${item.kind} ${item.file}`).sort(), ['out-of-scope src/Billing/Tax.cs', 'out-of-scope tests/OtherTests.cs']);
+    assert.deepStrictEqual(result.red.map((item) => `${item.kind} ${item.file}`).sort(), ['out-of-scope src/Billing/Tax.cs', 'out-of-scope tests/OtherTests.cs', 'out-of-scope tests/PriceTests.cs']);
     assert.strictEqual(result.task, 'T-001');
     assert.strictEqual(result.to, 'worktree');
     assert.throws(() => diffcheck.run(fresh(), { scope: 'task', task: 'T-009' }), { code: 'ENOTASK' });

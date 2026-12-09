@@ -5,7 +5,7 @@ Exit: forgectl change status
 1. Add a row to the log of `decisions.md` (tier S: the part "Decisions" of `spec.md`): the next `D-nnn`, kind, state `decided`, the date of today, origin `change`. The answer holds the words of the user, unchanged. Business questions go to the user first (`forgectl guide asking`).
 2. Run `forgectl change open D-nnn`. It prints the approved gates and the documents you may edit.
 3. Edit the documents from the top down: `spec.md`, then `design.md`, then `plan.md`. Change only what the request needs. Do not edit code: it stays locked.
-4. Commit the documents (tier M and L): `git add docs/<feature>` and `git commit -m "docs(<feature>): change D-nnn"`.
+4. Commit the documents (tier M and L): `git add docs/<feature>` and `git commit -m "docs: change D-nnn"` (the subject form of `forgectl guide git`, at most 72 characters; never the feature name in the subject).
 5. Run `forgectl change impact`. Read the whole list. It names the changed IDs, the tasks and milestones whose proof is out of date, the tests to rewrite and the gates to approve again.
 6. For each gate of the last line, in the printed order: run `forgectl propose <gate>`, show the summary, stop. The summary shows only the delta. The user types `/forge:approve <gate>`. A document edited after the impact run: run `forgectl change impact` again first, the gate asks for it.
 7. Run `forgectl change status`. It must print `closed`. Then run `forgectl next`.

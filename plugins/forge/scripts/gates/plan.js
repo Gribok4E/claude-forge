@@ -78,12 +78,31 @@ function baselineLint(ctx) {
   };
 }
 
-function baselineLine(record) {
+/**
+ * When the stored baseline ran, as a label: '' for a run after the last plan approval, else "at first plan approval" or "at an earlier plan approval".
+ * <remarks>The baseline is not run again on a new proposal: its counts can be older than the tests of the repo.</remarks>
+ */
+function baselineWhen(ctx, record) {
+  const at = Date.parse(record && record.at);
+  if (!Number.isFinite(at)) return '';
+  let times = [];
+  try {
+    times = require('../lib/store').events(ctx, { type: 'gate.approved' })
+      .filter((event) => event.data && event.data.gate === 'plan').map((event) => Date.parse(event.t)).filter(Number.isFinite);
+  } catch (err) {
+    return '';
+  }
+  if (times.length === 0 || at > Math.max(...times)) return '';
+  return at <= times[0] ? ' at first plan approval' : ' at an earlier plan approval';
+}
+
+function baselineLine(record, when) {
   if (!record) return 'baseline: none';
-  if (record.kind === 'empty') return 'baseline: empty (new product, nothing to run yet)';
+  const label = when ? `baseline${when} (not run again)` : 'baseline';
+  if (record.kind === 'empty') return `${label}: empty (new product, nothing to run yet)`;
   const failed = record.failed || [];
   const tail = failed.length > 0 ? `${failed.length} failed at baseline (${names(failed)})` : '0 failed';
-  return `baseline: ${record.total} tests, ${tail}, level ${record.level}`;
+  return `${label}: ${record.total} tests, ${tail}, level ${record.level}`;
 }
 
 function planCheckLine(ctx) {
@@ -156,7 +175,7 @@ module.exports = {
     const tier = tiercheck.recheck(ctx);
     const cut = plandoc.split(text);
     const head = `plan.md contract part: marker at line ${cut.markerLine === null ? '?' : cut.markerLine}`;
-    const extra = lines.slice(2).concat(baselineLine(record), `${planCheckLine(ctx)}.  tier check: ${tier.ok ? `${tier.tier} is right` : tier.message}`);
+    const extra = lines.slice(2).concat(baselineLine(record, baselineWhen(ctx, record)), `${planCheckLine(ctx)}.  tier check: ${tier.ok ? `${tier.tier} is right` : tier.message}`);
     const cards = cardsLine(ctx, text);
     extra.push(...ruleSpanLines(ctx, text));
     return {

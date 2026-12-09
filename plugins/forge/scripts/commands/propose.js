@@ -248,12 +248,13 @@ function logsDir(ctx) {
   return ctx.feature ? ctx.feature.paths.logs : path.join(ctx.tempRoot, 'logs');
 }
 
-function writeLog(ctx, name, lines) {
-  const file = path.join(logsDir(ctx), `${stampOf(ctx.now())}-propose-${name}.log`);
+/** Write a log of this proposal; every log of one proposal shares one stamp. Returns the path, or null when it could not be written. */
+function writeLog(ctx, name, lines, stamp) {
+  const file = path.join(logsDir(ctx), `${stamp || stampOf(ctx.now())}-propose-${name}.log`);
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     fs.writeFileSync(file, lines.join('\n') + '\n', { mode: 0o600 });
-    return file;
+    return fs.existsSync(file) ? file : null;
   } catch (err) {
     return null;
   }
@@ -556,7 +557,8 @@ function printSummary(ctx, gate, info) {
   const s = info.summary;
   const featureName = ctx.feature ? ctx.feature.name : info.feature;
   const tier = ctx.feature && ctx.feature.control.tier ? `  tier ${ctx.feature.control.tier}` : '';
-  const lines = [`PROPOSAL ${gate.name}  feature ${featureName}${tier}  (proposal ${info.n} for this gate)`];
+  const replaces = info.n >= 2 ? `, replaces proposal ${info.n - 1}` : '';
+  const lines = [`PROPOSAL ${gate.name}  feature ${featureName}${tier}  (proposal ${info.n} for this gate${replaces})`];
   lines.push(...documentLines(ctx.repo.top, info.docs, info.hashes));
   const what = s.what.map(oneLine).filter(Boolean).slice(0, 3);
   lines.push('What it is: ' + (what[0] || 'none'), ...what.slice(1).map((line) => '  ' + line));
@@ -568,7 +570,7 @@ function printSummary(ctx, gate, info) {
   ];
   const texts = [s.sourcesNotChecked, s.weakened, notVerified, s.veto].map(listText);
   lines.push('Sources not checked: ' + texts[0], 'Weakened: ' + texts[1], 'Not verified: ' + texts[2], 'Veto list (O3): ' + texts[3]);
-  if (texts.some((text) => text.endsWith(CUT_MARK))) lines.push('Full lists: ' + (writeLog(ctx, gate.name + '-lists', full) || '(not written)'));
+  if (texts.some((text) => text.endsWith(CUT_MARK))) lines.push('Full lists: ' + (writeLog(ctx, gate.name + '-lists', full, info.stamp) || '(not written)'));
   if (ctx.feature && unlocksCode(ctx, gate)) lines.push('Changed outside docs: ' + outsideLine(ctx));
   lines.push(`To approve, the user types alone on one line:  /forge:approve ${gate.name}`);
   if (info.n >= 4) lines.push(REJECTED_NOTE);
@@ -626,8 +628,9 @@ async function runWith(ctx, argv, deps) {
     }
   }
   const lints = await runLints(mod, ctx);
+  const stamp = stampOf(ctx.now());
   if (lints.failed.length > 0) {
-    const log = writeLog(ctx, gate.name + '-lint', lints.log);
+    const log = writeLog(ctx, gate.name + '-lint', lints.log, stamp);
     const code = refuse(ctx, 'P06', `lint failed: ${lints.failed.join(', ')}. Fix and propose again. Log: ${log || '(not written)'}`);
     if (!ctx.feature || !log || isAdopt) lints.lines.slice(0, MAX_LINT_LINES).forEach((line) => ctx.out.line('  ' + line));
     return code;
@@ -635,8 +638,8 @@ async function runWith(ctx, argv, deps) {
 
   const summary = summaryOf(mod, ctx);
   const changed = changedSince(ctx, gate.name, docs, hashes);
-  const diffLog = changed.log.length > 0 ? writeLog(ctx, gate.name + '-diff', changed.log) : null;
-  const info = { docs, hashes, summary, lints, changed, diffLog, n: 1, feature: null };
+  const diffLog = changed.log.length > 0 ? writeLog(ctx, gate.name + '-diff', changed.log, stamp) : null;
+  const info = { docs, hashes, summary, lints, changed, diffLog, stamp, n: 1, feature: null };
   if (isAdopt) {
     Object.assign(info, saveAdopt(ctx, docs, hashes));
   } else {

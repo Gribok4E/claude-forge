@@ -182,6 +182,21 @@ test('gate plan: after an approval the summary lists the changed cards', () => {
   assert.strictEqual(gate.summary(w.ctx).extra.some((line) => line === 'plan check: no note recorded.  tier check: M is right'), true);
 });
 
+test('gate plan: a re-proposal says that the baseline is from the first plan approval; a newer run has no label', () => {
+  const w = ready();
+  writeBaseline(w, { total: 0, passed: 0, failed: [], level: 'full', cannotRun: [] });
+  const counts = 'baseline: 0 tests, 0 failed, level full';
+  assert.ok(gate.summary(w.ctx).extra.includes(counts), 'first proposal: no label');
+  w.approve('plan', 'plan', w.rel('plan') + '#contract');
+  const label = 'baseline at first plan approval (not run again): 0 tests, 0 failed, level full';
+  assert.ok(gate.summary(w.ctx).extra.includes(label), gate.summary(w.ctx).extra.join('\n'));
+  w.approve('plan', 'plan', w.rel('plan') + '#contract');
+  assert.ok(gate.summary(w.ctx).extra.includes(label), 'still the run of the first approval');
+  const record = baseline.read(w.ctx);
+  fs.writeFileSync(baseline.file(w.ctx), JSON.stringify(Object.assign(record, { total: 72, passed: 72, at: new Date(Date.now() + 60000).toISOString() })));
+  assert.ok(gate.summary(w.ctx).extra.includes('baseline: 72 tests, 0 failed, level full'), 'a run after the last approval');
+});
+
 test('gate plan: with UI the lint ui runs the plan check of the handoff; a CLI product needs no tap line', async () => {
   const w = ready();
   assert.strictEqual(gate.lints(w.ctx).some((lint) => lint.name === 'ui'), false);

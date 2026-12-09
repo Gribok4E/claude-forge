@@ -551,7 +551,7 @@ test('lostDocsLines: documents of a feature the registry knows give no warning, 
 });
 
 const SHIPPED = path.join(__dirname, '..');
-const SHIPPED_CARDS = ['change', 'fix', 'jobs', 'lessons', 'program', 'task'];
+const SHIPPED_CARDS = ['change', 'fix', 'jobs', 'lessons', 'program', 'subjects', 'task'];
 
 function realCtx(options) {
   const repo = makeRepo({ files: DOCS });

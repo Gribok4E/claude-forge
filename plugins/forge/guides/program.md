@@ -16,7 +16,7 @@ A program has four documents in `docs/<program>/`: `product.md` (what the produc
    - New product: `F-00` is the platform. It builds the architecture baseline and the fixed scope of milestone 1 (`forgectl guide plan`, step 4). Every other item depends on it.
    - A requirement that no item covers goes into the line `later: R-nnn, R-nnn`. The user sees that line at the gate.
    - Hot areas: name what only one feature may change at a time, for example `migrations` or `auth`. Two items with the same hot area never run at the same time.
-4. Commit the documents: `git add docs/<program>` and `git commit -m "docs(<program>): product"`. Run `forgectl propose product`. A `REFUSED` line names the lint: fix it and run it again. A proposal: show the summary and stop (`forgectl guide approval`). The user types `/forge:approve product`.
+4. Commit the documents: `git add docs/<program>` and `git commit -m "docs: product"` (the subject form of `forgectl guide git`, at most 72 characters; never the program name in the subject). Run `forgectl propose product`. A `REFUSED` line names the lint: fix it and run it again. A proposal: show the summary and stop (`forgectl guide approval`). The user types `/forge:approve product`.
 5. Start an item. Switch to the base branch (the program branch, or the default branch with the model `host`). `forgectl status` shows the roadmap with the state of each item:
    - `planned`: a dependency is not done.
    - `ready`: every dependency is done. It can start.

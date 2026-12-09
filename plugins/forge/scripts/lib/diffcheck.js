@@ -319,10 +319,6 @@ function dependencies(w, out) {
   }
 }
 
-function baseName(file) {
-  return file.split('/').pop().replace(/\.[^.]*$/, '').replace(/\.(test|spec)$/i, '');
-}
-
 function outOfScope(w, out) {
   const card = w.card;
   if (!card || !Array.isArray(card.files) || card.files.length === 0) return;
@@ -332,11 +328,9 @@ function outOfScope(w, out) {
   } catch (err) {
     return;
   }
-  const tests = String(card.tests || '');
   for (const file of w.codeFiles) {
     const names = [file.path].concat(file.from ? [file.from] : []);
     if (names.some((name) => inCard(name))) continue;
-    if (w.isTest(file.path) && (tests.includes(file.path) || tests.includes(baseName(file.path)))) continue;
     out.red.push({ kind: 'out-of-scope', file: file.path, task: card.id });
   }
 }

@@ -70,10 +70,11 @@ test('globMatch: **, *, ?, a trailing slash, no case, a bare name', () => {
   assert.ok(!taskloop.globMatch('src/a.cs', []));
 });
 
-test('testFiles: the globs of the card, else the default list', () => {
+test('testFiles: the test entries of the "files" line, else the default list', () => {
   const changed = ['src/a.cs', 'spec/a_check.rb', 'tests/Api/InvoiceTests.cs', 'web/src/a.test.ts', 'tools/test_a.py'];
   assert.deepStrictEqual(taskloop.testFiles({ tests: 'the totals of an invoice' }, changed), ['tests/Api/InvoiceTests.cs', 'web/src/a.test.ts', 'tools/test_a.py']);
-  assert.deepStrictEqual(taskloop.testFiles({ tests: 'write `spec/**` first.' }, changed), ['spec/a_check.rb']);
+  assert.deepStrictEqual(taskloop.testFiles({ files: ['src/**', 'web/src/*.test.ts'] }, changed), ['web/src/a.test.ts']);
+  assert.deepStrictEqual(taskloop.testFiles({ files: ['spec/**'] }, changed), ['tests/Api/InvoiceTests.cs', 'web/src/a.test.ts', 'tools/test_a.py'], 'spec/** is no test pattern');
   assert.deepStrictEqual(taskloop.testFiles({ tests: null }, ['src/a.cs']), []);
 });
 
@@ -112,6 +113,9 @@ test('fold: states, frozen entries, the failure count, retry, reopen and stale',
   assert.strictEqual(st.tasks['T-001'].state, 'started');
   assert.deepStrictEqual(Object.keys(st.frozen), ['tests/new.cs']);
   assert.deepStrictEqual(st.reopened.map((item) => [item.file, item.milestone]), [['Tests/Held.cs', 1]]);
+  const redIds = [e('task.red', { task: 'T-001', run: 'r-0001', failed: ['a'], acs: ['AC-001.1'], unchanged: ['AC-001.2'], decision: 'D-001', tests: {} })];
+  st = taskloop.fold(events.slice(0, 1).concat(redIds, [e('test.reopened', { task: 'T-001', file: 'Tests/Held.cs', kind: 'held', reason: 'the spec says 422' })]));
+  assert.deepStrictEqual(st.tasks['T-001'].proven, ['AC-001.1', 'AC-001.2'], 'the IDs red before the reopen stay proven');
 
   st = taskloop.fold([e('acceptance.held', { milestone: 2, files: [{ path: 'a' }] }), e('rework.started', { milestone: 2 }), e('rework.started', { milestone: 2 })]);
   assert.deepStrictEqual(st.held, { 2: [{ path: 'a' }] });
@@ -119,17 +123,38 @@ test('fold: states, frozen entries, the failure count, retry, reopen and stale',
   assert.deepStrictEqual(taskloop.fold([]), { tasks: {}, frozen: {}, held: {}, reopened: [], unchanged: [], reworks: {}, openRework: {} });
 });
 
-test('testFiles: an ID in the "tests" line is no glob', () => {
+test('testFiles: words of the "tests" line are never globs', () => {
   const card = { tests: 'AC-002.1 div returns 3; AC-003.1 div throws RangeError (BR-001.2, T-002, FD-007)' };
   assert.deepStrictEqual(taskloop.testFiles(card, ['test/div.test.js', 'src/calc.js']), ['test/div.test.js']);
-  assert.deepStrictEqual(taskloop.testFiles({ tests: 'AC-002.1 in spec/div_check.rb' }, ['spec/div_check.rb', 'test/div.test.js']), ['spec/div_check.rb']);
-  assert.deepStrictEqual(taskloop.testFiles({ tests: 'see checks.rb, version 1.2' }, ['a/checks.rb', 'test/a.test.js']), ['a/checks.rb']);
+  assert.deepStrictEqual(taskloop.testFiles({ tests: 'AC-002.1 in spec/div_check.rb' }, ['spec/div_check.rb', 'test/div.test.js']), ['test/div.test.js']);
+  assert.deepStrictEqual(taskloop.testFiles({ tests: 'see orderTotal.test.js' }, ['test/orderTotal.test.js', 'test/a.test.js']), ['test/orderTotal.test.js', 'test/a.test.js']);
+});
+
+test('testFiles: free text in "tests" never makes a production file a test file (run 3)', () => {
+  const files = ['src/index.js', 'test/api.test.js'];
+  const viaRequire = { tests: "AC-001.1 called through require('../src')", files };
+  assert.deepStrictEqual(taskloop.testGlobsOf(viaRequire), ['test/api.test.js']);
+  assert.deepStrictEqual(taskloop.testFiles(viaRequire, ['src/index.js', 'test/api.test.js', 'test/other.test.js']), ['test/api.test.js']);
+  const viaEntry = { tests: 'AC-001.2 the package entry src/index.js exports run', files };
+  assert.deepStrictEqual(taskloop.testGlobsOf(viaEntry), ['test/api.test.js']);
+  assert.deepStrictEqual(taskloop.testFiles(viaEntry, ['src/index.js']), []);
+  assert.deepStrictEqual(taskloop.testFiles({ tests: 'the package entry src/index.js', files: ['src/index.js'] }, ['src/index.js']), []);
+});
+
+test('testAuthorMayWrite: the "tests" free text never opens a production file to the test author (run 3)', () => {
+  const cards = [
+    loop.card('T-001 Entry', ['milestone: M1', 'covers: AC-001.1', 'files: src/index.js, test/api.test.js', "tests: AC-001.1 called through require('../src')"]),
+    loop.card('T-002 Package', ['milestone: M1', 'covers: AC-001.2', 'files: src/index.js', 'tests: AC-001.2 the package entry src/index.js exports run']),
+  ].join('\n');
+  const toy = make({ cards });
+  assert.strictEqual(taskloop.testAuthorMayWrite(toy.ctx, path.join(toy.top, 'src', 'index.js')), false);
+  assert.strictEqual(taskloop.testAuthorMayWrite(toy.ctx, path.join(toy.top, 'test', 'api.test.js')), true);
+  assert.deepStrictEqual(taskloop.testAuthorGlobs(toy.ctx), ['test/api.test.js']);
 });
 
 test('testFiles: a dotted word in prose is no glob (run 2: Object.prototype.coupon)', () => {
   const card = { tests: 'rows BR-003.1..10 (BR-003.1 also with Object.prototype.coupon = "SAVE5", console.log quiet)', files: ['src/orderTotal.js', 'test/coupon.test.js'] };
   assert.deepStrictEqual(taskloop.testFiles(card, ['test/coupon.test.js', 'src/orderTotal.js']), ['test/coupon.test.js']);
-  assert.deepStrictEqual(taskloop.testFiles({ tests: 'see orderTotal.test.js' }, ['test/orderTotal.test.js', 'test/a.test.js']), ['test/orderTotal.test.js']);
 });
 
 test('fold: a refused check is no failed run; proven IDs; an open rework', () => {
@@ -714,7 +739,7 @@ test('task reopen-test: not frozen, the reason, the open task goes back, the thi
 
   const opened = taskloop.reopenTest(ctx, path.join(toy.top, 'tests', 'VALUE.cases'), { reason: 'the spec says 422, the test expects 400' });
   assert.match(opened.lines[0], /^tests\/value\.cases is open again \(task test of T-002, reopened tests in M1: 1\)/);
-  assert.strictEqual(opened.lines[1], 'T-002 is back at "started". Change the test, then: forgectl task red T-002');
+  assert.strictEqual(opened.lines[1], 'T-002 is back at "started". Change the test, then: forgectl task red T-002 (the IDs that were red before need no new failing test)');
   assert.deepStrictEqual(store.lastEvent(ctx, 'test.reopened').data, {
     task: 'T-002', file: 'tests/value.cases', reason: 'the spec says 422, the test expects 400', kind: 'task', decision: null,
   });
@@ -731,6 +756,21 @@ test('task reopen-test: not frozen, the reason, the open task goes back, the thi
   taskloop.reopenTest(ctx, 'tests/value.cases', Object.assign({ decision: 'D-001' }, third));
   assert.strictEqual(store.lastEvent(ctx, 'test.reopened').data.decision, 'D-001');
   assert.strictEqual(taskloop.state(ctx).reopened.length, 3);
+});
+
+test('task reopen-test after the code: red and green work without removing the code', async () => {
+  const toy = await redSecond();
+  const { ctx } = toy;
+  toy.write('src/value.txt', 'new\n');
+  toy.write('src/refuse.txt', 'no\n');
+  assert.match(await message(() => taskloop.green(ctx, 'T-002')), /^T-002 green failed: 1 failed\. /);
+  taskloop.reopenTest(ctx, 'tests/value.cases', { reason: 'the spec says the store answers no' });
+  toy.write('tests/value.cases', CASES_2.replace('| yes', '| no'));
+  const red = await taskloop.red(ctx, 'T-002');
+  assert.ok(red.lines.includes('restart: every ID was red before (AC-001.1, AC-001.2); no new failing test is needed'), red.lines.join('\n'));
+  const green = await taskloop.green(ctx, 'T-002');
+  assert.match(green.lines[0], /^T-002 green/);
+  assert.deepStrictEqual(taskloop.state(ctx).reopened.map((item) => item.file), ['tests/value.cases'], 'the gate lists the file under Weakened');
 });
 
 test('taskloop: the verify commands must be the approved ones', async () => {

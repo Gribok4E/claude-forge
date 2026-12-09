@@ -360,6 +360,18 @@ test('plandoc: P12 full cards for M0 and M1, P13 design sections need a task', (
   assert.deepStrictEqual(na, [], 'an n/a section may be named and needs no task');
 });
 
+test('plandoc: P12 warns when a word of the "tests" line looks like a path (run 3)', () => {
+  const viaRequire = lintWith((w) => w.edit('plan', '- tests: Ab_001 with two tenants', "- tests: Ab_001 called through require('../src')"));
+  assert.deepStrictEqual(viaRequire.map((item) => `${item.id} ${item.level} ${item.msg}`), [
+    'P12 warn T-002: tests names "require(\'../src", which looks like a path. The tests line is free text and gives no test file. List test files under files.']);
+  const viaEntry = lintWith((w) => w.edit('plan', '- tests: Ab_001 with two tenants', '- tests: Ab_001 through the package entry src/index.js, see https://example.com/a'));
+  assert.deepStrictEqual(viaEntry.map((item) => `${item.id} ${item.level} ${item.msg}`), [
+    'P12 warn T-002: tests names "src/index.js", which looks like a path. The tests line is free text and gives no test file. List test files under files.']);
+  const bare = lintWith((w) => w.edit('plan', '- tests: Ab_001 with two tenants', '- tests: Ab_001 in orders.test.ts, version 1.2, Object.prototype.coupon'));
+  assert.deepStrictEqual(bare.map((item) => `${item.id} ${item.level}`), ['P12 warn']);
+  assert.ok(bare[0].msg.includes('"orders.test.ts"') && !bare[0].msg.includes('coupon'));
+});
+
 test('plandoc: P14 M1 scope for a new product, P15 gap table for an existing repo', () => {
   const scope = ['launcher', 'stack', 'seed', 'e2e', 'health', 'telemetry', 'check-pipeline', 'ci-line', 'cold-start'].map((key) => `| ${key} | T-001 |`).join('\n');
   const table = `## M1 scope\n\n| Key | Task or out |\n|---|---|\n${scope}\n| verify-canary | out: asked, D-006 |\n\n`;
