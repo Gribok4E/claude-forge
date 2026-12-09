@@ -551,7 +551,9 @@ function runEnv(ctx, info, guard) {
 /** One suite run in dir: { state: 'green'|'red'|'timeout'|'no-result', exit, ms, total, by }. */
 async function runSuite(dir, argv, opts) {
   for (const file of resultFiles(dir, opts.results)) fs.rmSync(file, { force: true });
-  const r = await proc.runAsync(argv[0], argv.slice(1), { cwd: path.join(dir, ...String(opts.cwd || '').split('/').filter(Boolean)), env: opts.env, timeoutMs: opts.timeoutMs });
+  const cwd = path.join(dir, ...String(opts.cwd || '').split('/').filter(Boolean));
+  require('./runner').makeResultFolders({ results: (opts.results || []).map((glob) => `${glob} junit`) }, cwd);
+  const r = await proc.runAsync(argv[0], argv.slice(1), { cwd, env: opts.env, timeoutMs: opts.timeoutMs });
   const ms = r.durationMs;
   if (r.timedOut) return { state: 'timeout', exit: r.code, ms };
   const res = readResults(dir, opts.results);

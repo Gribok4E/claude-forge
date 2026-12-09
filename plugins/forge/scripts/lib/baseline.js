@@ -120,6 +120,10 @@ function redReason(input, total, failed) {
   if (Array.isArray(input.mutates) && input.mutates.length > 0) return 'command changes tracked files: use its check form';
   const crash = exits.find((code) => code !== 0 && code !== 124);
   if (total === 0 && crash !== undefined) return `the command crashed (exit ${crash}) and no tests ran`;
+  const files = Array.isArray(input.files) ? input.files : [];
+  const runs = Array.isArray(input.runs) ? input.runs.filter(Boolean) : [];
+  const empty = runs.length > 0 && runs.every((run) => !(Number(run.total) > 0)) && files.length === runs.length && files.every((n) => n > 0);
+  if (total === 0 && empty && exits.length > 0 && exits.every((code) => code === 0)) return null;
   if (total === 0) return 'no tests ran';
   if (exits.some((code) => code !== 0) && failed.length === 0) return 'command failed without a test result';
   return null;
@@ -127,9 +131,10 @@ function redReason(input, total, failed) {
 
 /**
  * The verdict of a baseline run from its parts (no file is read):
- * judge({ runs: [result, result], exits: [code], mutates: [paths], cannotRun: [names] })
+ * judge({ runs: [result, result], exits: [code], mutates: [paths], cannotRun: [names], files: [result files per run] })
  * -> { status: 'ok'|'red', reason, runs, total, passed, failed, skipped, flaky, mutates, level, cannotRun }.
  * Failed and skipped tests are the known state: they do not make the baseline red.
+ * Zero tests with exit 0 and a result file in every run is a known empty state (a repo with no tests yet), not red.
  */
 function judge(input) {
   const runs = Array.isArray(input.runs) ? input.runs.filter(Boolean) : [];

@@ -79,3 +79,34 @@ test('run: no docker program gives the "not found" warning', () => {
     none.cleanup();
   }
 });
+
+test('reachOf: a blocked socket is told apart from a stopped engine', () => {
+  const sandboxed = check.reachOf('permission denied while trying to connect to the Docker daemon socket at unix:///Users/me/.docker/run/docker.sock: connect: operation not permitted');
+  assert.deepStrictEqual(sandboxed, { blocked: true, socket: '/Users/me/.docker/run/docker.sock' });
+  assert.deepStrictEqual(check.reachOf('Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?'), { blocked: false, socket: '/var/run/docker.sock' });
+  assert.deepStrictEqual(check.reachOf(''), { blocked: false, socket: '/var/run/docker.sock' });
+});
+
+test('judge: a blocked socket says "cannot be reached" and names the sandbox setting', () => {
+  const r = check.judge(info({ running: false }), { blocked: true, socket: '/var/run/docker.sock' });
+  assert.strictEqual(r.status, 'warn');
+  assert.strictEqual(r.line, `Docker cannot be reached from here (the sandbox may block its socket /var/run/docker.sock): ${LOST}`);
+  assert.match(r.fix, /"allowUnixSockets": \["\/var\/run\/docker\.sock"\]/);
+  assert.match(r.fix, /forge edits no settings/);
+  assert.strictEqual(check.judge(info({ running: false }), { blocked: false, socket: '/var/run/docker.sock' }).line, `Docker is not running: ${LOST}`);
+});
+
+test('run: a denied socket in the docker answer gives the sandbox warning', () => {
+  const denied = 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: connect: operation not permitted\n';
+  const fake = makeFakeDocker([
+    { args: INFO, code: 1, stdout: JSON.stringify({ ServerErrors: [denied], ClientInfo: { Version: '29.10.1' } }) },
+    { args: 'compose', code: 1 },
+    { args: 'version', code: 1, stderr: denied },
+  ]);
+  try {
+    const r = check.run({ env: fake.env });
+    assert.strictEqual(r.line, `Docker cannot be reached from here (the sandbox may block its socket /var/run/docker.sock): ${LOST}`);
+  } finally {
+    fake.cleanup();
+  }
+});

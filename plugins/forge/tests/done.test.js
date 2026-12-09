@@ -95,7 +95,7 @@ test('done: findings of the open fix, leftovers of forge and an unapproved weake
   const none = done.verdict(ctx, { stage: 1, modules });
   assert.deepStrictEqual(none.open.map((row) => row.key), ['nothing-weakened', 'workspace-clean'], 'no fix is open: the findings are not asked');
   assert.deepStrictEqual(asked, []);
-  assert.match(none.open[0].text, /^weakened without an approval: w:d282ec\. Give a reason: forgectl diffcheck reason <key> "<why>"; the approval of finish covers it$/);
+  assert.match(none.open[0].text, /^weakened without an approval: w:d282ec\. Give a reason: forgectl diffcheck reason <key> "<why>"; the next approval \(m<N> or finish\) covers it$/);
   assert.strictEqual(none.open[1].text, '1 leftover(s) of forge (temp /tmp/x). Run: forgectl clean, then forgectl clean --check');
   assert.strictEqual(none.open[1].id, 30);
 

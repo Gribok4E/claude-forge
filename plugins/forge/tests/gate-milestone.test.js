@@ -146,6 +146,20 @@ test('gate-milestone: each open item names the command that gives its proof, and
   }
 });
 
+test('gate-milestone: weakened keys that the proposal shows do not refuse; the typed approval covers them (run 2: change after M1)', () => {
+  const toy = make();
+  const donelist = {
+    load: () => ({}),
+    itemsFor: () => [{ item: { id: 18, key: 'nothing-weakened', title: 'w' }, mode: 'yes' }],
+    proofDetail: () => ({ state: 'open', parts: [{ state: 'open', reason: 'weakened without an approval: w:c01c4a, w:959769' }] }),
+  };
+  const shown = (keys) => ({ stage: 2, modules: { donelist, canary: null, coldstart: null, diffcheck: { weakenedOpen: () => keys.map((key) => ({ key })) } } });
+  const ctx = gateCtx(toy);
+  assert.deepStrictEqual(gate.standardsCheck(ctx, 1, shown(['w:c01c4a', 'w:959769', 'w:77164f'])), { ok: true, lines: [] });
+  assert.deepStrictEqual(gate.standardsCheck(ctx, 1, shown(['w:c01c4a'])).ok, false, 'a key the proposal does not show still refuses');
+  assert.deepStrictEqual(gate.standardsCheck(ctx, 1, { stage: 2, modules: { donelist, canary: null, coldstart: null, diffcheck: null } }).ok, false);
+});
+
 test('gate-milestone: the summary and a real proposal', async () => {
   const toy = make();
   loop.heldFixture(ctxFor(toy.repo), 1);

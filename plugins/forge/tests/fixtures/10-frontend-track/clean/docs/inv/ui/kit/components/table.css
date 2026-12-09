@@ -18,6 +18,7 @@
 .kit-table td {
   padding: var(--space-3) var(--space-4);
   border-block-end: var(--border-width) solid var(--color-border);
+  overflow-wrap: anywhere;
 }
 .kit-table--compact th,
 .kit-table--compact td {

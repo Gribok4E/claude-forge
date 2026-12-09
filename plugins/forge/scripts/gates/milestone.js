@@ -105,13 +105,32 @@ function standardLines(ctx, n, options) {
     if (err.code !== 'EDONELIST') throw err;
     return { ok: false, lines: [`standards: ${err.message}`], short: [`standards: ${err.message}`] };
   }
-  const bad = rows.filter((row) => row.mode !== 'report' && (row.state === 'open' || row.state === 'stale'));
+  const bad = rows.filter((row) => row.mode !== 'report' && (row.state === 'open' || row.state === 'stale') && !shownWeakened(ctx, row, options || deps));
   const lines = bad.map((row) => `${row.key}: ${row.state}${row.reason ? ` (${cut(row.reason, 80)})` : ''}. Run: ${commandFor(ctx, row, n, options || deps)}`);
   const short = bad.map((row) => `${row.key}: ${row.state}. Run: ${commandFor(ctx, row, n, options || deps)}`);
   const cold = coldStartLine(ctx, rows, options || deps);
   if (cold) lines.push(cold);
   if (cold) short.push(cold);
   return { ok: lines.length === 0, lines, short };
+}
+
+/**
+ * True when the only problem of the row "nothing-weakened" is keys without an approval that the proposal shows (diffcheck.weakenedOpen).
+ * <remarks>The typed /forge:approve m<N> then records these keys, like the approval of finish. A key the proposal does not show still refuses.</remarks>
+ */
+function shownWeakened(ctx, row, options) {
+  const m = /^weakened without an approval: (.+)$/.exec(String(row.reason || ''));
+  if (row.key !== 'nothing-weakened' || row.state !== 'open' || !m) return false;
+  const modules = options && options.modules;
+  const diffcheck = modules && Object.prototype.hasOwnProperty.call(modules, 'diffcheck') ? modules.diffcheck : parts.optionalLib(ctx, 'diffcheck');
+  if (!diffcheck || typeof diffcheck.weakenedOpen !== 'function') return false;
+  let open = [];
+  try {
+    open = (diffcheck.weakenedOpen(ctx) || []).map((item) => item && item.key);
+  } catch (err) {
+    return false;
+  }
+  return m[1].split(', ').every((key) => open.includes(key));
 }
 
 function coldCommand(ctx, options) {

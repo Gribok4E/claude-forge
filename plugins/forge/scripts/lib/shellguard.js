@@ -53,6 +53,7 @@ const messages = {
   'S-NOWRITE': (v) => `forge: role ${v.role} writes no file (${v.segment}). Put what you found into your final message for the main thread.`,
   'S-NOSHELL': (v) => `forge: role ${v.role} runs no shell command here. Put what you need into your final message for the main thread.`,
   'S-INSIDE': () => 'forge: this shell is inside a folder of forge (control folder, personal folder or plugin files). Only forgectl reads and writes it. First run only: cd <the repo top>',
+  'S-PLUGIN': (v) => `forge: the shell does not read or change the plugin files. Nothing changed. To read a plugin file, use the Read tool with its full path, for example ${v.root}/templates/design.md . Guides: forgectl guide <name>`,
   'S-DYNAMIC': (v) => `forge: role ${v.role} runs a command only by its plain name, not by a variable or $( ) (${v.segment}). Allowed forgectl commands: ${v.list || 'none'}.`,
 };
 
@@ -340,6 +341,10 @@ function shown(segment) {
   return line.length > MAX_SHOWN ? line.slice(0, MAX_SHOWN - 3) + '...' : line;
 }
 
+function pluginShown(root) {
+  return typeof root === 'string' && root.trim() !== '' ? root.replace(/[\\/]+$/, '') : '<plugin root>';
+}
+
 function listsOf(rules, ctx) {
   const lists = [];
   if (ctx.only !== 'rules') lists.push(rules.always);
@@ -362,7 +367,8 @@ function check(command, ctx) {
     for (const rule of list) {
       const segment = matcher(rule, given)(segments, all);
       if (segment === null) continue;
-      const hit = { id: rule.id, class: rule.class, decision: rule.decision === 'deny' ? 'deny' : 'guard', text: rule.text, segment: shown(segment) };
+      const text = rule.id === 'plugin-folder' ? messages['S-PLUGIN']({ root: pluginShown(given.pluginRoot) }) : rule.text;
+      const hit = { id: rule.id, class: rule.class, decision: rule.decision === 'deny' ? 'deny' : 'guard', text, segment: shown(segment) };
       if (hit.decision === 'deny') return { hit };
       first = first || hit;
     }

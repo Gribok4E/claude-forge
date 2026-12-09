@@ -74,10 +74,10 @@ function sortKeys(value) {
   return value;
 }
 
-/** The design hash of the approved UI set, the same value as the compare of built screens uses. */
+/** The design hash of the approved UI set with the tokens (`uiHash.designHash`). */
 function designHash(uiDir) {
   try {
-    return uiHash.gateHash(uiDir, 'ui-flows').hash || null;
+    return uiHash.designHash(uiDir) || null;
   } catch (err) {
     return null;
   }

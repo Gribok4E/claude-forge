@@ -73,6 +73,8 @@ test('task: parseArgs reads every sub-command', () => {
   );
   assert.deepStrictEqual(command.parseArgs(['red', 'T-012', '--unchanged', 'AC-003.4,AC-009.1', '--decision', 'D-043']),
     Object.assign({ sub: 'red', target: 'T-012' }, none, { decision: 'D-043', unchanged: ['AC-003.4', 'AC-009.1'] }));
+  assert.deepStrictEqual(command.parseArgs(['hold', 'M2', '--from', 'wt', '--unchanged', 'AB-005 AC-004.3', '--decision', 'D-038']),
+    Object.assign({ sub: 'hold', target: 'M2' }, none, { from: 'wt', decision: 'D-038', unchanged: ['AB-005', 'AC-004.3'] }));
   assert.deepStrictEqual(command.parseArgs(['retry', 'T-012', '--decision', 'D-031']), Object.assign({ sub: 'retry', target: 'T-012' }, none, { decision: 'D-031' }));
 });
 
@@ -97,6 +99,7 @@ test('task: a usage error is exit 2 and names the fault', () => {
   assert.strictEqual(fault(['hold', 'M1']), 'forgectl task: --from <dir> is needed');
   assert.strictEqual(fault(['hold', 'first', '--from', 'x']), 'forgectl task: "first" is not a milestone (M<n>)');
   assert.strictEqual(fault(['hold', 'M1', '--from']), 'forgectl task: --from needs a value');
+  assert.strictEqual(fault(['hold', 'M1', '--from', 'x', '--unchanged', 'AB-005']), 'forgectl task: --unchanged and --decision D-nnn go together');
   assert.strictEqual(fault(['retry', 'T-001']), 'forgectl task: --decision D-nnn is needed');
   assert.strictEqual(fault(['red', 'T-001', '--unchanged', 'AC-001.1']), 'forgectl task: --unchanged and --decision D-nnn go together');
   assert.strictEqual(fault(['red', 'T-001', '--decision', 'D-001']), 'forgectl task: --unchanged and --decision D-nnn go together');

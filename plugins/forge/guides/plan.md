@@ -3,7 +3,7 @@ Reads: the section list of `design.md`, the IDs of AC, AB, S and FL, the last ga
 Exit: forgectl propose plan
 
 1. Run `forgectl trace --ids AC AB S FL DS`. You need every AC, AB, S and FL, and the sections of `design.md`. A prefix with no ID is listed as `not defined`: this is no error.
-2. Copy `templates/plan.md` of the plugin to `docs/<feature>/plan.md`.
+2. Copy `templates/plan.md` of the plugin to `docs/<feature>/plan.md`. Read the template with the Read tool. Its folder is the line `templates:` at the end of `forgectl next`. Do not read the plugin folder with the shell: the hook blocks it.
 3. Cut milestones as vertical slices. Each one ends with one demo through the outer interface (`via http`, `ui`, `cli` or `job`) and makes one AC or more fully green from end to end. Put the slice with the highest risk first. Never cut by layer. "Tests pass" is not a demo.
 4. New product: M1 holds the fixed scope (launcher, local stack, seed data, one e2e test, health, telemetry with a view and a tap, the check commands, the CI line, a green cold start, the verify canary; with UI the kit as real components) and one thin business slice. Fill the table "M1 scope". A row the user does not want is `out: <reason>`. It is shown as "Weakened" at the gate. A feature of a program after F-00 has no such table.
    Existing repo: fill the gap table: launcher level, monitoring, quality checks, old routes. Ask the user one choice per row, once per repo: `now (M0)`, `touched parts only` or `not verified`. The default is `touched parts only`. When the repo has earlier choices, show them and ask only "still right?".

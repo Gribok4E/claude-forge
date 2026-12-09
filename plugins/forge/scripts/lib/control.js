@@ -147,11 +147,13 @@ const FOLD = {
     if (t) t.fails = 0;
   },
   'test.reopened'(c, e, d) {
-    const t = c.tasks[d.task];
-    if (t) {
-      delete t.tests[d.file];
-      if (t.held) t.held = t.held.filter((file) => file !== d.file);
-      if (['green', 'red', 'done'].includes(t.state)) t.state = 'started';
+    const same = (file) => String(file).toLowerCase() === String(d.file).toLowerCase();
+    for (const id of [d.task].concat(listOf(d.also))) {
+      const t = c.tasks[id];
+      if (!t) continue;
+      for (const file of Object.keys(t.tests)) if (same(file)) delete t.tests[file];
+      if (t.held) t.held = t.held.filter((file) => !same(file));
+      if (id === d.task && ['green', 'red'].includes(t.state)) t.state = 'started';
     }
     c.reopened.push({ file: d.file, task: d.task, reason: d.reason === undefined ? null : d.reason, seq: e.seq });
   },

@@ -92,6 +92,16 @@ function gateHash(uiDir, gate) {
   return { hash: sha(list.map((file) => file.path + '\0' + file.hash).join('\n')), files: list.length, manifest: list };
 }
 
+/**
+ * The design hash of the product side: the ui-flows set plus `kit/tokens/`. A token change moves it, so line 1 of the product tokens file moves too.
+ * @remarks The gate sets stay as they are: `kit/tokens/` belongs to ui-kit only.
+ */
+function designHash(uiDir) {
+  const tokens = manifest(uiDir, 'ui-kit').filter((file) => file.path.startsWith('kit/tokens/'));
+  const list = manifest(uiDir, 'ui-flows').concat(tokens).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return sha(list.map((file) => file.path + '\0' + file.hash).join('\n'));
+}
+
 function uiState(ctx) {
   const control = ctx && ctx.feature && ctx.feature.control;
   return (control && control.extra && control.extra.ui) || null;
@@ -151,4 +161,4 @@ function cellHash(uiDir, cell) {
   return sha(parts.join('\n'));
 }
 
-module.exports = { fileHash, manifest, gateHash, uiSources, cellHash, listFiles, sortKeys, sha, SETS, GENERATED };
+module.exports = { fileHash, manifest, gateHash, designHash, uiSources, cellHash, listFiles, sortKeys, sha, SETS, GENERATED };

@@ -23,6 +23,11 @@ const EVENT_TYPES = [
   'rework.started', 'evidence.staled', 'change.assessed',
 ];
 const ID_WORD = /^[A-Z]{1,4}-\d+(\.\d+)*$/;
+const CODE_EXTS = new Set([
+  'js', 'mjs', 'cjs', 'jsx', 'ts', 'mts', 'cts', 'tsx', 'py', 'rb', 'cs', 'fs', 'vb', 'java', 'kt', 'kts', 'scala', 'go', 'rs', 'php',
+  'swift', 'm', 'c', 'h', 'cc', 'cpp', 'hpp', 'ex', 'exs', 'erl', 'clj', 'dart', 'lua', 'pl', 'r', 'sh', 'ps1', 'sql', 'feature',
+  'cases', 'json', 'yaml', 'yml', 'xml', 'toml', 'csv', 'txt', 'snap', 'http', 'robot', 'vue', 'svelte',
+]);
 const OPEN_STATES = ['started', 'red', 'green', 'stopped'];
 const MANUAL_LEVELS = ['manual', 'nv'];
 const MAX_FAILS = 3;
@@ -31,6 +36,7 @@ const MAX_EVENT_NAMES = 20;
 const MAX_RED_NAMES = 500;
 const NAME_CHARS = 120;
 const STEP = 'task';
+const HOLD_TASK = 'task hold';
 
 function fail(code, message) {
   return Object.assign(new Error(message), { code });
@@ -110,9 +116,16 @@ function globMatch(file, globs) {
   });
 }
 
+function fileWord(word) {
+  if (word === '' || ID_WORD.test(word)) return false;
+  if (/[/*]/.test(word)) return true;
+  const ext = /\.([A-Za-z][A-Za-z0-9]{0,7})$/.exec(word);
+  return ext !== null && (CODE_EXTS.has(ext[1].toLowerCase()) || globMatch(word, TEST_GLOBS));
+}
+
 function testGlobsOf(card) {
   const words = String((card && card.tests) || '').split(/[\s,;]+/).map((word) => word.replace(/^[`"'(]+|[`"').:]+$/g, ''));
-  const globs = words.filter((word) => word !== '' && !ID_WORD.test(word) && (/[/*]/.test(word) || /\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(word)));
+  const globs = words.filter(fileWord);
   return globs.length > 0 ? globs : TEST_GLOBS;
 }
 
@@ -210,6 +223,8 @@ function fold(events) {
       FOLD[event.type](out, taskOf(d.task), d, event);
     } else if (event.type === 'acceptance.held') {
       out.held[String(d.milestone)] = Array.isArray(d.files) ? d.files : [];
+      out.unchanged = out.unchanged.filter((item) => !(item.task === HOLD_TASK && item.milestone === d.milestone));
+      if (Array.isArray(d.unchanged) && d.unchanged.length > 0) out.unchanged.push({ task: HOLD_TASK, milestone: d.milestone, ids: d.unchanged, decision: d.decision || null });
     } else if (event.type === 'test.reopened') {
       const t = out.tasks[d.task];
       delete out.frozen[lower(d.file || '')];
@@ -542,6 +557,7 @@ function testIds(name, pattern) {
 
 /**
  * Failed tests outside the baseline that test only IDs of later cards of the same milestone (not started yet): baseline names.
+ * The IDs of a card are its automated covers IDs and its rules (a test named "BR-004.5 ..." belongs to the card with "rules: BR-004").
  * The test author writes the held tests of a whole milestone, so the tests of a later card fail until that card is built.
  */
 function laterHeldFailures(ctx, card, st, result, coverage) {
@@ -552,7 +568,7 @@ function laterHeldFailures(ctx, card, st, result, coverage) {
     if (other.milestone !== card.milestone) continue;
     const t = st.tasks[other.id];
     const waiting = other.id !== card.id && (!t || t.state === 'todo');
-    for (const id of automatedIds(other, coverage)) (waiting ? later : own).add(id);
+    for (const id of automatedIds(other, coverage).concat(other.rules || [])) (waiting ? later : own).add(id);
   }
   if (later.size === 0) return [];
   const pattern = verdict.idPattern(ctx.pluginRoot);
@@ -568,6 +584,11 @@ function withExpected(base, names) {
   if (names.length === 0) return base;
   const record = base && base.kind !== 'empty' ? base : {};
   return Object.assign({}, record, { kind: record.kind || 'later-cards', failed: (record.failed || []).concat(names) });
+}
+
+/** The IDs that "task hold --unchanged" accepted for a milestone. Their passing held tests count; a red run needs no failing test for them. */
+function heldUnchanged(st, milestone) {
+  return [].concat(...st.unchanged.filter((item) => item.task === HOLD_TASK && item.milestone === milestone).map((item) => item.ids));
 }
 
 function failingIds(result, ids) {
@@ -598,10 +619,14 @@ function heldCopy(ctx, milestone, rel) {
 /**
  * Copy the held tests of a task into the tree: { tests: { path: hash }, replaced: { path: hash before } }.
  * @remarks A file that exists is replaced only when it is still the version the test author extended. Else the call refuses before the first copy.
+ * A file that was reopened and not frozen again is kept as it is: its current version is frozen. A file shared by several cards goes to each of them.
  */
-function copyHeld(ctx, id) {
+function copyHeld(ctx, id, st) {
   const top = ctx.repo.top;
-  const files = heldIndex(ctx).filter((item) => item.task === id);
+  const isOpen = (rel) => st.reopened.some((entry) => lower(entry.file || '') === lower(rel)) && !st.frozen[lower(rel)] && fileHash(top, rel) !== null;
+  const all = heldIndex(ctx).filter((item) => item.task === id || (Array.isArray(item.tasks) && item.tasks.includes(id)));
+  const kept = all.filter((item) => isOpen(item.path));
+  const files = all.filter((item) => !kept.includes(item));
   for (const item of files) {
     const now = fileHash(top, item.path);
     if (now !== null && now !== item.hash && now !== item.was) {
@@ -620,7 +645,8 @@ function copyHeld(ctx, id) {
     }
     tests[item.path] = item.hash;
   }
-  return { tests, replaced };
+  for (const item of kept) tests[item.path] = fileHash(top, item.path);
+  return { tests, replaced, kept: kept.map((item) => item.path) };
 }
 
 /** The first card in plan order that owns a test file: a test file of the card that is inside its "files" globs, or names it in "tests". */
@@ -653,6 +679,12 @@ function ownerCard(list, file, text) {
     }
   }
   return best;
+}
+
+/** The other cards whose covers IDs a shared test file names too. */
+function sharedCards(list, file, text, owner) {
+  if (!owner || typeof text !== 'string') return [];
+  return list.filter((card) => card.id !== owner.id && testFiles(card, [file]).length > 0 && coverHits(card, text) > 0).map((card) => card.id);
 }
 
 // #endregion
@@ -758,14 +790,16 @@ function start(ctx, id) {
   const n = evidence.milestoneNumber(card.milestone);
   const needsHeld = !isSmall(ctx) && !enabling && automatedIds(card, contract.coverage).length > 0;
   if (needsHeld && !st.held[String(n)]) throw refuse(`${card.milestone} has no held acceptance tests. Run the test author first: forgectl guide build`);
-  const { tests, replaced } = copyHeld(ctx, id);
+  const { tests, replaced, kept } = copyHeld(ctx, id, st);
   const data = { task: id, milestone: typeof n === 'number' ? n : null, enabling, checkout };
   if (Object.keys(tests).length > 0) data.tests = tests;
   if (Object.keys(replaced).length > 0) data.replaced = replaced;
   ctx.append('task.started', data);
   const held = Object.keys(tests);
   const lines = [`${id} started (base ${short(git.headSha(ctx.repo.top))})`, ...cardLines(card, enabling)];
-  if (held.length > 0) lines.push(`held tests copied and frozen: ${listed(held, 5)}`);
+  const copied = held.filter((file) => !kept.includes(file));
+  if (copied.length > 0) lines.push(`held tests copied and frozen: ${listed(copied, 5)}`);
+  if (kept.length > 0) lines.push(`reopened tests kept as they are and frozen: ${listed(kept, 5)}`);
   lines.push(...ignoredLine(added));
   lines.push(...lessonLines(ctx, card));
   const proven = own && !enabling ? automatedIds(card, contract.coverage).filter((item) => own.proven.includes(item)) : [];
@@ -837,7 +871,8 @@ async function red(ctx, id, options) {
   }
   const failed = failedOutside(result);
   const all = automatedIds(card, contract.coverage);
-  const open = all.filter((item) => !t.proven.includes(item));
+  const heldSame = heldUnchanged(st, t.milestone);
+  const open = all.filter((item) => !t.proven.includes(item) && !heldSame.includes(item));
   if (unchanged.length > 0) {
     const problem = unchangedProblem(result, open, unchanged);
     if (problem) {
@@ -981,7 +1016,9 @@ async function green(ctx, id) {
   const later = laterHeldFailures(ctx, card, st, result, contract.coverage);
   const judged = verdict.judge(result.set, result.r.exit, withExpected(result.base, later));
   if (judged.status !== 'green') throw failedRun(ctx, id, t, result, tree, judged.reasons);
-  const stillRed = notPassing(result, redNames(ctx, t));
+  const laterNames = new Set(later);
+  const laterShown = new Set(result.set.result.tests.filter((test) => laterNames.has(baselineLib.testName(test))).map(verdict.displayName));
+  const stillRed = notPassing(result, redNames(ctx, t)).filter((name) => !laterShown.has(name));
   if (stillRed.length > 0) {
     closeRun(result, 'red', [`${stillRed.length} red tests do not pass`]);
     throw refuse(`red tests that do not pass now: ${listed(stillRed.map((name) => cut(name, NAME_CHARS)), 5)}`);
@@ -1073,9 +1110,31 @@ function neverRedOf(result, ids) {
   return [...out].sort();
 }
 
-/** forgectl task hold <M> --from <dir>: store the tests of the test author in held/: { ok, lines }. */
-async function hold(ctx, milestone, fromDir) {
+function coversId(covers, id) {
+  return [...covers].some((item) => id === item || id.startsWith(item + '.'));
+}
+
+/** The IDs of a milestone that need a failing held test: not the IDs that only done cards cover. */
+function holdIds(list, st, coverage, name) {
+  const done = new Set();
+  const open = new Set();
+  for (const card of list) {
+    const t = st.tasks[card.id];
+    for (const id of automatedIds(card, coverage)) (t && t.state === 'done' ? done : open).add(id);
+  }
+  return milestoneIds(coverage, name).filter((id) => !coversId(done, id) || coversId(open, id));
+}
+
+/**
+ * forgectl task hold <M> --from <dir> [--unchanged <IDs> --decision D-nnn]: store the tests of the test author in held/: { ok, lines }.
+ * @remarks IDs that only done cards cover need no failing test. `--unchanged` accepts passing tests for IDs that earlier code already does;
+ * the decision is listed at the gate, and the red run of the card needs no failing test for them.
+ */
+async function hold(ctx, milestone, fromDir, options) {
   needFeature(ctx);
+  const opts = options || {};
+  const unchanged = [...new Set((Array.isArray(opts.unchanged) ? opts.unchanged : []).map((item) => String(item).trim()).filter(Boolean))];
+  if (unchanged.length > 0) needDecision(ctx, opts.decision);
   const n = evidence.milestoneNumber(milestone);
   if (typeof n !== 'number') throw refuse(`"${milestone}" is not a milestone. Use: forgectl task hold M<n> --from <dir>`);
   const name = `M${n}`;
@@ -1100,11 +1159,20 @@ async function hold(ctx, milestone, fromDir) {
     closeRun(result, 'red', ['no result file']);
     throw refuse(`the run wrote no test results (do the tests build?). log: ${result.log}`);
   }
-  const wanted = milestoneIds(contract.coverage, name);
+  const st = state(ctx);
+  const ids = holdIds(list, st, contract.coverage, name);
+  if (unchanged.length > 0) {
+    const problem = unchangedProblem(result, ids, unchanged);
+    if (problem) {
+      closeRun(result, 'red', ['--unchanged refused']);
+      throw refuse(problem);
+    }
+  }
+  const wanted = ids.filter((id) => !unchanged.includes(id));
   const missing = failingIds(result, wanted);
   if (missing.length > 0) {
     closeRun(result, 'red', [`no failing test for ${missing.length} IDs`]);
-    throw refuse(`no failing test for: ${missing.join(', ')}`);
+    throw refuse(`no failing test for: ${missing.join(', ')}. If code that exists already does this, ask the user, then: forgectl task hold ${name} --from <dir> --unchanged <IDs> --decision D-nnn`);
   }
   const broken = brokenTests(result, contract.coverage, n, ctx.pluginRoot);
   if (broken.length > 0) {
@@ -1114,6 +1182,8 @@ async function hold(ctx, milestone, fromDir) {
   const neverRed = neverRedOf(result, wanted);
   const files = owners.map(({ file, card }) => {
     const item = { path: file, hash: fileHash(repo.top, file), task: card.id, acs: automatedIds(card, contract.coverage) };
+    const shared = sharedCards(list, file, textOrNull(path.join(repo.top, file)), card);
+    if (shared.length > 0) item.tasks = [card.id].concat(shared);
     const was = hashAt(repo.top, head, file);
     return was === null ? item : Object.assign(item, { was });
   });
@@ -1127,16 +1197,20 @@ async function hold(ctx, milestone, fromDir) {
   jsonfile.writeJsonAtomic(heldIndexFile(ctx), { files: index });
   closeRun(result, 'red', [`${result.set.failed} failed`]);
   const data = { milestone: n, base: short(head), run: result.run.run, files, neverRed: neverRed.slice(0, 10).map((item) => cut(item, NAME_CHARS)) };
-  if (JSON.stringify(data).length > 3000) data.files = files.map((item) => ({ path: item.path, hash: item.hash, task: item.task, acs: [] })).slice(0, 25);
+  if (unchanged.length > 0) Object.assign(data, { unchanged, decision: opts.decision });
+  if (JSON.stringify(data).length > 3000) data.files = files.map((item) => Object.assign({ path: item.path, hash: item.hash, task: item.task, acs: [] }, item.tasks ? { tasks: item.tasks } : {})).slice(0, 25);
   ctx.append('acceptance.held', data);
   const lines = [
     `${name} held: ${files.length} test files (run ${result.run.run}, ${Math.round(result.r.seconds)} s)`,
     `failing: ${result.set.failed} of ${result.set.total}   IDs with a failing test: ${wanted.length}`,
-    ...files.slice(0, 8).map((item) => `  ${item.path} -> ${item.task}`),
+    ...files.slice(0, 8).map((item) => `  ${item.path} -> ${(item.tasks || [item.task]).join(', ')}`),
   ];
   if (files.length > 8) lines.push(`  ... ${files.length - 8} more`);
+  if (unchanged.length > 0) lines.push(`unchanged by decision ${opts.decision}: ${listed(unchanged, 12)}. Their passing tests count; the IDs are listed at the gate.`);
   if (neverRed.length > 0) lines.push(`never red (shown at the gate): ${listed(neverRed.map((item) => cut(item, NAME_CHARS)), 3)}`);
-  const first = list.find((card) => !isEnabling(card, result.base)) || list[0];
+  const todo = list.filter((card) => !(st.tasks[card.id] && st.tasks[card.id].state === 'done') && !isEnabling(card, result.base));
+  const owns = (card) => files.some((item) => (item.tasks || [item.task]).includes(card.id));
+  const first = todo.find(owns) || todo[0] || list[0];
   lines.push(`next: forgectl task start ${first.id}`, `log: ${result.log}`);
   return { ok: true, lines };
 }
@@ -1174,6 +1248,11 @@ function coreFrozen(ctx, key) {
   return null;
 }
 
+function holders(ctx, key) {
+  const tasks = ctx.feature.control.tasks || {};
+  return Object.keys(tasks).filter((id) => Object.keys(tasks[id].tests || {}).some((name) => lower(name) === key));
+}
+
 /** forgectl task reopen-test <file> --reason "<text>" [--decision D-nnn]: { ok, lines }. */
 function reopenTest(ctx, file, options) {
   needFeature(ctx);
@@ -1191,7 +1270,11 @@ function reopenTest(ctx, file, options) {
     throw refuse(`STOP: third reopened test in ${milestoneName(m) || 'this feature'}. Ask the user. Then add: --decision D-nnn`);
   }
   if (opts.decision) needDecision(ctx, opts.decision);
-  ctx.append('test.reopened', { task: item.task, file: item.path, reason: cut(reason, 300), kind: item.kind, decision: opts.decision || null });
+  const also = holders(ctx, key).filter((id) => id !== item.task);
+  ctx.append('test.reopened', Object.assign(
+    { task: item.task, file: item.path, reason: cut(reason, 300), kind: item.kind, decision: opts.decision || null },
+    also.length > 0 ? { also } : {},
+  ));
   const back = owner && (owner.state === 'red' || owner.state === 'green');
   const lines = [`${item.path} is open again (${item.kind} test of ${item.task}, reopened tests in ${milestoneName(m) || 'the feature'}: ${before + 1}). It is listed at the gate.`];
   lines.push(back
@@ -1334,6 +1417,24 @@ function testAuthorMayWrite(ctx, absPath) {
   }
 }
 
+/** Hook helper: the test-file globs of the cards of the first milestone that is not approved, for the deny text. Empty on any error. */
+function testAuthorGlobs(ctx) {
+  try {
+    if (!ctx || !ctx.feature || !ctx.repo) return [];
+    const n = currentMilestone(ctx);
+    const list = cards(ctx).filter((card) => n === null || evidence.milestoneNumber(card.milestone) === n);
+    const out = [];
+    for (const card of list) {
+      const own = testGlobsOf(card);
+      const globs = own === TEST_GLOBS ? (card.files || []).filter((file) => globMatch(file, TEST_GLOBS)) : own;
+      for (const glob of globs) if (!out.includes(glob)) out.push(glob);
+    }
+    return out;
+  } catch (err) {
+    return [];
+  }
+}
+
 function commandFor(open) {
   if (open.state === 'stopped') return `ask the user, then forgectl task retry ${open.id} --decision D-nnn`;
   if (open.state === 'green') return `commit (subject starts with "${open.id}")`;
@@ -1370,6 +1471,8 @@ function todoStep(ctx, st) {
   const isDone = (card) => st.tasks[card.id] && st.tasks[card.id].state === 'done';
   const where = n === null ? '' : `M${n}, `;
   const next = list.find((card) => !isDone(card) && !(st.tasks[card.id] && OPEN_STATES.includes(st.tasks[card.id].state)));
+  const stale = all.filter((card) => st.tasks[card.id] && st.tasks[card.id].stale && st.tasks[card.id].state === 'todo').map((card) => card.id);
+  if (stale.length > 0) return { guide: 'build', line: `A change made done tasks stale. Build them again: ${listed(stale, 8)}. Next task: forgectl task start ${stale[0]}` };
   if (list.length === 0) return { guide: 'build', line: n === null ? 'The plan has no task cards.' : `The plan has no task cards for M${n}: write the cards below the marker of plan.md.` };
   const rework = st.openRework[n === null ? 'finish' : String(n)];
   const label = n === null ? 'finish' : `M${n}`;
@@ -1427,5 +1530,5 @@ module.exports = {
   TEST_GLOBS, EVENT_TYPES, MAX_FAILS,
   globMatch, testFiles, fold, state, openTask, checkoutId, cards, automatedIds,
   start, red, green, hold, reopenTest, retry, settleCommit,
-  milestoneBase, range, isFrozen, commitCheck, builderStop, testAuthorMayWrite, resumeLine, nextStep,
+  milestoneBase, range, isFrozen, commitCheck, builderStop, testAuthorMayWrite, testAuthorGlobs, resumeLine, nextStep,
 };

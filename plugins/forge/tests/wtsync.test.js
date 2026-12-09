@@ -206,6 +206,14 @@ test('wtsync: sync copies the local-setup files of the approved contract and kee
   assert.strictEqual(w.git(w.dir, ['status', '--porcelain']), '');
 });
 
+test('wtsync: sync makes the start folder of each "results" glob, so a test run in the worktree can write its report', (t) => {
+  const w = makeWorld(t);
+  const deps = { plandoc: plandocStub({ verify: { results: ['test-results/*.xml junit', '**/*.trx trx'] } }) };
+  wtsync.sync(w.ctxAt(w.dir), w.base, { deps });
+  assert.ok(fs.statSync(path.join(w.dir, 'test-results')).isDirectory());
+  assert.strictEqual(w.git(w.dir, ['status', '--porcelain']), '');
+});
+
 test('wtsync: matchGlob follows the plan globs', () => {
   const yes = [['src/A/**', 'src/A/x/y.cs'], ['src/a/**', 'SRC/A/b.cs'], ['**/Program.cs', 'src/App/Program.cs'], ['**/Program.cs', 'Program.cs'],
     ['*.csproj', 'src/App/App.csproj'], ['package.json', 'web/package.json'], ['src/rules/', 'src/rules/a.txt'], ['.husky/**', '.husky/pre-commit'],

@@ -55,8 +55,8 @@ const measureExpr = (width) => `(() => {
     targets: targets.length
   });
 })()`;
-const ACTIVE = "(() => { const el = document.activeElement; if (!el || el === document.body) return null; return el.getAttribute('data-ui') || '<' + el.tagName.toLowerCase() + '>'; })()";
-const WHERE = "JSON.stringify({ screen: document.documentElement.getAttribute('data-screen'), state: document.documentElement.getAttribute('data-state') })";
+const ACTIVE = "(() => { const el = document.activeElement; if (!el || el === document.body) return null; if (!el.__forgeTab) el.__forgeTab = (window.__forgeTabs = (window.__forgeTabs || 0) + 1); return JSON.stringify({ id: el.getAttribute('data-ui') || '<' + el.tagName.toLowerCase() + '>', key: el.__forgeTab }); })()";
+const WHERE = "JSON.stringify({ screen: document.documentElement.getAttribute('data-screen') || (document.body && document.body.getAttribute('data-screen')), state: document.documentElement.getAttribute('data-state') })";
 
 function optional(name) {
   try {
@@ -254,22 +254,40 @@ async function openSession(cdp) {
   return { call, evaluate, open, errors, click, tab, sessionId, close: () => cdp.send('Target.closeTarget', { targetId }).catch(() => {}) };
 }
 
-/** Walk the page with Tab: { order: [anchor], trap: anchor or null }. A trap is more than 6 repeats on one element. */
+function focused(value) {
+  if (value === null || value === undefined) return null;
+  let parsed = null;
+  try {
+    parsed = JSON.parse(value);
+  } catch (err) {
+    parsed = null;
+  }
+  return parsed && typeof parsed.id === 'string' ? parsed : { id: String(value), key: String(value) };
+}
+
+/**
+ * Walk the page with Tab: { order: [anchor], trap: anchor or null }. A trap is more than 6 repeats on one element.
+ * @remarks Elements are told apart by a mark on the element, not by the anchor name: five row links with no `data-ui` are five elements.
+ */
 async function tabWalk(session, targets) {
   const order = [];
+  const seen = new Set();
+  let last = null;
   let repeats = 0;
   const steps = Math.min(TAB_MAX_STEPS, (targets || 0) * 2 + 8);
   for (let i = 0; i < steps; i += 1) {
-    const id = await session.tab();
-    if (id === null || id === undefined) break;
-    if (id === order[order.length - 1]) {
+    const now = focused(await session.tab());
+    if (!now) break;
+    if (now.key === last) {
       repeats += 1;
-      if (repeats > TAB_REPEATS) return { order, trap: id };
+      if (repeats > TAB_REPEATS) return { order, trap: now.id };
       continue;
     }
     repeats = 0;
-    if (order.includes(id)) break;
-    order.push(id);
+    if (seen.has(now.key)) break;
+    seen.add(now.key);
+    last = now.key;
+    order.push(now.id);
   }
   return { order, trap: null };
 }
@@ -282,7 +300,7 @@ function judge(view, measure) {
   if (measure.ownBlocks > 0 && measure.ownVisible === 0) add('B02', null, `the state "${measure.state}" shows none of its own blocks`, 0);
   for (const anchor of measure.wrongVisible || []) add('B02', anchor, `a block of another state is visible in the state "${measure.state}"`, null);
   if (measure.scrollWidth > measure.innerWidth) add('B03', null, `the page is wider than the window: ${measure.scrollWidth} px in ${measure.innerWidth} px`, measure.scrollWidth - measure.innerWidth);
-  for (const anchor of measure.wide || []) add('B03', anchor, 'the element is wider than its box or the window', null);
+  for (const anchor of new Set(measure.wide || [])) add('B03', anchor, 'the element is wider than its box or the window', null);
   for (const item of measure.small || []) add('B05', item.anchor, `the target is ${item.w} x ${item.h} px; the smallest allowed size is ${TARGET_MIN_PX} px`, `${item.w}x${item.h}`);
   if (measure.trap) add('B06', measure.trap, 'the Tab key stays on this element (keyboard trap)', null);
   return problems;
@@ -392,6 +410,7 @@ function cached(file, test) {
 
 /**
  * Browser checks for cells: { views, problems, notRun, measures, browser, ran, byRule }.
+ * @remarks B12 skips email cells: the email subset (L14) has no script, so the browser shows the raw template and a bake has nothing to match.
  * No browser is never a pass: `views` is 0 and `notRun` names the reason.
  * `opts.scope` ('kit', 'flows', 'files') and `opts.files` choose the kit gallery files of B08; without a scope B08 reads `opts.kitFiles`.
  * `opts.bake(tree, options)` replaces `ui-render.bake` for B12 (tests only).
@@ -470,7 +489,7 @@ async function probe(ctx, cells, opts) {
     const isWide = width === wide && theme === mainTheme;
     const key = cacheDir ? cacheKey(uiDir, cell, width, theme, '', runtime) : null;
     const file = keyFile(key);
-    let entry = cached(file, (item) => item.measure && (!isWide || (Array.isArray(item.b10) && Array.isArray(item.b12))));
+    let entry = cached(file, (item) => item.measure && (!isWide || (Array.isArray(item.b10) && (Array.isArray(item.b12) || item.b12 === false))));
     if (!entry) {
       const url = cellUrl(uiDir, cell, Object.assign({}, options, { theme }));
       const first = {};
@@ -497,9 +516,9 @@ async function probe(ctx, cells, opts) {
       entry = { v: CACHE_VERSION, view, measure };
       if (isWide) {
         entry.b10 = await renderTwice(view, url, width, first);
-        entry.b12 = await bakeEqual(view, cell, width, key, first);
+        entry.b12 = rules.kindOf(cell) === 'email' ? false : await bakeEqual(view, cell, width, key, first);
       }
-      if (file && (!isWide || (entry.b10 && entry.b12))) writeJson(file, entry);
+      if (file && (!isWide || (entry.b10 && (entry.b12 || entry.b12 === false)))) writeJson(file, entry);
     }
     const measure = entry.measure;
     out.views += 1;

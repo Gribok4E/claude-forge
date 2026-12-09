@@ -112,6 +112,29 @@ test('ui-hash: additions move only ui-flows; a kit edit moves ui-kit', () => {
   }
 });
 
+test('ui-hash: the design hash moves on a token change and on a flows change; the gate sets do not share it', () => {
+  const ui = makeUi();
+  try {
+    const base = ui.both();
+    const design = uiHash.designHash(ui.dir);
+    assert.match(design, /^sha256:[0-9a-f]{64}$/);
+    assert.notEqual(design, base.flows, 'the tokens are part of the design hash');
+    ui.w('kit/tokens/base.tokens.json', JSON.stringify({ color: { a: { $value: '#000' } } }));
+    const tokens = ui.both();
+    assert.notEqual(uiHash.designHash(ui.dir), design);
+    assert.equal(tokens.flows, base.flows, 'the ui-flows gate set holds no tokens');
+    const afterTokens = uiHash.designHash(ui.dir);
+    ui.w('map.json', '{"screens":[],"flows":[],"now":"x"}');
+    assert.notEqual(uiHash.designHash(ui.dir), afterTokens);
+    ui.w('kit/components/button.css', '.kit-button { color: var(--color-c); }\n');
+    const now = uiHash.designHash(ui.dir);
+    ui.w('kit/tokens.css', ':root{--y:2}');
+    assert.equal(uiHash.designHash(ui.dir), now, 'generated tokens.css follows its source');
+  } finally {
+    ui.cleanup();
+  }
+});
+
 test('ui-hash: trailing space and blank end lines move no hash; binary files are hashed raw', () => {
   const ui = makeUi();
   try {

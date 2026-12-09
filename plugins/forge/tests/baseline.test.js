@@ -171,8 +171,17 @@ test('baseline: runs twice in a detached worktree; main tree and index unchanged
   assert.ok(lines.includes('not fresh: the verify block changed after the baseline run. Run forgectl baseline run.'));
 });
 
-test('baseline: zero tests is red', async () => {
-  const { ctx, lines } = setup({ script: ZERO });
+test('baseline: zero tests with exit 0 and a result file is a known empty state, not red (run 2: a repo with no tests yet)', async () => {
+  const { ctx } = setup({ script: ZERO });
+  const r = await exitOf(ctx, ['run', '--wait', '120']);
+  assert.strictEqual(r.code, 0);
+  const record = baselineLib.read(ctx);
+  assert.deepStrictEqual([record.status, record.reason, record.total], ['ok', null, 0]);
+  assert.strictEqual(store.lastEvent(ctx, 'baseline.recorded').data.ok, true);
+});
+
+test('baseline: zero tests without a result file is red', async () => {
+  const { ctx, lines } = setup({ script: "'use strict';\nprocess.exit(0);\n" });
   const r = await exitOf(ctx, ['run', '--wait', '120']);
   assert.strictEqual(r.code, 1);
   const record = baselineLib.read(ctx);

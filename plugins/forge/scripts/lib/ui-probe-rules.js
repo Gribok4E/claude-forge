@@ -264,7 +264,9 @@ function pageCount(bytes) {
 function judgePrint(view, width, screenKeys, m, bytes) {
   const out = [];
   if (m.scrollWidth > width + 1) out.push(problem('B09', view, null, `the page is wider than the printed page: ${m.scrollWidth} px in ${width} px`, m.scrollWidth - width));
-  for (const item of m.wide || []) out.push(problem('B09', view, item.anchor, `wider than the printed page by ${item.by} px`, item.by));
+  const widest = new Map();
+  for (const item of m.wide || []) if (!widest.has(item.anchor) || item.by > widest.get(item.anchor)) widest.set(item.anchor, item.by);
+  for (const [anchor, by] of widest) out.push(problem('B09', view, anchor, `wider than the printed page by ${by} px`, by));
   const printed = new Set(m.shown || []);
   for (const key of screenKeys) if (!printed.has(key)) out.push(problem('B09', view, key, 'is hidden in print'));
   if (bytes) {

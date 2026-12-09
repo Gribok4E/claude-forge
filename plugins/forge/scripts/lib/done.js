@@ -145,7 +145,7 @@ function addOpen(open, rows, key, id, text) {
 /** The open items the done list cannot see: findings of the open fix, leftovers of forge now, and the next step for an unapproved weakened item. */
 function extraOpen(ctx, rows, open, given) {
   const weak = open.find((row) => row.key === 'nothing-weakened' && /^weakened without an approval/.test(row.text));
-  if (weak) weak.text = cut(`${weak.text}. Give a reason: forgectl diffcheck reason <key> "<why>"; the approval of finish covers it`, TEXT_CHARS);
+  if (weak) weak.text = cut(`${weak.text}. Give a reason: forgectl diffcheck reason <key> "<why>"; the next approval (m<N> or finish) covers it`, TEXT_CHARS);
   const fix = tryFact(() => openFixNumber(ctx));
   const findings = fix === null || fix === undefined ? null : pick(given.modules, 'findings');
   if (findings && typeof findings.list === 'function') {

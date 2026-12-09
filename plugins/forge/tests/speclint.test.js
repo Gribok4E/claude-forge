@@ -124,6 +124,16 @@ test('L02: an ID that was used before and is gone must stay as (withdrawn)', () 
   assert.ok(codes(lint({ spec: base.spec.replace('- AC-005.1:', '- AC-004.9:') })).includes('L02'), 'an AC under the wrong R');
 });
 
+test('L02: a rule row moved away is kept by a line "- BR-nnn.n (withdrawn)" below the table (run 2: rule split)', () => {
+  const row = '| BR-014.5 | Paid | * | exported | normal |\n';
+  assert.ok(base.spec.includes(row));
+  const before = codes(lint({ spec: base.spec.replace(row, '') }, { previousSpec: base.spec }));
+  assert.ok(before.includes('L02'));
+  const marked = base.spec.replace(row, '').replace(/(\| BR-014\.4 [^\n]*\n)/, '$1\n- BR-014.5 (withdrawn)\n');
+  const after = lint({ spec: marked }, { previousSpec: base.spec }).problems.filter((item) => item.code === 'L02');
+  assert.deepStrictEqual(after, []);
+});
+
 test('L03 and L04: playback and checker runs are read from the events', () => {
   assert.deepStrictEqual(codes(lint({}, { events: RAN })), []);
   assert.deepStrictEqual(codes(lint({}, { events: [] })), ['L03', 'L04', 'L04']);

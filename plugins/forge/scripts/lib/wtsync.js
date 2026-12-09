@@ -152,15 +152,29 @@ function idOf(top) {
   return raw.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'wt';
 }
 
-function localSetupOf(ctx, deps) {
+function approvedVerify(ctx, deps) {
   const plandoc = dep(deps, 'plandoc');
-  if (!plandoc || typeof plandoc.loadContract !== 'function') return [];
+  if (!plandoc || typeof plandoc.loadContract !== 'function') return {};
   try {
     const contract = plandoc.loadContract(ctx, { approved: true });
-    const list = contract && contract.verify ? contract.verify['local-setup'] : null;
-    return Array.isArray(list) ? list : [];
+    return (contract && contract.verify) || {};
   } catch (err) {
-    return [];
+    return {};
+  }
+}
+
+function localSetupOf(ctx, deps) {
+  const list = approvedVerify(ctx, deps)['local-setup'];
+  return Array.isArray(list) ? list : [];
+}
+
+/** Make the start folders of the "results" globs, so a test run in the worktree can write its report. */
+function makeResultFolders(ctx, top, deps) {
+  const verify = approvedVerify(ctx, deps);
+  try {
+    require('./runner').makeResultFolders(verify, path.join(top, ...String(verify.cwd || '.').split(/[\\/]/)));
+  } catch (err) {
+    return;
   }
 }
 
@@ -244,6 +258,7 @@ function sync(ctx, sha, options) {
   gitOk(top, ['switch', '--quiet', '-C', branch, full]);
   store.addChild(ctx, branch);
   const copied = prepareCheckout(mainTop, top, localSetupOf(ctx, deps)).copied;
+  makeResultFolders(ctx, top, deps);
   const mark = wtmark.writeMark(repo, {
     feature, base: full, branch, agentBranch, agentHead, main: mainTop, task: null, copied, syncedAt: ctx.now().toISOString(),
   });

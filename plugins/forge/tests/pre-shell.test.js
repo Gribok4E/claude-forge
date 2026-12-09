@@ -21,6 +21,7 @@ const SECRET = SECRETS.hits.find((sample) => sample.rule === 'connection-passwor
 const DESTROY = 'this can delete work that is not yours';
 const PUBLISH = 'forge never deploys, publishes or pushes. The user does that';
 const CONTROL = 'forge: this command names a folder of forge.';
+const PLUGIN = 'forge: the shell does not read or change the plugin files. Nothing changed. To read a plugin file, use the Read tool with its full path';
 
 let world;
 let plain;
@@ -166,7 +167,7 @@ test('always rules deny in every project and mode: armed, not armed, outside a r
     denied(hook(s.typed, { cwd }), 'forge: typed.js runs only from a command typed by the user.', 'typed ' + cwd);
     denied(hook(s.control, { cwd, permission_mode: 'bypassPermissions' }), CONTROL, 'control ' + cwd);
     denied(hook(s.personalHome, { cwd }), CONTROL, 'personal ' + cwd);
-    denied(hook(s.plugin, { cwd, agent_id: 'a-2' }), CONTROL, 'plugin ' + cwd);
+    denied(hook(s.plugin, { cwd, agent_id: 'a-2' }), PLUGIN, 'plugin ' + cwd);
   }
   denied(hook(s.personal), CONTROL, 'personal folder by its real path');
   denied(hook(`ls "${gitdir.findRepo(plain.top).commonDir}/forge"`, { cwd: plain.top }), CONTROL, 'common dir by full path');

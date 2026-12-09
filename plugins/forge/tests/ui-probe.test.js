@@ -456,3 +456,46 @@ test('ui-probe: the wide view keeps B10 and B12 in the cache; the runtime is par
   await run();
   assert.strictEqual(fs.readdirSync(cacheDir).filter((name) => name.endsWith('.json')).length, entries.length * 2, 'a runtime change gives new keys');
 });
+
+test('ui-probe: the clean fixture gives 0 problems in every browser rule on all its cells and flows', async (t) => {
+  require('./helpers/store').isolateGit();
+  const real = require('./fixtures/10-frontend-track/real-world');
+  const packet = require('../scripts/lib/ui-packet');
+  const w = real.makeWorld(t);
+  w.gen();
+  const browser = await realBrowser(t, w.repo.root);
+  if (!browser) return;
+  const cells = packet.cellsOf(w.ctx).map((cell) => cell.id);
+  assert.strictEqual(cells.length, 20);
+  const result = await probe.probe(null, cells, { uiDir: w.ui, browser, scope: 'kit', cache: false });
+  const lines = result.problems.map((item) => `${item.rule} ${item.view}${item.anchor ? ` anchor "${item.anchor}"` : ''} ${item.msg}`);
+  assert.deepStrictEqual(lines, []);
+  assert.deepStrictEqual(result.notRun.filter((line) => !/^B04 axe: axe file missing$/.test(line)), []);
+  const axe = fs.existsSync(probe.AXE_FILE) ? ['B04'] : [];
+  assert.deepStrictEqual(result.ran, ['B01', 'B02', 'B03'].concat(axe, ['B05', 'B06', 'B07', 'B08', 'B10', 'B12']), 'B09 needs a print cell; the fixture has none');
+  const map = JSON.parse(fs.readFileSync(path.join(w.ui, 'map.json'), 'utf8'));
+  for (const flow of map.flows) {
+    const replayed = await probe.replay(null, flow, { uiDir: w.ui, browser });
+    assert.deepStrictEqual([flow.id, replayed.ok, replayed.reason], [flow.id, true, ''], 'B11');
+  }
+});
+
+test('ui-probe: the Tab walk tells elements apart; five links without data-ui are no trap', async () => {
+  const links = ['1', '2', '3', '4', '5'].map((key) => JSON.stringify({ id: '<a>', key: Number(key) }));
+  const wrap = links.concat(links, links);
+  let at = 0;
+  const walk = await probe.tabWalk({ tab: async () => wrap[at++] }, 5);
+  assert.deepStrictEqual(walk, { order: ['<a>', '<a>', '<a>', '<a>', '<a>'], trap: null });
+  at = 0;
+  const stuck = Array(20).fill(links[0]);
+  assert.deepStrictEqual(await probe.tabWalk({ tab: async () => stuck[at++] }, 5), { order: ['<a>'], trap: '<a>' });
+  assert.deepStrictEqual(await probe.tabWalk({ tab: async () => 'name' }, 1), { order: ['name'], trap: 'name' }, 'a plain anchor name still works');
+});
+
+test('ui-probe: B03 and B09 print one line per anchor and view', () => {
+  const rules = require('../scripts/lib/ui-probe-rules');
+  const b03 = probe.judge('v', Object.assign({ errors: 0, trap: null }, CLEAN, { wide: ['total', 'total', 'rows', 'total'] }));
+  assert.deepStrictEqual(b03.map((item) => item.anchor), ['total', 'rows']);
+  const b09 = rules.judgePrint('p', 718, [], { scrollWidth: 718, shown: [], wide: [{ anchor: 'total', by: 4 }, { anchor: 'total', by: 30 }, { anchor: 'lines', by: 9 }] }, null);
+  assert.deepStrictEqual(b09.map((item) => [item.anchor, item.value]), [['total', 30], ['lines', 9]]);
+});

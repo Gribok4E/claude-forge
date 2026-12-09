@@ -15,6 +15,7 @@ const MAX_DIFF_CELLS = 4000000;
 const MAX_ITEM_CHARS = 200;
 const MAX_LINT_LINES = 5;
 const CUT_MARK = ' (see the full lists)';
+const AGENT_DIR = '.claude/worktrees/';
 const REJECTED_NOTE = 'This gate was rejected 3 times. Stop patching. Ask the user what is wrong at the root.';
 
 function fail(code, message, extra) {
@@ -369,7 +370,7 @@ function changedSince(ctx, gateName, docs, hashes) {
   return { text: `+${plus} -${minus} lines${where}`, log };
 }
 
-/** Files outside the docs folder that differ from the base commit, minus the dirty set of intake: { names, error }. */
+/** Files outside the docs folder that differ from the base commit, minus the dirty set of intake and the agent worktrees: { names, error, agents }. */
 function changedOutside(ctx) {
   const control = ctx.feature.control;
   const { git, statusPorcelain } = require('../lib/git');
@@ -382,8 +383,10 @@ function changedOutside(ctx) {
       if (r.code === 0) r.stdout.split('\0').filter(Boolean).forEach((name) => names.add(slash(name)));
     }
   } catch (err) {
-    return { names: [], error: oneLine(err.message) };
+    return { names: [], error: oneLine(err.message), agents: 0 };
   }
+  const agents = [...names].filter((name) => name.toLowerCase().startsWith(AGENT_DIR));
+  agents.forEach((name) => names.delete(name));
   const docs = ctx.feature.docsRel ? ctx.feature.docsRel.toLowerCase() + '/' : null;
   const domain = typeof control.domainPath === 'string' ? control.domainPath.toLowerCase() : null;
   const dirty = new Set((Array.isArray(control.dirtyAtIntake) ? control.dirtyAtIntake : []).map((p) => slash(p).toLowerCase()));
@@ -391,7 +394,7 @@ function changedOutside(ctx) {
     const low = name.toLowerCase();
     return !(docs && low.startsWith(docs)) && low !== domain && !dirty.has(low);
   }).sort();
-  return { names: kept, error: null };
+  return { names: kept, error: null, agents: agents.length };
 }
 
 function listText(items) {
@@ -543,9 +546,10 @@ function unlocksCode(ctx, gate) {
 function outsideLine(ctx) {
   const found = changedOutside(ctx);
   if (found.error) return 'not checked (' + found.error + ')';
-  if (found.names.length === 0) return 'none';
+  const agents = found.agents > 0 ? ` (agent worktrees in ${AGENT_DIR} are left out)` : '';
+  if (found.names.length === 0) return 'none' + agents;
   const shown = found.names.slice(0, 5).join(', ');
-  return found.names.length > 5 ? `${shown} and ${found.names.length - 5} more` : shown;
+  return (found.names.length > 5 ? `${shown} and ${found.names.length - 5} more` : shown) + agents;
 }
 
 function printSummary(ctx, gate, info) {

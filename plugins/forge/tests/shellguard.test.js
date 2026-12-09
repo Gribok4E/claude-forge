@@ -57,6 +57,17 @@ test('danger.json: the exact texts of the spec', () => {
   }
 });
 
+test('plugin-folder: the deny text points to the Read tool with the full plugin path', () => {
+  const hit = shellguard.check(`cat "${PLACES.root}/templates/design.md"`, CTX).hit;
+  assert.strictEqual(hit.id, 'plugin-folder');
+  assert.strictEqual(hit.text, `forge: the shell does not read or change the plugin files. Nothing changed. To read a plugin file, use the Read tool with its full path, for example ${PLACES.root}/templates/design.md . Guides: forgectl guide <name>`);
+  assert.ok(!/control folder|Only forgectl reads/.test(hit.text));
+  assert.strictEqual(shellguard.check(`ls "${PLACES.root}/"`, CTX).hit.id, 'plugin-folder');
+  assert.strictEqual(shellguard.check(`echo x > "${PLACES.root}/rules/danger.json"`, CTX).hit.decision, 'deny');
+  assert.strictEqual(shellguard.check(`cat "${PLACES.common}/forge/x"`, CTX).hit.text, RULES.always.find((rule) => rule.id === 'control-folder').text);
+  assert.match(shellguard.messages['S-PLUGIN']({ root: '<plugin root>' }), /<plugin root>\/templates\/design\.md/);
+});
+
 test('split: separators, wrappers, env words, $( ) and backticks', () => {
   for (const item of SAMPLES.split) assert.deepStrictEqual(shellguard.split(item.command), item.segments, JSON.stringify(item.command));
   assert.deepStrictEqual(shellguard.split(undefined), []);

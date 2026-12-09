@@ -360,6 +360,19 @@ test('"Changed outside docs" is printed only for the gate that unlocks code', as
   assert.ok(plan.lines.includes('Changed outside docs: none'), plan.lines.join('\n'));
 });
 
+test('"Changed outside docs" leaves out agent worktrees and says once where they are', async () => {
+  const w = build();
+  await run(w, ['spec']);
+  await approveGate(w, 'spec');
+  await pass(w, 'design');
+  w.repo.write('.claude/worktrees/agent-a1/src/held.test.js', 'test\n');
+  const only = await run(w, ['plan']);
+  assert.ok(only.lines.includes('Changed outside docs: none (agent worktrees in .claude/worktrees/ are left out)'), only.lines.join('\n'));
+  w.repo.write('src/new.cs', 'class New {}\n');
+  const both = await run(w, ['plan']);
+  assert.ok(both.lines.includes('Changed outside docs: src/new.cs (agent worktrees in .claude/worktrees/ are left out)'), both.lines.join('\n'));
+});
+
 test('the summary stays inside 40 lines and always ends with the line to type', async () => {
   const w = build();
   const mods = world.modules();

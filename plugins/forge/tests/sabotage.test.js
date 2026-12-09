@@ -437,3 +437,12 @@ test('sabotage: an equivalent survived fault is accepted with diffcheck reason: 
   assert.strictEqual(again.ok, true);
   assert.strictEqual(store.lastEvent(w.ctx, 'sabotage.run').data.ok, true);
 });
+
+test('sabotage: the control run makes the start folder of the "results" glob, so a reporter that does not make it still writes its file', async () => {
+  const w = world();
+  w.repo.write('run-tests.js', w.repo.read('run-tests.js').replace("fs.mkdirSync(path.join(__dirname, 'results'), { recursive: true });", ''));
+  w.repo.commit('the suite does not make its results folder');
+  const suite = { id: 'F7', kind: 'logic', file: 'run-tests.js', find: 'failed += 1', replace: 'failed += 2' };
+  const result = await sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, SIGN, suite] });
+  assert.deepStrictEqual([result.control.state, result.control.total], ['green', 4]);
+});

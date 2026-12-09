@@ -177,6 +177,18 @@ test('next: lessons of the phase come from lessons.match when that module exists
   assert.ok(!forgectl(plugin, without.repo.top, ['next']).out.includes('lesson:'));
 });
 
+test('next: a guide that names a plugin template ends with the full templates path; other guides do not', () => {
+  const withTemplate = makePlugin('plugin templates', Object.assign({}, GUIDES, { 'guides/build.md': '# Build\nCopy `templates/task-card.md` of the plugin.\n' }));
+  const { repo } = inBuild({ plugin: withTemplate });
+  const r = forgectl(withTemplate, repo.top, ['next']);
+  assert.strictEqual(r.code, 0, r.err);
+  const dir = path.join(withTemplate, 'templates');
+  assert.strictEqual(r.lines[r.lines.length - 1], `templates: ${dir}${path.sep} (read a template with the Read tool and its full path; the shell may not read the plugin folder)`);
+  assert.strictEqual(r.lines.filter((line) => line.startsWith('templates: ')).length, 1);
+  const plain = inBuild();
+  assert.ok(!forgectl(plugin, plain.repo.top, ['next']).out.includes('templates: '));
+});
+
 test('next: the card has at most 150 lines', () => {
   const big = makePlugin('plugin long', { 'guides/build.md': LONG });
   const { repo } = inBuild({ plugin: big });

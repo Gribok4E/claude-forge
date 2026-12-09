@@ -5,6 +5,7 @@ Exit: forgectl guide milestone (tier S: forgectl guide finish)
 Code is written only inside a task. Every task ends with one commit, and every commit is green. Agents start only with a brief from `forgectl brief`.
 
 1. Run `forgectl next`. It names the milestone and the next task.
+   Once, before the first task (after the plan gate; tier S after the spec gate): run `forgectl rules export`. It writes the rule files of the approved spec into the folder of the plan line `rules-export:` (default `tests/rules/`). Commit them in one commit of their own, in the message format of the repo. Without them the milestone verify is red at `rules-export`. Never edit these files by hand.
 <!-- forge:if tier=M,L -->
 2. Do the contracts task first. It is the enabling task of the milestone: `forgectl task start <T>`. Write the interfaces, the DTOs, routes that answer "not implemented" and the migration skeleton. Then `forgectl task green <T>` and commit.
 3. Run `forgectl brief test-author --part <M>`. Start `forge:test-author` with the two lines it prints (`brief:` and `base:`).

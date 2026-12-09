@@ -202,6 +202,16 @@ test('diffIds: added, removed and changed IDs', () => {
   assert.deepStrictEqual(specdoc.diffIds(base.spec, base.spec), { added: [], removed: [], changed: [] });
 });
 
+test('diffIds: a rule row moved away stays as a line "- BR-nnn.n (withdrawn)" (run 2: rule split)', () => {
+  const row = '| BR-014.5 | Paid | * | exported | normal |\n';
+  assert.ok(base.spec.includes(row));
+  const gone = base.spec.replace(row, '');
+  assert.deepStrictEqual(specdoc.diffIds(base.spec, gone).removed, ['BR-014.5']);
+  const marked = gone.replace(/(\| BR-014\.4 [^\n]*\n)/, '$1\n- BR-014.5 (withdrawn)\n');
+  assert.deepStrictEqual(specdoc.diffIds(base.spec, marked).removed, []);
+  assert.deepStrictEqual(specdoc.diffIds(base.spec, marked).changed, ['BR-014.5']);
+});
+
 test('fromTexts: tier S reads the decisions from the "Decisions" part of spec.md', () => {
   const docs = specdoc.fromTexts({ spec: specS, decisions: null, domain: base.domain }, 'S');
   assert.deepStrictEqual(docs.missing, []);

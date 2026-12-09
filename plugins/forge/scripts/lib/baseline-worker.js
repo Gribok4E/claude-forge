@@ -250,6 +250,7 @@ async function execute(ctx, job, onPhase) {
   let warnings = copyLocalSetup(ctx.repo.top, worktree, plan.localSetup, log).length;
   state.before = new Set(trackedChanges(worktree));
   const runs = [];
+  const files = [];
   const durationMs = [];
   for (let n = 1; n <= RUNS; n += 1) {
     phase('run' + n);
@@ -259,8 +260,9 @@ async function execute(ctx, job, onPhase) {
     warnings += parsed.warnings;
     log(`[run${n}] ${parsed.files} result files, ${parsed.result.total} tests`);
     runs.push(parsed.result);
+    files.push(parsed.files);
   }
-  return { runs, exits: state.exits, mutates: state.mutates, durationMs, warnings, timedOut: state.timedOut };
+  return { runs, files, exits: state.exits, mutates: state.mutates, durationMs, warnings, timedOut: state.timedOut };
 }
 
 function capped(list) {
@@ -269,7 +271,7 @@ function capped(list) {
 
 /** The baseline record of a finished run (not stored yet). */
 function recordOf(plan, parts) {
-  const verdict = baseline.judge({ runs: parts.runs, exits: parts.exits, mutates: parts.mutates, cannotRun: plan.cannotRun });
+  const verdict = baseline.judge({ runs: parts.runs, files: parts.files, exits: parts.exits, mutates: parts.mutates, cannotRun: plan.cannotRun });
   const reason = verdict.reason === 'command failed without a test result' && parts.timedOut
     ? `command timed out after ${Number(plan.timeoutSec) || DEFAULT_TIMEOUT_S} seconds`
     : verdict.reason;

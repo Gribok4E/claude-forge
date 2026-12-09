@@ -113,6 +113,9 @@ test('writeLimit: the four fine limits of other areas are called inside it, each
   assert.strictEqual(roles.writeLimit('test-author', view, info('src/a.cs', 'forge:test-author')).deny, roles.TEST_AUTHOR_TEXT);
   assert.strictEqual(roles.TEST_AUTHOR_TEXT, 'forge: the test author writes only test files named in the task cards of this milestone.');
   assert.deepStrictEqual(calls[1], ['taskloop', target('src/a.cs'), 'ctx-1']);
+  const withGlobs = (name) => (name === 'taskloop' ? { testAuthorMayWrite: () => false, testAuthorGlobs: () => ['test/coupon.test.js'] } : null);
+  assert.strictEqual(roles.writeLimit('test-author', view, { ctx: { id: 'c' }, target: target('src/a.cs'), agentType: 'forge:test-author', load: withGlobs }).deny,
+    roles.TEST_AUTHOR_TEXT + ' Test files here: test/coupon.test.js.');
 
   calls.length = 0;
   fs.mkdirSync(path.join(root, 'repo', 'docs', 'feat', 'ui', 'review'), { recursive: true });

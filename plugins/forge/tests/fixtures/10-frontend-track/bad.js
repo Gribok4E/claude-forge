@@ -16,7 +16,7 @@ module.exports = {
   L05: (f) => f.json('kit/tokens/base.tokens.json', (t) => { t.color.text.$value = '{color.text}'; }),
   L06: (f) => f.replace(LIST, 'data-when="empty"', 'data-when="vacant"'),
   L07: (f) => f.replace(DETAIL, '<p class="kit-text" data-copy="invoice.detail.notfound">This invoice does not exist or was deleted.</p>', '<span class="kit-skeleton"></span>'),
-  L08: (f) => f.replace(LIST, 'href="SC-002-invoice-detail.html"', 'href="SC-009-nothing.html"'),
+  L08: (f) => f.replace(LIST, 'href="SC-002-invoice-detail.html?record=draft"', 'href="SC-009-nothing.html"'),
   L09: (f) => f.replace(DETAIL, 'data-ui="send"', 'data-ui="send-it"'),
   L10: (f) => f.replace(DETAIL, 'data-copy="invoice.field.customer">Customer', 'data-copy="invoice.field.customer">Client'),
   L11: (f) => f.replace(LIST, '<span data-plural="other" data-copy="invoice.count.other">{count} invoices</span>', ''),

@@ -108,7 +108,10 @@ function fineLimits(role, view, info, load) {
   }
   if (role === 'test-author') {
     const taskloop = load('taskloop');
-    if (taskloop && typeof taskloop.testAuthorMayWrite === 'function' && !taskloop.testAuthorMayWrite(ctxOf(), info.target)) out.deny = TEST_AUTHOR_TEXT;
+    if (taskloop && typeof taskloop.testAuthorMayWrite === 'function' && !taskloop.testAuthorMayWrite(ctxOf(), info.target)) {
+      const globs = typeof taskloop.testAuthorGlobs === 'function' ? taskloop.testAuthorGlobs(ctxOf()) : [];
+      out.deny = globs.length > 0 ? `${TEST_AUTHOR_TEXT} Test files here: ${globs.slice(0, 8).join(', ')}.` : TEST_AUTHOR_TEXT;
+    }
   }
   if (role === 'designer' || role === 'ui-reviewer') out.deny = uiDeny(role, view, info, load, ctxOf);
   return out;

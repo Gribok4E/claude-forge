@@ -385,6 +385,7 @@ function parseDomain(text) {
   return out;
 }
 
+const WITHDRAWN_LINE = /^- (BR-\d{3}\.\d+):? \(withdrawn\)$/;
 const STRUCTURE_LINE = /^(#{2,6} (R|BR)-\d{3}\b|(conditions|examples):$|- (AC-\d{3}\.\d+|R-\d{3}|BR-\d{3}(\.\d+)?):? \(?withdrawn\)?$)/;
 
 /**
@@ -430,6 +431,10 @@ function idTexts(specText) {
   for (const table of spec.rules) for (const row of table.rows) out.set(row[0], row.join('|'));
   for (const row of spec.abuse) out.set(row.id, [row.category, row.actor, row.scenario, row.end].join('|'));
   for (const item of spec.assumptions.concat(spec.open)) out.set(item.id, item.text);
+  for (const line of linesOf(specText)) {
+    const m = WITHDRAWN_LINE.exec(line.trim());
+    if (m && !out.has(m[1])) out.set(m[1], '(withdrawn)');
+  }
   return out;
 }
 

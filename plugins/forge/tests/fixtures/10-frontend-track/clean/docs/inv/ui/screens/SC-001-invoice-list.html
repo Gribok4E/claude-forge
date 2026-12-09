@@ -39,7 +39,7 @@
 </thead>
 <tbody>
 <tr data-each="invoice">
-<td><a class="kit-link" href="SC-002-invoice-detail.html" data-action="open" data-roles="clerk" data-bind="invoice.number"></a><span data-roles="viewer" data-bind="invoice.number"></span></td>
+<td><a class="kit-link" href="SC-002-invoice-detail.html?record=draft" data-action="open" data-roles="clerk" data-bind="invoice.number"></a><span data-roles="viewer" data-bind="invoice.number"></span></td>
 <td data-bind="invoice.customer"></td>
 <td data-bind="invoice.issuedOn" data-format="date"></td>
 <td class="kit-table__num" data-ui="total" data-bind="invoice.total" data-format="money"></td>

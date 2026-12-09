@@ -186,15 +186,21 @@ test('export: the text is stable, ends with one LF and has no CR', () => {
   }
 });
 
-test('export: a rule above 64 cases is reported', () => {
+test('export: a rule above 64 cases is reported, and lint already says so (run 2)', () => {
   const conds = ['a', 'b', 'c', 'd'].map((name) => `| ${name} | enum | x, y, z |`).join('\n');
   const text = [
     '## Rules by example', '', '### BR-001 Big', 'conditions:', '| condition | type | partitions |', '|---|---|---|', conds, '',
     'examples:', '| id | a | b | c | d | result | kind |', '|---|---|---|---|---|---|---|', '| BR-001.1 | * | * | * | * | ok | normal |', '',
   ].join('\n');
   const result = rules.lint(text, { domainTags: { 'BR-001': [] } });
-  assert.deepStrictEqual(messages(result), []);
+  assert.deepStrictEqual(messages(result), ['BR-001: expands to 81 cases (limit 64). Split the rule or replace "*" by values']);
   assert.deepStrictEqual(rules.exportRules(result.rules).tooLarge, [{ id: 'BR-001', cases: 81 }]);
+});
+
+test('a line "- BR-nnn.n (withdrawn)" below a table changes nothing in the rules lint (run 2: rule split)', () => {
+  const text = swap('| BR-001.5 | true | 900000 | 5% | abuse |\n', '| BR-001.5 | true | 900000 | 5% | abuse |\n\n- BR-001.9 (withdrawn)\n');
+  assert.deepStrictEqual(messages(lint(text)), messages(lint(SPEC)));
+  assert.deepStrictEqual(lint(text).rules.find((rule) => rule.id === 'BR-001').rows.map((row) => row.id), lint(SPEC).rules.find((rule) => rule.id === 'BR-001').rows.map((row) => row.id));
 });
 
 test('the categories and actors come from rules/abuse.json', () => {

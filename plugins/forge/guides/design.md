@@ -4,7 +4,7 @@ Exit: forgectl propose design
 
 1. Run `forgectl trace --ids R AC` for the list of R and AC. Read the open rows of `decisions.md` and the rule tags of `docs/domain.md`.
    With UI: read the approved screen list. Each screen (`SC-`) names the data it needs.
-2. Copy `templates/design.md` of the plugin to `docs/<feature>/design.md`. Keep the 14 sections and their order.
+2. Copy `templates/design.md` of the plugin to `docs/<feature>/design.md`. Read the template with the Read tool. Its folder is the line `templates:` at the end of `forgectl next`. Do not read the plugin folder with the shell: the hook blocks it. Keep the 14 sections and their order.
 3. List the costly decisions: every choice whose topic is on the always-ask list (storage, data model, public contract, security, new dependency, new service). For each one write 2 or 3 options with: fit to the patterns, effect on the numbers of the spec, cost of the data change, effort, risk, undo cost.
    Deep: if this plugin version has the workflow `design-options`, run it. Its designers return options and open questions. The result may name one option as recommended, with the reason. That is advice only: the user chooses.
 4. Ask the user every costly decision in one round (`forgectl guide asking`): the options and your recommendation. Record each answer as a `D-nnn` row. Never pick a costly decision yourself. The rows go into DS-02.

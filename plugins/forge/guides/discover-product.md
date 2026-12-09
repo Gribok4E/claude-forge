@@ -15,7 +15,7 @@ Depth standard and depth deep are the same in this phase: only the main thread c
 | Gap rounds after the playback | at most 2 |
 | Decisions live in | `decisions.md` of the program |
 
-1. Create `decisions.md` in the docs folder of the program from `templates/decisions.md`. Write the idea text into "Idea", unchanged. Replace the lines under "Coverage" with these 8:
+1. Create `decisions.md` in the docs folder of the program from `templates/decisions.md` of the plugin. Read the template with the Read tool. Its folder is the line `templates:` at the end of the card of forgectl next. Do not read the plugin folder with the shell: the hook blocks it. Write the idea text into "Idea", unchanged. Replace the lines under "Coverage" with these 8:
    - goal:
    - actors:
    - features:

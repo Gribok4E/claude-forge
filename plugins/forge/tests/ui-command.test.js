@@ -478,13 +478,13 @@ function productWorld(t, config) {
 }
 
 function designShort(w) {
-  return require('../scripts/lib/ui-hash').gateHash(w.ui, 'ui-flows').hash.slice(0, 11) + '..';
+  return require('../scripts/lib/ui-hash').designHash(w.ui).slice(0, 11) + '..';
 }
 
 test('ui-command: gen --product write, check, hand edit, foreign file, no product.json', async (t) => {
   const w = productWorld(t);
   const tokensFile = path.join(w.repo.top, 'src', 'Web', 'wwwroot', 'css', 'forge-tokens.css');
-  const design = require('../scripts/lib/ui-hash').gateHash(w.ui, 'ui-flows').hash;
+  const design = require('../scripts/lib/ui-hash').designHash(w.ui);
   const written = await run(w, ['gen', '--product']);
   assert.deepStrictEqual(written, { code: 0, lines: [
     `ui gen --product: 3 files written, 0 unchanged (design ${designShort(w)})`,
@@ -511,6 +511,9 @@ test('ui-command: gen --product write, check, hand edit, foreign file, no produc
 
   w.setMap((map) => { map.now = '2026-04-01T10:00:00Z'; });
   assert.deepStrictEqual((await run(w, ['gen', '--product', '--check'])).lines, ['ui gen --product --check: stale or hand-edited: src/Web/wwwroot/css/forge-tokens.css. Run: forgectl ui gen --product'], 'a new design hash makes the tokens file stale');
+  await run(w, ['gen', '--product']);
+  w.repo.write(UI + 'kit/tokens/base.tokens.json', JSON.stringify({ color: { bg: { $type: 'color', $value: '#fefefe' } } }));
+  assert.deepStrictEqual((await run(w, ['gen', '--product', '--check'])).lines, ['ui gen --product --check: stale or hand-edited: src/Web/wwwroot/css/forge-tokens.css. Run: forgectl ui gen --product'], 'a token change alone moves line 1');
   await run(w, ['gen', '--product']);
 
   fs.writeFileSync(tokensFile, ':root { --own: 1px; }\n');

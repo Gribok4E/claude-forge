@@ -314,6 +314,8 @@ function lintDecision(block, errors) {
   if (exampleTable.rows.length > MAX_ROWS) err(block.line, `${exampleTable.rows.length} rows; the limit is ${MAX_ROWS}: split the rule`);
   const seen = new Set();
   const rows = exampleTable.rows.map((row) => readExample(block, conds, col, row, seen, err));
+  const cases = rows.reduce((sum, row) => sum + row.match.reduce((product, list) => product * Math.max(list.length, 1), 1), 0);
+  if (cases > MAX_CASES) err(block.line, `expands to ${cases} cases (limit ${MAX_CASES}). Split the rule or replace "*" by values`);
   comboProblems(block, conds, rows, err);
   boundProblems(block, conds, rows, err);
   const properties = readProperties(block, err);
@@ -884,11 +886,11 @@ function exportPlan(ctx, check) {
   if (!result) return refused(['rules export: the spec gate is not approved. Export uses the approved text only.']);
   const contract = contractOrNull(ctx);
   if (!contract) return refused(['rules export: the plan gate is not approved. The export writes test data into the code tree.']);
-  if (result.errors.length > 0) return refused(['rules export: the approved spec has lint errors (forgectl rules lint).']);
   const built = exportRules(result.rules);
   if (built.tooLarge.length > 0) {
     return refused(built.tooLarge.map((item) => `rules export: ${item.id} expands to ${item.cases} cases (limit ${MAX_CASES}). Split the rule or replace "*" by values.`));
   }
+  if (result.errors.length > 0) return refused(['rules export: the approved spec has lint errors (forgectl rules lint).']);
   const folder = repoPath(ctx, contract.verify['rules-export'] || DEFAULT_EXPORT);
   if (!folder) return refused([`rules export${check ? ' --check' : ''}: the plan line "rules-export:" must be a folder inside the repo.`]);
   return { ok: true, built, folder, specHash: result.specHash };

@@ -266,7 +266,24 @@ test('task.committed marks a task done; a refused green run is no failed run; a 
     ev(4, 'task.committed', { task: 'T-002', commit: 'abc1234' }),
     ev(5, 'test.reopened', { task: 'T-002', file: 'tests/Held.cs', reason: 'wrong' }),
   ]), 0, null, TRUST);
-  assert.strictEqual(held.tasks['T-002'].state, 'started');
+  assert.strictEqual(held.tasks['T-002'].state, 'done', 'a done task stays done (run 2)');
+  assert.deepStrictEqual(held.tasks['T-002'].tests, {});
+});
+
+test('test.reopened frees the file for every task that holds it, once (run 2: one file of two tasks)', () => {
+  const c = control.fold(base().concat([
+    ev(2, 'task.started', { task: 'T-001', milestone: 1, tests: { 'test/orderTotal.test.js': 'sha256:1a' } }),
+    ev(3, 'task.green', { task: 'T-001', verdict: 'pass', tree: 't1' }),
+    ev(4, 'task.committed', { task: 'T-001', commit: 'abc1234' }),
+    ev(5, 'task.started', { task: 'T-002', milestone: 1, tests: { 'test/orderTotal.test.js': 'sha256:1a' } }),
+    ev(6, 'task.green', { task: 'T-002', verdict: 'pass', tree: 't2' }),
+    ev(7, 'task.committed', { task: 'T-002', commit: 'def5678' }),
+    ev(8, 'test.reopened', { task: 'T-002', file: 'test/orderTotal.test.js', reason: 'change D-009 new case', also: ['T-001'] }),
+  ]), 0, null, TRUST);
+  assert.deepStrictEqual([c.tasks['T-001'].tests, c.tasks['T-002'].tests], [{}, {}]);
+  assert.deepStrictEqual([c.tasks['T-001'].state, c.tasks['T-002'].state], ['done', 'done']);
+  assert.strictEqual(c.reopened.length, 1);
+  assert.deepStrictEqual(state.frozen(c), {});
 });
 
 test('task.started merges its held tests into the frozen tests of the task', () => {
