@@ -274,6 +274,20 @@ function reviewText(f) {
   return `round ${r.round} of ${r.max}, ${r.decision}; open ${r.open.blocker} blocker, ${r.open.major} major, ${r.open.minor} minor; ${plural(f.shown.length, 'finding')}${counts ? ' (' + counts + ')' : ''}`;
 }
 
+/**
+ * Who ran the review: the forge:reviewer runs (agent.stopped) since the first review round of the shown scope.
+ * <remarks>The round state is built from JSON files the main thread adds. Only this line shows that an agent wrote them.</remarks>
+ */
+function reviewerText(ctx, f) {
+  if (!f.round || f.round.round === 0) return null;
+  const scope = f.fix ? 'fix' : 'branch';
+  const started = quiet(() => store.events(ctx, { type: 'review.started' }), []).find((event) => event.data && event.data.scope === scope);
+  if (!started) return null;
+  const runs = quiet(() => store.events(ctx, { type: 'agent.stopped' }), [])
+    .filter((event) => event.seq > started.seq && event.data && (event.data.role === 'reviewer' || event.data.role === 'forge:reviewer')).length;
+  return runs > 0 ? `Reviewed by: forge:reviewer (${plural(runs, 'run')})` : 'Reviewed by: no reviewer run is recorded';
+}
+
 function attackText(f) {
   if (!f.attack) return 'no attack pass recorded';
   if (!f.attack.ok) return 'the last attack pass was not green';
@@ -338,9 +352,9 @@ function summary(ctx) {
   if (f.fix) what.push(`Fix F${f.fix.n}${f.fix.kind ? ' (' + f.fix.kind + ')' : ''}: ${plural(f.shown.length, 'finding')}${endCounts(f.shown) ? ', ' + endCounts(f.shown) : ''}`);
   what.push(`Requirements: ${requirementsText(f)}`);
   const extra = [
-    `Final verify: ${verifyText(f)}`, `Review: ${reviewText(f)}`, `Attack: ${attackText(f)}`,
+    `Final verify: ${verifyText(f)}`, `Review: ${reviewText(f)}`, reviewerText(ctx, f), `Attack: ${attackText(f)}`,
     `Cleanup: ${cleanupText(f)}`, `Base: ${baseText(f)}`, `Size: ${sizeText(f)}`,
-  ];
+  ].filter(Boolean);
   if (f.done && f.done.length > 0) extra.push(`Open items: ${f.done.slice(0, 5).map((item) => item.id).join(', ')}. Run forgectl done`);
   const sources = quiet(() => require('./gateparts').sourcesNotChecked(ctx), []);
   return { what: what.slice(0, 3), extra: extra.slice(0, MAX_EXTRA), sourcesNotChecked: sources, weakened: f.weakened, notVerified: f.notVerified, veto: [] };

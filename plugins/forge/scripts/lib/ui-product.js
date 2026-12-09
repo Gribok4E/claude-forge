@@ -83,6 +83,31 @@ function designHash(uiDir) {
   }
 }
 
+function staleText(label, d, stale, command) {
+  const more = stale.length > 1 ? ` (+${stale.length - 1} more)` : '';
+  return `ui ${label}: ${d.uiRel}/${stale[0]}${more} is stale or hand-edited, so it does not match the approved UI sources. No file is written. Change the source, not the generated file, and run: ${command}`;
+}
+
+/**
+ * Refuse when a generated UI file differs from what its approved sources give (the test of `ui gen --check` and `ui gen --handoff --check`).
+ * @remarks The gate hashes leave generated files out, so this is the only place a hand edit of them is caught before it reaches the product.
+ */
+function requireFresh(ctx, label) {
+  const handoff = packet.dep(ctx, 'ui-handoff');
+  if (!handoff || typeof handoff.generate !== 'function') return;
+  const d = packet.dirs(ctx);
+  let gen;
+  let kept;
+  try {
+    gen = handoff.generate(ctx, { check: true }).stale;
+    kept = typeof handoff.handoff === 'function' ? handoff.handoff(ctx, { check: true }).stale : [];
+  } catch (err) {
+    throw fail(`ui ${label}: the generated UI files cannot be checked: ${err.message}`);
+  }
+  if (gen.length > 0) throw fail(staleText(label, d, gen, 'forgectl ui gen'));
+  if (kept.length > 0) throw fail(staleText(label, d, kept, 'forgectl ui gen --handoff'));
+}
+
 function plan(ctx, config) {
   const d = packet.dirs(ctx);
   const css = packet.readText(path.join(d.ui, 'kit', 'tokens.css'));
@@ -136,6 +161,7 @@ function generate(ctx, options) {
   const config = loadConfig(ctx, 'gen --product');
   const top = ctx.repo.top;
   const out = plan(ctx, config);
+  requireFresh(ctx, check ? 'gen --product --check' : 'gen --product');
   const states = out.files.map((file) => ({ file, now: current(top, file.rel) }));
   const stale = states.filter((item) => item.now !== item.file.text).map((item) => item.file.rel);
   if (!check) {

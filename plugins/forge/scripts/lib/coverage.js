@@ -287,6 +287,8 @@ function record(ctx, scope, result) {
   };
   if (result.milestone !== null) data.milestone = result.milestone;
   if (result.task) data.task = result.task;
+  if (result.ignored && result.ignored.length > 0) data.ignored = result.ignored.length;
+  if (result.source) data.source = result.source;
   ctx.append('coverage.run', data);
 }
 
@@ -294,11 +296,25 @@ function notMeasured(scope, row, mode, key, line, ok) {
   return { scope, ok, mode, min: row.min, measured: false, notVerified: key, line, covered: 0, total: 0, pct: null, pass: ok, files: [], outside: [], reports: [] };
 }
 
+/** The found reports split by age: { fresh, ignored }. Without sinceMs every report is fresh. */
+function splitByAge(top, reports, sinceMs) {
+  if (!Number.isFinite(sinceMs)) return { fresh: reports, ignored: [] };
+  const fresh = [];
+  const ignored = [];
+  for (const file of reports) {
+    const changed = mtime(path.isAbsolute(file) ? file : path.join(top, file));
+    (changed !== null && changed >= sinceMs ? fresh : ignored).push(file);
+  }
+  return { fresh, ignored };
+}
+
 /**
- * Diff coverage of a scope of the feature: runFor(ctx, { scope, task, reports, record })
- * -> the object of run() plus { scope, task, milestone, tree, ok, mode, measured, notVerified, line }.
+ * Diff coverage of a scope of the feature: runFor(ctx, { scope, task, reports, record, sinceMs, verifyRun })
+ * -> the object of run() plus { scope, task, milestone, tree, ok, mode, measured, notVerified, line, ignored, source }.
  * mode 'gate': ok = pass. mode 'report' (tier S): ok is true. No report or mode none: measured is false and nothing is recorded.
+ * sinceMs: the start of the check line of a verify run. A found report older than it is not merged; it is listed in ignored.
  * Throws ESTALE and the errors of the range (ENOMILESTONE).
+ * @remarks Without verifyRun the record has source 'manual': the done list never takes it as proof, because no check run of forge wrote the reports.
  */
 function runFor(ctx, options) {
   const opts = options || {};
@@ -315,10 +331,12 @@ function runFor(ctx, options) {
   const range = require('./diffcheck').rangeOf(ctx, scope, opts.task);
   const named = (opts.reports || []).map((file) => relReport(top, ctx.cwd || top, file));
   const missing = named.find((file) => !fs.existsSync(path.isAbsolute(file) ? file : path.join(top, file)));
-  const reports = [...new Set(findReports(top, row.reports).concat(missing ? [] : named))];
+  const split = splitByAge(top, findReports(top, row.reports), opts.sinceMs);
+  const reports = [...new Set(split.fresh.concat(missing ? [] : named))];
   if (reports.length === 0 || missing) {
     const globs = missing || row.reports.join(', ') || '(no report glob in the profile)';
-    return notMeasured(scope, row, mode, 'no-result-files', `coverage: no report found for ${globs}. Run the check step first (./dev check). Result: not verified.`, small);
+    const old = !missing && split.ignored.length > 0 ? ` (${split.ignored.length} older reports are not from this run, first ${split.ignored[0]})` : '';
+    return notMeasured(scope, row, mode, 'no-result-files', `coverage: no report found for ${globs}${old}. Run the check step first (./dev check). Result: not verified.`, small);
   }
   const data = quality.data();
   const result = run(top, {
@@ -326,8 +344,9 @@ function runFor(ctx, options) {
   });
   Object.assign(result, {
     scope, task: scope === 'task' ? opts.task : null, milestone: range.milestone, tree: ctx.live.tree(), mode, measured: true, notVerified: null,
-    ok: mode === 'report' ? true : result.pass,
+    ok: mode === 'report' ? true : result.pass, ignored: split.ignored,
   });
+  if (opts.verifyRun !== true) result.source = 'manual';
   if (opts.record !== false) record(ctx, scope, result);
   return result;
 }

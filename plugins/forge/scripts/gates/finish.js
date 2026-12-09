@@ -157,15 +157,21 @@ function cleanLint(ctx) {
   });
 }
 
-/** Paths that git status shows and that were not dirty at intake. */
+/** Paths that git status shows, or hides by an index bit, and that were not dirty at intake: { names, hidden }. */
 function newDirt(ctx) {
   const known = new Set(Array.isArray(ctx.feature.control.dirtyAtIntake) ? ctx.feature.control.dirtyAtIntake : []);
-  return gitlib.statusPorcelain(ctx.repo.top).map((entry) => entry.path).filter((name) => !known.has(name));
+  const found = parts.hiddenChanges(ctx.repo.top, []);
+  if (found.error) throw new Error(`git could not list hidden files (${found.error})`);
+  const hidden = found.names.filter((name) => !known.has(name));
+  const shown = gitlib.statusPorcelain(ctx.repo.top).map((entry) => entry.path).filter((name) => !known.has(name));
+  return { names: [...new Set(shown.concat(hidden))], hidden };
 }
 
 function committedLint(ctx) {
   return lint('committed', () => {
-    const names = newDirt(ctx);
+    const dirt = newDirt(ctx);
+    if (dirt.hidden.length > 0) return red(dirt.hidden.slice(0, 5).map((name) => `committed: ${parts.hiddenLine(name)}`));
+    const names = dirt.names;
     if (names.length === 0) return green();
     const head = `committed: ${names.length} file${names.length === 1 ? ' is' : 's are'} not committed (first: ${names[0]}).`;
     const docs = ctx.feature.docsRel ? ctx.feature.docsRel.replace(/\/+$/, '') + '/' : null;
@@ -270,7 +276,9 @@ module.exports = {
   },
 
   summary(ctx) {
-    return report.summary(ctx);
+    const found = report.summary(ctx);
+    const cards = require('./plan').cardWeakened(ctx);
+    return cards.length === 0 ? found : Object.assign({}, found, { weakened: (found.weakened || []).concat(cards) });
   },
 
   canApprove(ctx) {

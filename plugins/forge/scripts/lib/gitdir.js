@@ -44,14 +44,22 @@ function parseHead(text) {
   return null;
 }
 
-function describe(top, gitDirPath) {
+/**
+ * The common dir of a git dir: the git dir itself for a main work tree, <common> for a linked git dir <common>/worktrees/<name>.
+ * <remarks>The text of the commondir file is never used, only that it exists: a model can write it, and it would move the control folder to a copy it can write.</remarks>
+ */
+function commonOf(gitDir, linkedTree) {
+  const parent = path.dirname(gitDir);
+  const layout = linkedTree && path.basename(parent) === 'worktrees' && readText(path.join(gitDir, 'commondir')) !== null;
+  return layout ? path.dirname(parent) : gitDir;
+}
+
+function describe(top, gitDirPath, linkedTree) {
   const gitDir = realOrSame(gitDirPath);
   const headText = readText(path.join(gitDir, 'HEAD'));
   const head = headText === null ? null : parseHead(headText);
   if (!head) return null;
-  let commonDir = gitDir;
-  const common = readText(path.join(gitDir, 'commondir'));
-  if (common !== null && common.trim() !== '') commonDir = realOrSame(path.resolve(gitDir, common.trim()));
+  const commonDir = commonOf(gitDir, linkedTree);
   return { top, gitDir, commonDir, linked: commonDir !== gitDir, head };
 }
 
@@ -72,7 +80,7 @@ function walk(startPath) {
     } else if (stat) {
       // A .git file that points nowhere is an error for git too: do not fall back to an outer repository.
       const match = /^gitdir:\s*(.+?)\s*$/m.exec(readText(entry) || '');
-      return match ? describe(dir, path.resolve(dir, match[1])) : null;
+      return match ? describe(dir, path.resolve(dir, match[1]), true) : null;
     }
     const up = path.dirname(dir);
     if (up === dir) return null;

@@ -219,7 +219,7 @@ test('trace --tests --results: green only when every ID has a passed test; the t
   assert.strictEqual(run.code, 0, run.lines.join('\n'));
   assert.deepStrictEqual(run.lines, [`trace tests: OK  30 IDs: 30 passed, 0 failed, 0 without a passed test  (30 matched tests of 30)`]);
   const event = store.lastEvent(run.ctx, 'trace.run');
-  assert.deepStrictEqual([event.data.ok, event.data.upTo, event.data.missing], [true, 'all', []]);
+  assert.deepStrictEqual([event.data.ok, event.data.upTo, event.data.missing, event.data.source], [true, 'all', [], 'manual']);
   assert.ok(Object.prototype.hasOwnProperty.call(event.data, 'tree'));
 });
 

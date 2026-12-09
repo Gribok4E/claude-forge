@@ -249,7 +249,7 @@ test('gate design: forgectl propose design prints the proposal with the lines of
     'Changed since last approval: first proposal',
     'Not verified: playwright chromium is not on this machine (optional)',
     'Veto list (O3): D-008 file name pattern = export-<date>.csv (undo: 1 line)',
-    'To approve, the user types alone on one line:  /forge:approve design',
+    lines.find((line) => /^To approve, the user types alone on one line: {2}\/forge:approve design [0-9a-f]{6}$/.test(line)),
   ]) assert.ok(lines.includes(wanted), wanted + '\n' + lines.join('\n'));
   assert.ok(lines.length <= 40);
   assert.deepStrictEqual(store.lastEvent(ctx, 'gate.proposed').data.lintSet, ['change', 'committed', 'design', 'signals', 'rules', 'quality']);

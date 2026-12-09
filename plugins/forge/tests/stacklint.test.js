@@ -65,7 +65,7 @@ function approveDesign(ctx, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
   approveFixture(ctx, 'spec', {});
-  approveFixture(ctx, 'design', {});
+  approveFixture(ctx, 'design', { [rel]: require('../scripts/lib/hash').docHash(text) });
   ctx.reload();
 }
 

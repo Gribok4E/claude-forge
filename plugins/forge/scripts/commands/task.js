@@ -49,7 +49,35 @@ function parseArgs(argv) {
   return args;
 }
 
+/**
+ * The change that hit a red task after its red run, while no frozen test of the task was reopened since: { change, files } or null.
+ * @remarks Such a red run proves the old text of the changed IDs, so task green must not count it.
+ */
+function changedSinceRed(ctx, id) {
+  const store = require('../lib/store');
+  let hit = null;
+  for (const event of store.events(ctx, { type: ['change.assessed', 'test.reopened'] })) {
+    const d = event.data || {};
+    if (event.type === 'change.assessed' && Array.isArray(d.redTasks) && d.redTasks.includes(id)) hit = d.id || '(no id)';
+    else if (event.type === 'test.reopened' && d.task === id) hit = null;
+  }
+  if (hit === null) return null;
+  const task = ctx.feature && ctx.feature.control.tasks ? ctx.feature.control.tasks[id] : null;
+  return { change: hit, files: Object.keys((task && task.tests) || {}).sort() };
+}
+
+/** The refusal text for a task whose red run is older than a change of its IDs. */
+function changedText(id, found) {
+  const file = found.files[0] || '<file>';
+  return `forgectl task green ${id}: change ${found.change} changed the IDs of ${id} after its red run. The old red test is no proof. `
+    + `Rewrite the test: forgectl task reopen-test ${file} --reason "change ${found.change}: <why>", then forgectl task red ${id} again.`;
+}
+
 function call(ctx, args) {
+  if (args.sub === 'green' && ctx.feature) {
+    const found = changedSinceRed(ctx, args.target);
+    if (found) throw refusal(1, changedText(args.target, found));
+  }
   if (args.sub === 'start') return taskloop.start(ctx, args.target);
   if (args.sub === 'red') return taskloop.red(ctx, args.target, args.unchanged ? { unchanged: args.unchanged, decision: args.decision } : undefined);
   if (args.sub === 'green') return taskloop.green(ctx, args.target);
@@ -77,4 +105,6 @@ module.exports = {
   usage: USAGE,
   run,
   parseArgs,
+  changedSinceRed,
+  changedText,
 };

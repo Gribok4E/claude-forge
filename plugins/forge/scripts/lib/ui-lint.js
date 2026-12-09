@@ -667,10 +667,21 @@ CHECKS.L28 = (env) => {
   });
 };
 
+/** Cell with state, role and record; a cells.json row has them only in its id. */
+function fullCell(cell) {
+  if (typeof cell.id !== 'string') return cell;
+  const parsed = uiMap.parseCell(cell.id);
+  const out = Object.assign({}, cell);
+  if (!out.state) out.state = parsed.state;
+  if (out.role === undefined) out.role = parsed.role;
+  if (out.record === undefined) out.record = parsed.record;
+  return out;
+}
+
 /** The rendered tree of one cell, from source (no browser). */
 function renderCell(env, cell, options) {
   const info = doc(env, cell.file);
-  return uiRender.render(info.root, { map: env.map, mock: env.mockLoad.mock, formats: env.formats, cell: Object.assign({}, cell, options) });
+  return uiRender.render(info.root, { map: env.map, mock: env.mockLoad.mock, formats: env.formats, cell: Object.assign(fullCell(cell), options) });
 }
 
 CHECKS.L29 = (env) => (env.map ? env.map.asserts : []).flatMap((item) => {

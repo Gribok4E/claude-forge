@@ -52,7 +52,8 @@ test('diffcheck: weakened items', () => {
     repo.commit('feat: weaker');
     const result = diffcheck.run(fresh(), { scope: 'milestone' });
     assert.deepStrictEqual(kinds(result.weakened), ['protected-changed', 'protected-changed', 'suppression', 'test-deleted', 'test-deleted', 'test-edited', 'test-removed', 'test-skipped']);
-    assert.strictEqual(result.ok, true);
+    assert.deepStrictEqual(result.red.map((item) => `${item.kind} ${item.file}`).sort(), ['out-of-scope tests/MovedTests.cs', 'out-of-scope tests/OldTests.cs'], 'files outside every card');
+    assert.strictEqual(result.ok, false);
     assert.strictEqual(result.milestone, 1);
     assert.match(result.weakened.find((item) => item.note).note, /^renamed to src\/Orders\/Moved\.cs$/);
     assert.strictEqual(find(result.weakened, 'test-skipped').rule, 'xunit-skip');
@@ -79,7 +80,7 @@ test('diffcheck: red items', () => {
     repo.commit('feat: red');
     const result = diffcheck.run(fresh(), { scope: 'milestone' });
     assert.strictEqual(result.ok, false);
-    assert.deepStrictEqual([...new Set(kinds(result.red))], ['build-output', 'conflict-marker', 'dependency-not-in-design', 'forge-input-file', 'migration-changed', 'secret', 'whitespace-only']);
+    assert.deepStrictEqual([...new Set(kinds(result.red))], ['build-output', 'conflict-marker', 'dependency-not-in-design', 'forge-input-file', 'migration-changed', 'out-of-scope', 'secret', 'whitespace-only']);
     assert.strictEqual(result.red.filter((item) => item.kind === 'conflict-marker').length, 3);
     assert.deepStrictEqual(result.red.filter((item) => item.kind === 'dependency-not-in-design').map((item) => item.name), ['Polly']);
     assert.deepStrictEqual(result.red.filter((item) => item.kind === 'migration-changed').map((item) => item.file), ['Migrations/001_init.sql']);

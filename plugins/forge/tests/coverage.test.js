@@ -82,7 +82,7 @@ test('coverage: threshold, missing file, declaration-only file', () => {
     const saved = JSON.parse(fs.readFileSync(path.join(ctx.feature.paths.evidence, 'coverage-milestone.json'), 'utf8'));
     assert.deepStrictEqual([saved.covered, saved.total, saved.pass], [16, 25, false]);
     const event = store.lastEvent(ctx, 'coverage.run');
-    assert.deepStrictEqual(event.data, { scope: 'milestone', tree: result.tree, ok: false, pct: 64, covered: 16, total: 25, min: 90, mode: 'gate', notInReport: 1, file: 'evidence/coverage-milestone.json', milestone: 1 });
+    assert.deepStrictEqual(event.data, { scope: 'milestone', tree: result.tree, ok: false, pct: 64, covered: 16, total: 25, min: 90, mode: 'gate', notInReport: 1, file: 'evidence/coverage-milestone.json', milestone: 1, source: 'manual' });
     assert.strictEqual(coverage.headLine(result), '64% of 25 added lines (need 90%): RED');
     assert.strictEqual(coverage.fileLine(files['src/Orders/Refund.cs'], 0), '  src/Orders/Refund.cs  6/10  missed 5-7, 10');
     assert.deepStrictEqual(coverage.mdSection(ctx).slice(0, 2), ['Diff coverage (milestone): 64% of 25 added lines (need 90%): RED', '- src/Orders/Audit.cs not in the report: 0/5']);

@@ -128,14 +128,21 @@ function pack(ctx, argv) {
 
 // #region add
 
-function isAttack(data) {
+/** True for the result of the deep attack run. Only --source attack is read this way: a review item with "steps" stays a review item. */
+function isAttack(data, source) {
+  if (source !== 'attack') return false;
   const list = Array.isArray(data.findings) ? data.findings : [];
   return list.some((item) => item && (item.ab !== undefined || item.actor !== undefined || Array.isArray(item.steps)));
 }
 
-function isDeep(data) {
+function isDeep(data, source) {
   const list = Array.isArray(data.findings) ? data.findings : [];
-  return data.counts !== undefined || isAttack(data) || list.some((item) => item && (item.claim !== undefined || item.ids !== undefined));
+  return data.counts !== undefined || isAttack(data, source) || list.some((item) => item && (item.claim !== undefined || item.ids !== undefined));
+}
+
+/** True when the items of the file may carry a verdict: the deep review workflow (it has "counts") or the deep attack run. A plain reviewer never judges its own finding. */
+function mayJudge(data, source) {
+  return data.counts !== undefined || isAttack(data, source);
 }
 
 function atHead(ctx, file) {
@@ -170,13 +177,13 @@ function fromDeep(item) {
   };
 }
 
-function numbered(ctx, data) {
-  const deep = isDeep(data);
-  const attack = isAttack(data);
+function numbered(ctx, data, source) {
+  const deep = isDeep(data, source);
+  const attack = isAttack(data, source);
   const list = Array.isArray(data.findings) ? data.findings : [];
   return list.map((item, index) => {
     const n = index + 1;
-    if (attack && item && item.error !== undefined && item.title === undefined) return { n, error: String(item.error).replace(/\s+/g, ' ').trim().slice(0, 200) };
+    if (item && item.error !== undefined && item.title === undefined && item.claim === undefined) return { n, error: String(item.error).replace(/\s+/g, ' ').trim().slice(0, 200) };
     if (attack) return { n, finding: fromAttack(ctx, item), loose: true };
     return { n, finding: deep ? fromDeep(item) : item || {} };
   });
@@ -186,14 +193,41 @@ function errorLine(item) {
   return `finding ${item.n}: the run gave no result: ${item.error}`;
 }
 
-function limit(items) {
-  if (items.length <= LENS_LIMIT) return { kept: items, dropped: 0 };
-  const sorted = items.slice().sort((a, b) => {
+/**
+ * Keeps at most LENS_LIMIT new findings, the most severe first: { kept, dropped: [items] }.
+ * <remarks>A repeat of a recorded finding, or of an earlier item of the same file, does not count against the limit: it is folded, not added.</remarks>
+ */
+function limit(ctx, items) {
+  const known = ctx.feature ? findings.list(ctx) : [];
+  const seen = [];
+  const repeats = [];
+  const fresh = [];
+  for (const item of items) {
+    if (item.error !== undefined) {
+      repeats.push(item);
+      continue;
+    }
+    const f = item.finding;
+    const again = findings.match(ctx, f, known.concat(seen)) !== null;
+    seen.push(Object.assign({}, f, { fingerprint: findings.fingerprint(f), end: null }));
+    (again ? repeats : fresh).push(item);
+  }
+  if (fresh.length <= LENS_LIMIT) return { kept: items, dropped: [] };
+  const sorted = fresh.slice().sort((a, b) => {
     const ra = RANK[a.finding.severity] === undefined ? 3 : RANK[a.finding.severity];
     const rb = RANK[b.finding.severity] === undefined ? 3 : RANK[b.finding.severity];
     return ra - rb || a.n - b.n;
   });
-  return { kept: sorted.slice(0, LENS_LIMIT).sort((a, b) => a.n - b.n), dropped: items.length - LENS_LIMIT };
+  const keep = new Set(sorted.slice(0, LENS_LIMIT).concat(repeats));
+  return { kept: items.filter((item) => keep.has(item)), dropped: sorted.slice(LENS_LIMIT) };
+}
+
+function droppedLines(dropped) {
+  if (dropped.length === 0) return [];
+  const lines = [`dropped ${dropped.length} findings above the limit of ${LENS_LIMIT} per lens.`];
+  for (const item of dropped.slice(0, 12)) lines.push(`  dropped: finding ${item.n} ${item.finding.severity} ${String(item.finding.title || '').replace(/\s+/g, ' ').trim().slice(0, 70)}`);
+  if (dropped.length > 12) lines.push(`  ... ${dropped.length - 12} more dropped`);
+  return lines;
 }
 
 function row(id, finding) {
@@ -202,13 +236,14 @@ function row(id, finding) {
 }
 
 function addPlain(ctx, data, source) {
-  const { kept, dropped } = isDeep(data) ? { kept: numbered(ctx, data), dropped: 0 } : limit(numbered(ctx, data));
+  const { kept, dropped } = isDeep(data, source) ? { kept: numbered(ctx, data, source), dropped: [] } : limit(ctx, numbered(ctx, data, source));
   const lines = [];
   let bad = 0;
   const ok = [];
   for (const item of kept) {
     if (item.error !== undefined) {
       lines.push(errorLine(item));
+      bad += 1;
       continue;
     }
     const faults = findings.validate(item.finding, ctx, { source, n: item.n, loose: item.loose })
@@ -220,7 +255,7 @@ function addPlain(ctx, data, source) {
       ok.push(row('#' + item.n, item.finding));
     }
   }
-  if (dropped > 0) lines.push(`dropped ${dropped} findings above the limit of ${LENS_LIMIT} per lens.`);
+  lines.push(...droppedLines(dropped));
   lines.push(`checked ${ok.length} findings, rejected ${bad}. Nothing is recorded: this branch has no forge feature.`);
   lines.push(...ok);
   lines.push('next: show the findings to the user. Fix only what the user asks for.');
@@ -238,10 +273,15 @@ function inlineVerdict(ctx, id, finding, lines) {
   }
 }
 
-function recordOne(ctx, item, source, lines, done) {
+function recordOne(ctx, item, source, lines, done, judge) {
   if (item.error !== undefined) {
     lines.push(errorLine(item));
+    done.rejected += 1;
     return;
+  }
+  if (!judge && item.finding && item.finding.verdict !== undefined) {
+    item.finding = Object.assign({}, item.finding, { verdict: undefined });
+    lines.push(`finding ${item.n}: its "verdict" is ignored. Only the verifier judges a finding.`);
   }
   let result;
   try {
@@ -271,7 +311,7 @@ function recordOne(ctx, item, source, lines, done) {
 function practiceFaults(ctx, data, started, lens, kept) {
   const d = started.data;
   if (!reviewpack.carriesPractices(String(lens).split('/')[0], d.scope, d.round)) return [];
-  return findings.validatePractices(data.practices, { findings: kept.map((item) => item.finding), ids: findings.practiceIds(ctx), required: true });
+  return findings.validatePractices(data.practices, { findings: kept.filter((item) => item.finding).map((item) => item.finding), ids: findings.practiceIds(ctx), required: true });
 }
 
 function addNext(ctx, started, added) {
@@ -299,7 +339,7 @@ function attackPhase(ctx) {
  */
 function attackPass(ctx, kept, done) {
   const errors = kept.filter((item) => item.error !== undefined).length;
-  if (errors + done.rejected > 0) return { ok: false, line: `attack pass not recorded: ${done.rejected} rejected, ${errors} without a result. Repair the file and add it again.` };
+  if (done.rejected > 0) return { ok: false, line: `attack pass not recorded: ${done.rejected - errors} rejected, ${errors} without a result. Repair the file and add it again.` };
   const phase = attackPhase(ctx);
   const last = store.lastEvent(ctx, 'attack.passed', (event) => event.data && event.data.phase === phase);
   const round = last && last.data.ok === false ? attack.MAX_ROUNDS : 1;
@@ -325,12 +365,13 @@ function add(ctx, argv) {
   if (!ctx.feature) return addPlain(ctx, data, source);
   const started = reviewpack.current(ctx);
   if (!started && ROUND_SOURCES.has(source)) throw refusal(1, NO_ROUND);
-  const deep = isDeep(data);
-  const { kept, dropped } = deep ? { kept: numbered(ctx, data), dropped: 0 } : limit(numbered(ctx, data));
+  const deep = isDeep(data, source);
+  const { kept, dropped } = deep ? { kept: numbered(ctx, data, source), dropped: [] } : limit(ctx, numbered(ctx, data, source));
   const lines = [];
   const done = { count: 0, rejected: 0, known: 0, added: [] };
-  for (const item of kept) recordOne(ctx, item, source, lines, done);
-  if (dropped > 0) lines.push(`dropped ${dropped} findings above the limit of ${LENS_LIMIT} per lens.`);
+  const judge = mayJudge(data, source);
+  for (const item of kept) recordOne(ctx, item, source, lines, done, judge);
+  lines.push(...droppedLines(dropped));
   let faults = [];
   if (started && ROUND_SOURCES.has(source)) {
     const lens = typeof data.lens === 'string' && data.lens !== '' ? data.lens : deep ? 'deep' : source === 'ui' ? 'ui' : 'all';
@@ -344,7 +385,8 @@ function add(ctx, argv) {
   if (done.rejected + faults.length > 0) lines.push('rejected items: send them back to the same reviewer once. Do not repair them yourself.');
   const pass = source === 'attack' ? attackPass(ctx, kept, done) : null;
   if (pass) lines.push(pass.line);
-  lines.push(pass && pass.ok ? 'next: forgectl done' : addNext(ctx, started, done.added));
+  const resend = done.rejected + faults.length > 0 && started && ROUND_SOURCES.has(source);
+  lines.push(pass && pass.ok ? 'next: forgectl done' : resend ? 'next: send the rejected items back, then forgectl review-check add <path> with the repaired answer. The lens counts as reported only then.' : addNext(ctx, started, done.added));
   ctx.out.lines(lines);
   return done.rejected + faults.length > 0 ? 1 : 0;
 }
@@ -366,9 +408,13 @@ function verdict(ctx, argv) {
   let bad = 0;
   const counts = { confirmed: 0, refuted: 0, unclear: 0 };
   const unclear = [];
+  const ids = data.verdicts.map((item) => item && item.id);
+  const all = findings.list(ctx);
   for (const item of data.verdicts) {
     const v = item || {};
     try {
+      if (ids.filter((id) => id === v.id).length > 1) throw Object.assign(new Error(`${v.id}: the file has more than one verdict for it. Give one verdict per finding.`), { code: 'EBADVERDICT' });
+      if (v.verdict === 'refuted' && /[^\s:]+:\d+/.test(String(v.note || ''))) refuteAsked(ctx, all, v.id);
       findings.verdict(ctx, { id: v.id, verdict: v.verdict, proof: v.proof, test: v.test, note: v.note });
       counts[v.verdict] += 1;
       if (v.verdict === 'unclear') unclear.push(v.id);
@@ -383,6 +429,20 @@ function verdict(ctx, argv) {
   lines.push('next: close refuted findings (forgectl review-check close <FD> --rejected "<reason>"); fix confirmed ones with task cards');
   ctx.out.lines(lines);
   return bad > 0 ? 1 : 0;
+}
+
+/**
+ * Throws EBADVERDICT when a blocker or major is refuted without a refute brief that names it.
+ * <remarks>The brief is the event brief.written with "refute" ids, written after the finding was added.</remarks>
+ */
+function refuteAsked(ctx, all, id) {
+  const finding = all.find((item) => item.id === id);
+  if (!finding || finding.severity === 'minor') return;
+  const asked = store.events(ctx, { type: 'brief.written' })
+    .some((event) => event.seq > finding.seq && Array.isArray(event.data.refute) && event.data.refute.includes(id));
+  if (!asked) {
+    throw Object.assign(new Error(`${id}: no refute brief names it. Run forgectl brief reviewer --mode refute --part ${id} and start a fresh forge:reviewer.`), { code: 'EBADVERDICT' });
+  }
 }
 
 function closeOptions(opts) {
@@ -471,6 +531,10 @@ function roundNext(ctx, state) {
   if (state.decision === 'ASK') {
     return `next: stop and ask the user about ${heavy.slice(0, 6).join(' ')}: close each with --accepted <D-nnn> or --deferred <D-nnn>, or one more round: forgectl review-check round --more <D-nnn>`;
   }
+  const unclear = open.filter((item) => !item.end && item.verdict === 'unclear').map((item) => item.id);
+  if (unclear.length > 0) {
+    return `next: stop and ask the user about ${unclear.slice(0, 6).join(' ')} (verdict unclear: the documents do not decide it). Close each with --accepted <D-nnn> or --deferred <D-nnn>, or fix it after the user answered`;
+  }
   if (heavy.length === 0 && state.evidence === 'fresh' && state.next) return `next: the fixes of this round need one more round on the new diff: ${again}`;
   if (heavy.length === 0) return `next: ${verify}, then forgectl review-check round`;
   const waiting = open.filter((item) => item.end === 'fixed');
@@ -478,7 +542,7 @@ function roundNext(ctx, state) {
   if (waiting.length === open.length) {
     const first = waiting[0];
     const more = waiting.length > 1 ? ` (and ${waiting.length - 1} more)` : '';
-    return `next: ${first.id}${more}: test "${String((first.closed && first.closed.test) || '').slice(0, 40)}" was not green in this verify. Wrong name: close again with the exact name or --no-test "<reason>". Red test: fix it, then ${verify}`;
+    return `next: ${first.id}${more}: test "${String((first.closed && first.closed.test) || '').replace(/\s+/g, ' ').trim().slice(0, 200)}" was not green in this verify. Wrong name: close again with the exact name or --no-test "<reason>". Red test: fix it, then ${verify}`;
   }
   return `next: fix ${heavy.slice(0, 6).join(' ')} with a task card (forgectl task start <T>), then ${verify}, then ${again}`;
 }
@@ -500,7 +564,12 @@ function round(ctx, argv) {
   }
   const state = findings.roundState(ctx, { scope: started.data.scope, milestone: started.data.milestone });
   if (state.decision === 'NONE') {
-    throw refusal(1, state.round === 0 ? NO_ROUND : `review-check: round ${state.round} is open, lens ${state.lensesMissing[0]} has not reported.`);
+    if (state.round === 0) throw refusal(1, NO_ROUND);
+    const lens = state.lensesMissing[0];
+    if ((state.lensesRejected || []).includes(lens)) {
+      throw refusal(1, `review-check: round ${state.round} is open, lens ${lens} had rejected items. Send them back to the reviewer, then add the repaired answer.`);
+    }
+    throw refusal(1, `review-check: round ${state.round} is open, lens ${lens} has not reported.`);
   }
   findings.recordRound(ctx, state);
   const what = state.scope === 'milestone' ? `verify of M${state.milestone}` : 'final verify';

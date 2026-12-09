@@ -163,6 +163,30 @@ function extraOpen(ctx, rows, open, given) {
   open.sort((a, b) => a.id - b.id);
 }
 
+const FINAL_WHY = { none: 'reset by a rework or a change', 'other-contract': 'for another approved plan or baseline' };
+
+/**
+ * The state of the final evidence as the gate finish reads it: tree, approved contract and baseline ('none', 'red', 'stale', 'other-contract', 'fresh').
+ * @remarks After the finish approval only the tree is compared: the gate checked the contract, and the run files are gone then.
+ */
+function finalEvidence(ctx, modules, approved) {
+  const report = approved ? null : pick(modules, 'finalreport');
+  if (report && typeof report.finalEvidence === 'function') {
+    const found = tryFact(() => report.finalEvidence(ctx));
+    if (typeof found === 'string') return found;
+  }
+  return store.evidenceState(ctx, { final: true });
+}
+
+/** True when the code tree differs from the tree of the finish approval. */
+function finishMoved(ctx) {
+  const finish = ctx.feature.control.gates.finish;
+  const tree = finish && finish.approved ? finish.approved.tree : null;
+  if (!tree) return false;
+  const now = tryFact(() => ctx.live.tree());
+  return typeof now === 'string' && now !== tree;
+}
+
 function notVerifiedCount(ctx, modules) {
   const notverified = pick(modules, 'notverified');
   if (!notverified) return 0;
@@ -174,8 +198,9 @@ function notVerifiedCount(ctx, modules) {
 }
 
 /**
- * The verdict of the feature: verdict(ctx, { stage, modules, clean }) -> { state, open: [{ id, key, text }], notVerified, total, reports: [{ id, key, text }], proposed }.
- * state: 'not-done' (an item is open or stale), 'ready' (all proven for the current code, gate finish not approved), 'done' (gate finish approved and the final evidence is for the current code).
+ * The verdict of the feature: verdict(ctx, { stage, modules, clean }) -> { state, open: [{ id, key, text }], notVerified, total, proven, reports: [{ id, key, text }], proposed }.
+ * state: 'not-done' (an item is open or stale), 'ready' (no item open for the current code, gate finish not approved), 'done' (gate finish approved for the current code tree and the final evidence is for it).
+ * `total` counts the items of the list plus the open items it cannot see; `proven` counts the proven items of the list.
  * @remarks An item of mode "report" is never open. `clean: false` skips the live leftover check (it may call docker). The model cannot change the result: it is computed from the ledger and the code tree id.
  */
 function verdict(ctx, given) {
@@ -188,25 +213,30 @@ function verdict(ctx, given) {
   const finish = control.gates.finish;
   const approved = control.state === 'done' || Boolean(finish && finish.approved);
   const finalRow = rows.find((row) => row.key === 'fresh-final-run' && row.mode !== 'report');
-  const finalState = store.evidenceState(ctx, { final: true });
+  const finalState = finalEvidence(ctx, given && given.modules, approved);
   if (finalRow && finalState !== 'fresh' && !open.some((row) => row.key === finalRow.key)) {
-    const why = finalState === 'none' ? 'reset by a rework or a change' : finalState;
-    open.push({ id: finalRow.id, key: finalRow.key, text: `the final evidence is ${why}. Run: forgectl verify --final` });
+    open.push({ id: finalRow.id, key: finalRow.key, text: `the final evidence is ${FINAL_WHY[finalState] || finalState}. Run: forgectl verify --final` });
     open.sort((a, b) => a.id - b.id);
   }
   extraOpen(ctx, rows, open, given || {});
+  const moved = approved && finishMoved(ctx);
+  if (moved) open.push({ id: rows.length + 1, key: 'finish-approval', text: 'the code changed after /forge:approve finish. The user types /forge:fix; the fix ends with a new /forge:approve finish' });
   let state = 'not-done';
   if (open.length === 0) state = approved && finalState === 'fresh' ? 'done' : 'ready';
   const finishRow = tryFact(() => ctx.state().gates.find((row) => row.gate === 'finish'));
   const proposed = Boolean(finishRow && finishRow.own === 'proposed');
-  return { state, open, notVerified: notVerifiedCount(ctx, given && given.modules), total: rows.length, reports, proposed };
+  const keys = new Set(rows.map((row) => row.key));
+  const total = rows.length + open.filter((row) => !keys.has(row.key)).length;
+  const proven = rows.filter((row) => row.state === 'proven').length;
+  return { state, open, notVerified: notVerifiedCount(ctx, given && given.modules), total, proven, reports, proposed };
 }
 
 /** The first line of forgectl done. It never says "100%"; the count of "not verified" lines is always in it. */
 function headLine(result) {
   const nv = `${result.notVerified} not verified`;
   if (result.state === 'not-done') return `NOT DONE: ${result.open.length} of ${result.total} items open, ${nv}`;
-  if (result.state === 'ready') return `READY: ${result.total} of ${result.total} items proven for the current code, ${nv}. ${result.proposed ? 'The user decides: /forge:approve finish' : 'Next: forgectl propose finish; then the user types /forge:approve finish'}`;
+  const proven = Number.isInteger(result.proven) ? result.proven : result.total;
+  if (result.state === 'ready') return `READY: ${proven} of ${result.total} items proven for the current code, ${nv}. ${result.proposed ? 'The user decides: /forge:approve finish' : 'Next: forgectl propose finish; then the user types /forge:approve finish'}`;
   return `DONE: the finish gate is approved and the evidence is for the current code, ${nv}`;
 }
 

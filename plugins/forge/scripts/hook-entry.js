@@ -105,6 +105,12 @@ function commandOf(input) {
   return typeof command === 'string' ? command : '';
 }
 
+/** True only for the plain repair call that forge lets through while the registry is damaged. */
+function isRepairCall(command) {
+  const text = command.trim();
+  return /^forgectl doctor(?: --(?:repair|quick|report|json))*$/.test(text) && text.split(' ').includes('--repair');
+}
+
 function isSpecial(command) {
   const text = slashed(command);
   return ['forge', 'typed.js', '.git', '.claude', slashed(pluginRoot)].some((part) => text.includes(part)) || /forge/i.test(command.replace(/["'\\]/g, ''));
@@ -124,7 +130,9 @@ function writeScope(input, cwd, personalDir) {
   const armed = require('./lib/armed');
   const rules = gate.loadRules(pluginRoot);
   if (gate.classOf(input.tool_name, rules) === 'shell') return { event: 'pre-shell' };
-  const targets = gate.targetsOf(input.tool_input, rules).map((target) => gate.followLinks(path.resolve(cwd, slashed(target))));
+  const targets = gate.targetsOf(input.tool_input, rules)
+    .flatMap((target) => gate.targetPaths(target, input.tool_name, cwd, armed.check))
+    .map((target) => gate.followLinks(target));
   const deps = { pluginRoot, personalDir, check: armed.check };
   if (targets.some((target) => gate.isForgePath(target, cwd, deps))) return { protected: true };
   const values = targets.length === 0 ? gate.pathLike(input.tool_input).map((value) => gate.followLinks(gate.absOf(value, cwd))) : [];
@@ -205,7 +213,11 @@ function main() {
     if (live.length === 0 && !special && event !== 'session-start') return quiet();
     run.closed = BLOCKING[event] && (live.length > 0 || forgeCwd);
     const broken = live.find((item) => item.state === 'broken');
-    if (broken) return failed(new Error('the registry cannot be read: ' + broken.error));
+    if (broken) {
+      if (event === 'pre-shell' && !error && isRepairCall(commandOf(input))) return quiet();
+      if (!run.closed) return quiet();
+      return deny(require('./lib/gate').messages['G-REGISTRY']({ message: broken.error }));
+    }
     if (prepError && (live.length > 0 || special)) {
       run.closed = BLOCKING[event];
       return failed(prepError);

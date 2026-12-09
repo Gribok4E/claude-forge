@@ -155,7 +155,7 @@ test('status: a damaged record prints the block, names the damage and exits 1', 
   const r = forgectl(plugin, repo.top, ['status']);
   assert.strictEqual(r.code, 1);
   assert.match(r.lines[1], /^phase: damaged \| code: locked \(record damaged\) \| hooks: alive$/);
-  assert.ok(r.lines.some((line) => /^check: the record of "inv-export" is damaged \(.+\)\. Code stays locked\. Run: forgectl propose adopt inv-export\. Then the user types: \/forge:approve adopt$/.test(line)), r.out);
+  assert.ok(r.lines.some((line) => /^check: the record of "inv-export" is damaged \(.+\)\. Code stays locked\. docs\/inv-export\/spec\.md must exist and be committed\. Then run: forgectl propose adopt inv-export\. Then the user types: \/forge:approve adopt$/.test(line)), r.out);
   assert.strictEqual(r.lines[r.lines.length - 1], 'next (claude): forgectl propose adopt inv-export, then the user types /forge:approve adopt');
 });
 

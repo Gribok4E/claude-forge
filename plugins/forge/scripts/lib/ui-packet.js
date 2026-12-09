@@ -541,6 +541,28 @@ function checkFindings(ctx, round) {
   return result;
 }
 
+/**
+ * What the reviewers of one round left on disk: { round, built, checked, packets, noFile, canary, missed }.
+ * built: the round folder exists; checked: `ui check --findings` wrote findings.json; noFile: packets with no findings file; missed: packets that found 0 seeded defects.
+ */
+function reviewStatus(ctx, round) {
+  const d = dirs(ctx);
+  const roundDir = path.join(d.review, `round-${round}`);
+  const out = { round, built: fs.existsSync(roundDir), checked: false, packets: [], noFile: [], canary: {}, missed: [] };
+  if (!out.built) return out;
+  out.packets = listFiles(roundDir).filter((name) => /^packet-\d+$/.test(name));
+  const reviewed = new Set(listFiles(roundDir).map((name) => /^findings-([a-z]+)-(\d+)(?:-[a-z0-9-]+)?\.txt$/.exec(name))
+    .filter((m) => m && m[1] !== 'refute' && m[1] !== 'rank').map((m) => `packet-${m[2]}`));
+  out.noFile = out.packets.filter((name) => !reviewed.has(name));
+  const data = readJson(path.join(roundDir, 'findings.json'));
+  if (data && typeof data === 'object') {
+    out.checked = true;
+    out.canary = data.canary && typeof data.canary === 'object' ? data.canary : {};
+    out.missed = Object.keys(out.canary).filter((name) => /^0 of [1-9]/.test(String(out.canary[name])) && reviewed.has(name)).sort();
+  }
+  return out;
+}
+
 /** Findings of the newest checked round, each with `open` (not refuted and its cell did not change since): [{ ...finding, open }]. */
 function findings(ctx) {
   const d = dirs(ctx);
@@ -557,7 +579,7 @@ function findings(ctx) {
 // #endregion
 
 module.exports = {
-  build, plant, parseRows, checkFindings, findings,
+  build, plant, parseRows, checkFindings, findings, reviewStatus,
   dep, dirs, readText, readJson, writeJson, writeText, uiState, setUi, cellsOf, cellFile, cellHash, fileHash, screenOf, safeName,
   PLANT_KINDS, TOKEN_CAP, MAX_ROWS,
 };

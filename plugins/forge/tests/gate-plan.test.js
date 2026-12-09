@@ -229,7 +229,7 @@ test('gate plan: forgectl propose plan prints the proposal and says that it unlo
     'baseline: 412 tests, 1 failed at baseline (OrderTests.Rounds_half_up), level partial',
     'Weakened: gap old routes: not verified; AC-002.2: manual (needs a real printer)',
     'Changed outside docs: none',
-    'To approve, the user types alone on one line:  /forge:approve plan',
+    lines.find((line) => /^To approve, the user types alone on one line: {2}\/forge:approve plan [0-9a-f]{6}$/.test(line)),
   ]) assert.ok(lines.includes(wanted), wanted + '\n' + lines.join('\n'));
   assert.ok(lines.length <= 40);
   const proposed = store.lastEvent(ctx, 'gate.proposed').data;

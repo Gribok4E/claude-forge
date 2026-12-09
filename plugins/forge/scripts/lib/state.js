@@ -131,7 +131,9 @@ function documentPhase(control, first, out) {
     out.next = { who: 'user', cmd: '/forge:approve ' + first.name };
   } else if (first.own === 'stale') {
     out.reopened = first.name;
-    out.next = { who: 'user', cmd: '/forge:change <what changed>, or undo the edit' };
+    out.next = control.change && control.change.id
+      ? { who: 'claude', cmd: `forgectl change impact, then forgectl propose ${first.name} (change ${control.change.id} is open)` }
+      : { who: 'user', cmd: '/forge:change <what changed>, or undo the edit' };
   } else if (first.own === 'redo') {
     out.next = { who: 'claude', cmd: 'forgectl propose ' + first.name };
   } else {
@@ -199,7 +201,9 @@ function compute(control, live) {
     milestoneWalk(control, out);
     out.phase = 'done';
     out.evidence = freshness(control.evidence.final, tree);
-    if (out.evidence === 'stale') out.next = { who: 'user', cmd: '/forge:fix' };
+    const finish = control.gates.finish && control.gates.finish.approved;
+    const moved = Boolean(finish && finish.tree) && tree !== null && finish.tree !== tree;
+    if (out.evidence === 'stale' || moved) out.next = { who: 'user', cmd: '/forge:fix' };
     else if (out.evidence === 'none' && !control.pr && control.extra && control.extra.adopted === true) out.next = { who: 'claude', cmd: 'no final evidence on this machine: forgectl verify --final' };
     else if (!control.pr && control.counters && control.counters.reopens > 0) {
       out.next = { who: 'claude', cmd: 'commit verify.md, then forgectl pr --update and forgectl pr --body' };

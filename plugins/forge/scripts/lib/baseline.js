@@ -56,14 +56,15 @@ function verifyHash(verifyBlockText) {
 
 /**
  * Is the baseline good for this verify block: { ok, reason }.
- * Not ok: no record, the base commit differs from the control record, or the verify block changed after the run.
+ * Not ok: no record, the base commit of the control record differs from the one the run started from, or the verify block changed after the run.
+ * @remarks After a sync, baseSha of the record is the new merge base and intakeSha keeps control.base.sha.
  */
 function isFresh(ctx, verifyBlockText) {
   const control = needFeature(ctx).control;
   const record = read(ctx);
   const base = control.base && control.base.sha;
   if (!record) return { ok: false, reason: 'no baseline is recorded' };
-  if (!base || record.baseSha !== base) return { ok: false, reason: 'the base commit changed after the baseline run' };
+  if (!base || (record.intakeSha || record.baseSha) !== base) return { ok: false, reason: 'the base commit changed after the baseline run' };
   if (record.kind !== 'empty' && record.verifyHash !== verifyHash(verifyBlockText)) return { ok: false, reason: 'the verify block changed after the baseline run' };
   return { ok: true, reason: null };
 }
@@ -115,24 +116,25 @@ function flakyOf(first, second) {
   return out.sort();
 }
 
-function redReason(input, total, failed) {
+function redReason(input, total, failed, flaky) {
   const exits = Array.isArray(input.exits) ? input.exits : [];
   if (Array.isArray(input.mutates) && input.mutates.length > 0) return 'command changes tracked files: use its check form';
   const crash = exits.find((code) => code !== 0 && code !== 124);
+  if (total === 0 && crash === 127) return 'the command was not found (exit 127) and no tests ran';
   if (total === 0 && crash !== undefined) return `the command crashed (exit ${crash}) and no tests ran`;
   const files = Array.isArray(input.files) ? input.files : [];
   const runs = Array.isArray(input.runs) ? input.runs.filter(Boolean) : [];
   const empty = runs.length > 0 && runs.every((run) => !(Number(run.total) > 0)) && files.length === runs.length && files.every((n) => n > 0);
   if (total === 0 && empty && exits.length > 0 && exits.every((code) => code === 0)) return null;
   if (total === 0) return 'no tests ran';
-  if (exits.some((code) => code !== 0) && failed.length === 0) return 'command failed without a test result';
+  if (exits.some((code) => code !== 0) && failed.length + flaky.length === 0) return 'command failed without a test result';
   return null;
 }
 
 /**
  * The verdict of a baseline run from its parts (no file is read):
  * judge({ runs: [result, result], exits: [code], mutates: [paths], cannotRun: [names], files: [result files per run] })
- * -> { status: 'ok'|'red', reason, runs, total, passed, failed, skipped, flaky, mutates, level, cannotRun }.
+ * -> { status: 'ok'|'red', reason, runs, total, passed, failed, skipped, flaky, seen, mutates, level, cannotRun }. seen: the names of all tests that ran.
  * Failed and skipped tests are the known state: they do not make the baseline red.
  * Zero tests with exit 0 and a result file in every run is a known empty state (a repo with no tests yet), not red.
  */
@@ -144,7 +146,8 @@ function judge(input) {
   const skipped = [...new Set(runs.flatMap((run) => namesOf(run, 'skipped')))].filter((name) => !flaky.includes(name)).sort();
   const total = runs.length === 0 ? 0 : Math.min(...runs.map((run) => Number(run.total) || 0));
   const cannotRun = Array.isArray(input.cannotRun) ? input.cannotRun : [];
-  const reason = redReason(input, total, failed);
+  const seen = [...new Set(runs.flatMap((run) => [...outcomes(run).keys()]))].sort();
+  const reason = redReason(input, total, failed, flaky);
   return {
     status: reason ? 'red' : 'ok',
     reason,
@@ -154,10 +157,39 @@ function judge(input) {
     failed,
     skipped,
     flaky,
+    seen,
     mutates: Array.isArray(input.mutates) ? input.mutates.slice().sort() : [],
     level: cannotRun.length > 0 ? 'partial' : 'full',
     cannotRun,
   };
+}
+
+/**
+ * Keep a new record inside the known lists of the record that stood at gate approval: { record, dropped }.
+ * old: the stored record; its approvedRef, when present, is the reference, else the record itself.
+ * A name stays in failed, skipped or flaky only when it was failed, skipped or flaky in the reference, or did not run there (it came with a newer base).
+ * @remarks A reference without "seen" lets no new name in. The dropped names are stored as notExcused, so verify keeps them red.
+ * The new record keeps the reference as approvedRef, so a later run cannot widen the lists either.
+ */
+function clamp(record, old) {
+  const reference = old && (old.approvedRef || old);
+  if (!reference || reference.kind !== 'run' || reference.status !== 'ok') return { record, dropped: [] };
+  const known = new Set([...(reference.failed || []), ...(reference.skipped || []), ...(reference.flaky || [])]);
+  const seen = Array.isArray(reference.seen) ? new Set(reference.seen) : null;
+  const allowed = (name) => known.has(name) || (seen !== null && !seen.has(name));
+  const dropped = new Set();
+  const keep = (list) => (list || []).filter((name) => {
+    if (allowed(name)) return true;
+    dropped.add(name);
+    return false;
+  });
+  const out = Object.assign({}, record, { failed: keep(record.failed), skipped: keep(record.skipped), flaky: keep(record.flaky) });
+  out.notExcused = [...dropped].sort();
+  out.approvedRef = {
+    kind: reference.kind, status: reference.status, failed: reference.failed || [], skipped: reference.skipped || [], flaky: reference.flaky || [],
+    seen: Array.isArray(reference.seen) ? reference.seen : null,
+  };
+  return { record: out, dropped: out.notExcused };
 }
 
 /** The record of a new product with nothing to run. */
@@ -184,4 +216,4 @@ function eventData(record) {
 
 // #endregion
 
-module.exports = { VERSION, LEVELS, file, jobFile, read, write, verifyHash, isFresh, testName, outside, flakyOf, judge, emptyRecord, eventData };
+module.exports = { VERSION, LEVELS, file, jobFile, read, write, verifyHash, isFresh, testName, outside, flakyOf, judge, clamp, emptyRecord, eventData };

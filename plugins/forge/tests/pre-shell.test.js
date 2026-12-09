@@ -512,8 +512,11 @@ test('just-in-time lessons: with self-approval the lesson rides in the allow obj
 test('roles: a subagent runs only the forgectl commands of its role', () => {
   const s = samples();
   const as = (role) => ({ agent_id: 'a-9', agent_type: 'forge:' + role });
-  denied(hook(s.role.reviewerBad, as('reviewer')), 'forge: role reviewer may not run "forgectl verify". Allowed: review-check, trace, note, status, guide.', 'reviewer');
-  silent(hook(s.role.reviewerOk, as('reviewer')), 'reviewer, allowed');
+  denied(hook(s.role.reviewerBad, as('reviewer')), 'forge: role reviewer may not run "forgectl verify". Allowed: trace, note, status, guide.', 'reviewer');
+  silent(hook('forgectl trace', as('reviewer')), 'reviewer, allowed');
+  for (const sub of ['verdict v1.json', 'close FD-001 --rejected "not real"', 'add f1.json', 'round --more D-001', 'list']) {
+    denied(hook('forgectl review-check ' + sub, as('reviewer')), 'forge: role reviewer may not run "forgectl review-check".', 'BK-052 reviewer review-check ' + sub);
+  }
   denied(hook(s.role.builderNoTask, as('builder')), 'forge: role builder may not run "forgectl verify". Allowed: task, verify --task, incident,', 'builder without --task');
   silent(hook(s.role.builderTask, as('builder')), 'builder with --task');
   denied(hook(s.role.second, as('builder')), 'forge: role builder may not run "forgectl propose".', 'second call');

@@ -43,14 +43,53 @@ function clearOld(top, dir) {
   if (old || fs.existsSync(dir)) removeDir(top, dir, Boolean(old));
 }
 
+function submodulePaths(dir) {
+  if (!fs.existsSync(path.join(dir, '.gitmodules'))) return [];
+  const r = git.git(dir, ['config', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$']);
+  const out = [];
+  for (const line of r.code === 0 ? r.stdout.split(/\r?\n/) : []) {
+    const m = /^submodule\.(.+)\.path (.+)$/.exec(line.trim());
+    if (m) out.push({ name: m[1], path: m[2] });
+  }
+  return out;
+}
+
 /**
- * Make a detached checkout of commit in dir with a shared clone: { code, stderr }.
+ * Check out the submodules of dir from the checked-out submodules of source, with the file protocol only: { code, stderr }.
+ * A submodule that source does not hold keeps the URL of .gitmodules. A URL that is not a local path then fails, as forge never uses the network.
+ */
+function submodules(source, dir, depth) {
+  const list = submodulePaths(dir);
+  if (list.length === 0 || depth > 8) return { code: 0, stderr: '' };
+  for (const item of list) {
+    const local = path.join(source, ...item.path.split('/'));
+    if (fs.existsSync(path.join(local, '.git'))) git.git(dir, ['config', `submodule.${item.name}.url`, local]);
+  }
+  const names = list.map((item) => item.path);
+  const r = git.git(dir, ['-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--quiet', '--', ...names], {
+    timeoutMs: GIT_TIMEOUT_MS, env: { GIT_ALLOW_PROTOCOL: 'file' },
+  });
+  if (r.code !== 0) {
+    const why = String(r.stderr || '').trim().split(/\r?\n/).pop() || `exit ${r.code}`;
+    return { code: r.code || 1, stderr: `the clean clone has no submodules: ${names.join(', ')}: ${why}` };
+  }
+  for (const item of list) {
+    const nested = submodules(path.join(source, ...item.path.split('/')), path.join(dir, ...item.path.split('/')), depth + 1);
+    if (nested.code !== 0) return nested;
+  }
+  return { code: 0, stderr: '' };
+}
+
+/**
+ * Make a detached checkout of commit in dir with a shared clone: { code, stderr }. Submodules are checked out too.
  * <remarks>It writes nothing under the .git folder of top, so it works when the sandbox denies .git/worktrees.</remarks>
  */
 function cloneAt(top, dir, commit) {
   const cloned = git.localClone(top, dir, { shared: true, timeoutMs: GIT_TIMEOUT_MS });
   if (cloned.code !== 0) return cloned;
-  return git.git(dir, ['-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--detach', commit], { timeoutMs: GIT_TIMEOUT_MS });
+  const checked = git.git(dir, ['-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--detach', commit], { timeoutMs: GIT_TIMEOUT_MS });
+  if (checked.code !== 0) return checked;
+  return submodules(top, dir, 0);
 }
 
 /**

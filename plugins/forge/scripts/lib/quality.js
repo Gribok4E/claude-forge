@@ -76,6 +76,7 @@ function parseProfile(designText) {
     if (header === null) {
       header = cells.map((cell) => cell.toLowerCase());
       for (const name of COLUMNS) if (!header.includes(name)) errors.push({ line: item.line, msg: `the table "Quality profile" has no column "${name}"` });
+      for (const name of header) if (!COLUMNS.includes(name)) errors.push({ line: item.line, msg: `the table "Quality profile" has the unknown column "${name}". Columns: ${COLUMNS.join(', ')}` });
       continue;
     }
     if (cells.every((cell) => /^:?-+:?$/.test(cell))) continue;

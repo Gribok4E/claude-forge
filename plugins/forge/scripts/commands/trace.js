@@ -190,8 +190,14 @@ function readResults(ctx, files) {
   return results.mergeResults(list);
 }
 
-function record(ctx, ok, missing) {
-  ctx.append('trace.run', { ok, tree: ctx.live.tree(), upTo: 'all', missing: missing.slice(0, MISSING_MAX) });
+/**
+ * Append trace.run.
+ * @remarks With --results the files come from the command line, not from a verify run: the record has source 'manual', and the done list never takes it as proof.
+ */
+function record(ctx, ok, missing, source) {
+  const data = { ok, tree: ctx.live.tree(), upTo: 'all', missing: missing.slice(0, MISSING_MAX) };
+  if (source) data.source = source;
+  ctx.append('trace.run', data);
 }
 
 function evidenceLib(ctx) {
@@ -236,7 +242,7 @@ function runTests(ctx, args) {
   for (const id of joined.failed) ctx.out.line(`${id}: a test with this ID failed`);
   for (const id of joined.missing) ctx.out.line(`${id}: no passed test holds this ID (name forms: ${tracelib.idPatterns(id).join(', ')})`);
   if (joined.matchedTests === 0) ctx.out.line('No test name holds one of the IDs. Zero matched tests is never green.');
-  record(ctx, ok, bad);
+  record(ctx, ok, bad, 'manual');
   return ok ? 0 : 1;
 }
 

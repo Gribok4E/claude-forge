@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const proc = require('./proc');
+const treeid = require('./treeid');
 
 const DEFAULT_TIMEOUT_MS = 20 * 60 * 1000;
 const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
@@ -10,6 +11,9 @@ const MAX_DEPTH = 12;
 const SKIP_DIRS = new Set(['.git', 'node_modules']);
 const LAUNCHER = /^dev(\.(cmd|bat|sh|ps1))?$/i;
 const FORMAT_BY_EXT = { '.trx': 'trx', '.xml': 'junit' };
+const FUTURE_SLACK_MS = 2000;
+const MAX_SNAPSHOTS = 32;
+const snapshots = new Map();
 
 // #region Run
 
@@ -54,7 +58,8 @@ function makeResultFolders(contract, cwd) {
 
 /**
  * Run one verify line without a shell: runLine(argv, { cwd, env, resultsDir, logFile, scope, task, timeoutMs, contract })
- * -> { exit, signal, timedOut, seconds, startedMs, error }. With contract, the start folders of its "results" globs are made first. Never throws. exit 124 = timeout, 127 = could not start.
+ * -> { exit, signal, timedOut, seconds, startedMs, endedMs, error }. With contract, the start folders of its "results" globs are made first. Never throws. exit 124 = timeout, 127 = could not start.
+ * @remarks With contract, it also notes the result files that exist before the line starts. collectResults never counts them while they stay unchanged.
  */
 async function runLine(argv, options) {
   const opts = options || {};
@@ -65,6 +70,7 @@ async function runLine(argv, options) {
     const timeoutMs = opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS;
     if (opts.resultsDir) fs.mkdirSync(opts.resultsDir, { recursive: true });
     makeResultFolders(opts.contract, cwd);
+    if (opts.contract) remember(cwd, startedMs, snapshotResults(opts.contract, { cwd, resultsDir: opts.resultsDir }));
     if (opts.logFile) {
       fs.mkdirSync(path.dirname(opts.logFile), { recursive: true });
       fs.appendFileSync(opts.logFile, `$ ${argv.join(' ')}\n`);
@@ -74,7 +80,7 @@ async function runLine(argv, options) {
     });
     const error = errorOf(r, timeoutMs);
     if (opts.logFile) fs.appendFileSync(opts.logFile, `\n[exit ${r.code}${error ? ': ' + error : ''}]\n`);
-    return { exit: r.code, signal: r.signal, timedOut: r.timedOut, seconds: Math.round(r.durationMs / 100) / 10, startedMs, error };
+    return { exit: r.code, signal: r.signal, timedOut: r.timedOut, seconds: Math.round(r.durationMs / 100) / 10, startedMs, endedMs: Date.now(), error };
   } catch (err) {
     return notStarted(startedMs, err.message);
   }
@@ -123,6 +129,15 @@ function staticPrefix(glob) {
   return fixed;
 }
 
+function skipDir(dir, rel) {
+  if (treeid.ALWAYS_EXCLUDED.includes(rel)) return true;
+  try {
+    return fs.existsSync(path.join(dir, '.git'));
+  } catch (err) {
+    return true;
+  }
+}
+
 function walk(root, relPrefix, depth, state, out) {
   if (depth > MAX_DEPTH || state.seen > MAX_WALK) return;
   let entries = [];
@@ -135,7 +150,8 @@ function walk(root, relPrefix, depth, state, out) {
     state.seen += 1;
     const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
-      if (!SKIP_DIRS.has(entry.name)) walk(path.join(root, entry.name), rel, depth + 1, state, out);
+      const dir = path.join(root, entry.name);
+      if (!SKIP_DIRS.has(entry.name) && !skipDir(dir, rel)) walk(dir, rel, depth + 1, state, out);
     } else if (entry.isFile()) {
       out.push(rel);
     }
@@ -156,10 +172,34 @@ function parseResultsLine(line) {
   return { glob, format: m[2] };
 }
 
-function writtenSince(file, sinceMs) {
+function stamp(stat) {
+  return `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+}
+
+function remember(cwd, startedMs, snapshot) {
+  snapshots.set(`${path.resolve(cwd)}\0${startedMs}`, snapshot);
+  while (snapshots.size > MAX_SNAPSHOTS) snapshots.delete(snapshots.keys().next().value);
+}
+
+function recalled(cwd, sinceMs) {
+  return cwd ? snapshots.get(`${path.resolve(cwd)}\0${sinceMs}`) || null : null;
+}
+
+/**
+ * True when the line wrote the file: changed since the snapshot before the line, and the time is inside the run.
+ * @remarks Without a snapshot the lower bound is exact (no rounding), so a file written just before the run never counts.
+ */
+function writtenSince(file, opts) {
   try {
     const stat = fs.statSync(file);
-    return stat.isFile() && stat.mtimeMs >= Math.floor((sinceMs || 0) / 1000) * 1000;
+    if (!stat.isFile()) return false;
+    const since = opts.sinceMs || 0;
+    const until = (opts.untilMs || Date.now()) + FUTURE_SLACK_MS;
+    if (stat.mtimeMs > until) return false;
+    const before = opts.before;
+    if (!before) return stat.mtimeMs >= since;
+    if (before.get(real(file)) === stamp(stat)) return false;
+    return stat.mtimeMs >= Math.floor(since / 1000) * 1000;
   } catch (err) {
     return false;
   }
@@ -173,19 +213,8 @@ function real(file) {
   }
 }
 
-/**
- * Result files of one line: collectResults(contract, { cwd, resultsDir, sinceMs }) -> [{ path, format }].
- * A file counts when it matches a "results" glob of the contract (under cwd) or lies in resultsDir (.trx, .xml), and was written after sinceMs.
- */
-function collectResults(contract, options) {
-  const opts = options || {};
+function matchingFiles(contract, opts, add) {
   const verify = (contract && contract.verify) || contract || {};
-  const found = new Map();
-  const add = (file, format) => {
-    if (!writtenSince(file, opts.sinceMs)) return;
-    const key = real(file);
-    if (!found.has(key)) found.set(key, { path: file, format });
-  };
   if (opts.resultsDir) {
     for (const rel of filesUnder(opts.resultsDir, '')) {
       const format = FORMAT_BY_EXT[path.extname(rel).toLowerCase()];
@@ -201,6 +230,37 @@ function collectResults(contract, options) {
       if (test.test(rel)) add(path.join(opts.cwd, ...rel.split('/')), rule.format);
     }
   }
+}
+
+/** The result files that exist now, as a Map of real path -> stamp: snapshotResults(contract, { cwd, resultsDir }). */
+function snapshotResults(contract, options) {
+  const opts = options || {};
+  const out = new Map();
+  matchingFiles(contract, opts, (file) => {
+    try {
+      out.set(real(file), stamp(fs.statSync(file)));
+    } catch (err) {
+      out.set(real(file), null);
+    }
+  });
+  return out;
+}
+
+/**
+ * Result files of one line: collectResults(contract, { cwd, resultsDir, sinceMs, untilMs, before }) -> [{ path, format }].
+ * A file counts when it matches a "results" glob of the contract (under cwd) or lies in resultsDir (.trx, .xml), and the line wrote it.
+ * before: the snapshot of snapshotResults; when it is not given, the one runLine took for the same cwd and sinceMs is used.
+ * @remarks Nested git checkouts (agent worktrees) and .claude/worktrees are never searched: their results belong to other code.
+ */
+function collectResults(contract, options) {
+  const opts = options || {};
+  const check = Object.assign({}, opts, { before: opts.before || recalled(opts.cwd, opts.sinceMs) });
+  const found = new Map();
+  matchingFiles(contract, opts, (file, format) => {
+    if (!writtenSince(file, check)) return;
+    const key = real(file);
+    if (!found.has(key)) found.set(key, { path: file, format });
+  });
   return [...found.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
@@ -236,4 +296,4 @@ function ignoreResults(repo, verify) {
 
 // #endregion
 
-module.exports = { runLine, makeResultFolders, verbOf, collectResults, globToRegExp, ignoreResults, DEFAULT_TIMEOUT_MS };
+module.exports = { runLine, makeResultFolders, verbOf, collectResults, snapshotResults, globToRegExp, ignoreResults, DEFAULT_TIMEOUT_MS };

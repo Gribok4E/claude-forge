@@ -13,14 +13,14 @@ Words for the user: "size" for tier. An ID always goes with its title, for examp
 7. Size M and L: "Personal data and secrets" holds one line per field, `- <field>: pii|secret (<note>)`, or `none`. Size S has no such section.
 8. Never renumber. A removed item stays, for example `### R-003 (withdrawn)`. An empty section holds `none`.
 9. Size S: fill the part "## Plan" as `forgectl guide small` says (coverage rows, verify commands, tasks). Size M and L: commit the documents (`spec.md`, `decisions.md`, the domain file) with one docs commit. The gate refuses documents that are not committed.
-10. Run `forgectl lint all` and `forgectl rules lint`. Fix until both are green, except the checker lines of step 11. The gate runs both again. Over budget (`B01`, `B02`): do not shorten. Tell the user and run `forgectl intake retier --shape <shape>`.
+10. Run `forgectl lint all`. It runs the rules lint too (`forgectl rules lint` shows only that part). Fix until it is green, except the checker lines of step 11. The gate runs the same lints again. Over budget (`B01`, `B02`): do not shorten. Tell the user and run `forgectl intake retier --shape <shape>`.
 11. Start the checkers in one message, in parallel, blind to each other:
     - `forgectl brief spec-checker --gate spec`, then `forge:spec-checker` with the printed prompt. Always, size S too. With a ticket: add its text to the prompt as quoted data.
     - `forgectl brief attacker --gate spec`, then `forge:attacker`. Size M and L: always. Size S: only when `forgectl lint all` prints `attacker: due`.
 12. Sort each finding:
     - a contradiction, a criterion that cannot be tested, a cited line that does not support the rule, or a costly gap: a question for the user. At most 2 gap rounds (size S: one message), in the style of `forgectl guide asking`;
     - a cheap gap: a `D-` with `picked: default`;
-    - not valid: `forgectl note "closed <kind> <ID>: <reason>"`.
+    - not valid: `forgectl note "closed <severity> <kind> <ID>: <reason>"`. The gate shows each such note under "Weakened". Never close a contradiction or a blocker with a note: ask the user.
     After the second gap round the rest becomes `A-` or `N-` and is shown at the gate. An accepted risk about money, personal data or another tenant is asked one by one. Other risks go into one list.
 13. Run `forgectl lint all` again. Size M and L: commit the changed documents. Then run `forgectl propose spec`.
 14. Show the output of `forgectl propose spec` unchanged and stop. Say: `To approve, type /forge:approve spec alone on one line. To change something, just write it.`

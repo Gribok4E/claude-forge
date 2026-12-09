@@ -451,7 +451,7 @@ test('card modules: resume lines only for a bound session, 3 per module, inside 
 
 test('nextLines: a done feature asks for the guide fix; tier S gets no small guide there', () => {
   const { ctx } = inBuild({ tier: 'S' });
-  approveFixture(ctx, 'finish', {}, { tree: 't' });
+  approveFixture(ctx, 'finish', {}, { tree: ctx.live.tree() });
   const after = card.nextLines(ctx);
   assert.strictEqual(after[2], 'next (claude): commit verify.md, then forgectl pr and forgectl pr --body');
   assert.deepStrictEqual(after.slice(3), ['Show the push command and the pull request text, each in one code block. Do not type the push command into the shell. Then stop.', 'The full step: forgectl guide finish, step 13.']);

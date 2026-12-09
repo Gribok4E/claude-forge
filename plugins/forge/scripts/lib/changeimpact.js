@@ -13,6 +13,7 @@ const VERSION = 1;
 const ID_FORM = /^D-\d{3}$/;
 const REVERTABLE = ['spec.md', 'design.md', 'plan.md'];
 const COVERED = /^(AC|AB|S|FL)-/;
+const NEW_WORK = /^(AC|AB|S|FL|T)-/;
 const MAX_TEXT = 1000;
 
 function fail(code, message) {
@@ -260,7 +261,8 @@ function rebuildList(tasks, milestones) {
 
 /**
  * The impact of the edits made after the approvals (it writes nothing):
- * { docs, gates, changed, added, removed, editorial, cards, tasks: [{ id, state, stale }], uncovered, frozenTests, milestones, rebuild }.
+ * { docs, gates, changed, added, removed, editorial, cards, tasks: [{ id, state, stale }], uncovered, contract, frozenTests, milestones, rebuild }.
+ * @remarks `contract` is true when the contract part of plan.md changed. An added ID without a coverage row puts gate plan in `gates`.
  */
 function compute(ctx) {
   const control = needFeature(ctx).control;
@@ -284,28 +286,43 @@ function compute(ctx) {
   const tasks = taskRows(ctx, text, hit, affected.length > 0);
   const covered = plandoc.coverage(text, [], { tier: control.tier === 'S' ? 'S' : 'M', known: [] }).map;
   const milestones = control.tier === 'S' ? [] : milestonesHit(text, hit, tasks);
+  const uncovered = uniq(ids.added).filter((id) => COVERED.test(id) && !covered[id]);
+  const needsPlan = (gate) => gate === 'plan' && uncovered.length > 0;
   return {
     docs: uniq(docs.map((doc) => shortName(ctx, doc.rel))),
-    gates: state.gatesFor(control).filter((gate) => docs.some((doc) => doc.gate === gate)),
+    gates: state.gatesFor(control).filter((gate) => docs.some((doc) => doc.gate === gate) || needsPlan(gate)),
     changed: uniq(ids.changed),
     added: uniq(ids.added),
     removed: uniq(ids.removed),
     editorial,
     cards: uniq(cards),
     tasks: tasks.map((task) => ({ id: task.id, state: task.state, stale: task.stale })),
-    uncovered: uniq(ids.added).filter((id) => COVERED.test(id) && !covered[id]),
+    uncovered,
+    contract: docs.some((doc) => doc.part === 'contract'),
     frozenTests: frozenTests(ctx, tasks, hit),
     milestones,
     rebuild: rebuildList(tasks, milestones),
   };
 }
 
+/**
+ * The evidence that the impact makes out of date: { tasks, milestones, final }.
+ * @remarks The final evidence is also out of date when the change adds a proven ID or a task, or edits the contract part of plan.md:
+ * the final run did not test them.
+ */
 function staleScope(ctx, impact) {
   const evidence = ctx.feature.control.evidence;
   const tasks = impact.tasks.filter((task) => evidence.task[task.id]).map((task) => task.id);
   const milestones = impact.milestones.map(milestoneNumber).filter((n) => n !== null && evidence.milestone[String(n)]);
-  const final = Boolean(evidence.final) && (impact.tasks.length > 0 || impact.milestones.length > 0);
+  const grows = impact.added.some((id) => NEW_WORK.test(id)) || Boolean(impact.contract);
+  const final = Boolean(evidence.final) && (impact.tasks.length > 0 || impact.milestones.length > 0 || grows);
   return { tasks, milestones, final };
+}
+
+/** The affected tasks that are red with a frozen test: their red run is older than the change, so the test must be reopened. */
+function redScope(ctx, impact) {
+  const tasks = ctx.feature.control.tasks || {};
+  return impact.tasks.filter((task) => tasks[task.id] && tasks[task.id].state === 'red' && Object.keys(tasks[task.id].tests || {}).length > 0).map((task) => task.id);
 }
 
 function close(ctx, record, reason) {
@@ -322,6 +339,7 @@ function assess(ctx) {
   if (!record || record.state !== 'open') throw fail('ECHANGE_NONE', 'No change is open. The user starts one with /forge:change <text>.');
   const impact = compute(ctx);
   const staled = staleScope(ctx, impact);
+  const red = redScope(ctx, impact);
   if (impact.docs.length === 0) {
     return { change: close(ctx, Object.assign({}, record, { impact, docHashes: docHashes(ctx), computedAt: ctx.now().toISOString() }), 'empty'), impact, empty: true, staled };
   }
@@ -332,7 +350,7 @@ function assess(ctx) {
   }
   ctx.append('change.assessed', {
     id: record.id, gates: impact.gates, changed: impact.changed, added: impact.added, removed: impact.removed,
-    staleTasks: staled.tasks, staleMilestones: staled.milestones.map((n) => 'M' + n),
+    staleTasks: staled.tasks, staleMilestones: staled.milestones.map((n) => 'M' + n), redTasks: red,
   });
   if (typeof ctx.reload === 'function') ctx.reload();
   const next = Object.assign({}, record, { impact, docHashes: docHashes(ctx), computedAt: ctx.now().toISOString() });
@@ -375,6 +393,7 @@ function typedText(ctx, row) {
 /**
  * Open a change for a decision row that the user asked for: the stored record.
  * Throws ECHANGE_ID, ECHANGE_NOTHING, ECHANGE_OPEN, ECHANGE_ROW.
+ * @remarks A done feature is reopened first (feature.reopened): code locks again and the change ends with a new /forge:approve finish.
  */
 function open(ctx, id) {
   needFeature(ctx);
@@ -388,19 +407,30 @@ function open(ctx, id) {
   }
   const gates = approvedGates(ctx);
   const text = typedText(ctx, row);
+  if (needFeature(ctx).control.state === 'done') require('./store').setState(ctx, 'reopened', { reason: 'change ' + id });
   ctx.append('change.requested', { text, id, approved: gates });
   if (typeof ctx.reload === 'function') ctx.reload();
   return save(ctx, { v: VERSION, id, state: 'open', text, openedAt: ctx.now().toISOString(), approvedAtOpen: gates, docHashes: null, computedAt: null, impact: null });
 }
 
+/** The added IDs of the impact run that still have no coverage row in plan.md (tier M and L). */
+function stillUncovered(ctx, record) {
+  const list = (record.impact && Array.isArray(record.impact.uncovered)) ? record.impact.uncovered : [];
+  if (list.length === 0 || ctx.feature.control.tier === 'S' || !state.gatesFor(ctx.feature.control).includes('plan')) return [];
+  const covered = plandoc.coverage(planText(ctx), [], { tier: 'M', known: [] }).map;
+  return list.filter((id) => !covered[id]);
+}
+
 /**
  * The state of the change: { change, open, waiting: [{ gate, own }], fresh, closedNow }.
+ * @remarks An added ID without a coverage row keeps gate plan in `waiting` (own 'uncovered') until the row is in plan.md.
  * An open change is closed here, once, when its impact run is fresh and every approved document gate holds its approved text again.
  */
 function status(ctx) {
   const record = current(ctx);
   const waiting = ctx && ctx.feature ? gateStates(ctx).filter((item) => item.own !== 'approved') : [];
   if (!record || record.state !== 'open') return { change: record, open: false, waiting, fresh: { ok: true, msg: null }, closedNow: false };
+  if (stillUncovered(ctx, record).length > 0 && !waiting.some((item) => item.gate === 'plan')) waiting.push({ gate: 'plan', own: 'uncovered' });
   const fresh = isFresh(ctx);
   if (!record.computedAt || !fresh.ok || waiting.length > 0) return { change: record, open: true, waiting, fresh, closedNow: false };
   return { change: close(ctx, record, 'approved'), open: false, waiting, fresh, closedNow: true };
@@ -411,6 +441,16 @@ function revertTarget(ctx, name) {
   const base = String(name || '').replace(/\\/g, '/').split('/').pop();
   if (!REVERTABLE.includes(base)) throw fail('ECHANGE_FILE', 'Only spec.md, design.md and plan.md can be reverted.');
   return { base, rel: `${feature.docsRel}/${base}` };
+}
+
+/**
+ * The line index of the tasks marker of a plan text, or -1.
+ * @remarks A marker line with extra spaces counts too: revert writes the exact marker back and keeps the cards below it.
+ */
+function markerAt(text) {
+  const lines = text.split(/\r?\n/);
+  const exact = lines.indexOf(plandoc.MARKER);
+  return exact !== -1 ? exact : lines.findIndex((line) => line.trim() === plandoc.MARKER);
 }
 
 /**
@@ -425,12 +465,12 @@ function revert(ctx, name) {
   let text = found.text;
   let part = 'whole';
   const now = readOrNull(target);
-  if (base === 'plan.md' && found.gate === 'plan' && now !== null && plandoc.split(now).markers > 0) {
+  const at = base === 'plan.md' && found.gate === 'plan' && now !== null ? markerAt(now) : -1;
+  if (at !== -1) {
     const eol = /\r\n/.test(now) ? '\r\n' : '\n';
     const lines = now.split(/\r?\n/);
-    const at = lines.indexOf(plandoc.MARKER);
     const kept = plandoc.split(found.text).contract.replace(/\r?\n$/, '').split(/\r?\n/);
-    text = kept.concat(lines.slice(at)).join(eol);
+    text = kept.concat([plandoc.MARKER], lines.slice(at + 1)).join(eol);
     part = 'contract';
   }
   fs.mkdirSync(path.dirname(target), { recursive: true });

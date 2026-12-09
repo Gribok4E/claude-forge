@@ -37,7 +37,7 @@ function setup(options) {
     const text = opts[name].endsWith('.md') ? doc(opts[name]) : opts[name];
     repo.write(`docs/feat/${name}.md`, text);
     if (!opts.approve) continue;
-    approveFixture(ctx, name, {});
+    approveFixture(ctx, name, [`docs/feat/${name}.md`]);
     const file = path.join(ctx.feature.paths.approved, name, 'docs', 'feat', `${name}.md`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);

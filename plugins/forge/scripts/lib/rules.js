@@ -381,8 +381,7 @@ function reachProblems(block, states, rows, err, warn) {
   for (const state of states) {
     if (!reach.has(state.name)) err(block.line, `state "${state.name}" cannot be reached`);
     const exits = rows.filter((row) => row.from === state.name && row.to !== 'REJECT' && row.to !== state.name).length;
-    const outgoing = rows.filter((row) => row.from === state.name && row.to !== 'REJECT').length;
-    if (state.mark === 'final' && outgoing > 0) err(block.line, `final state "${state.name}" has an outgoing row`);
+    if (state.mark === 'final' && exits > 0) err(block.line, `final state "${state.name}" has an outgoing row`);
     if (state.mark !== 'final' && exits === 0) warn(block.line, `state "${state.name}" is a dead end; mark it (final)`);
   }
 }

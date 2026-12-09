@@ -274,7 +274,7 @@ function weakenedLines(ctx, n, record) {
     faults = [];
   }
   for (const f of faults) out.push(`planted fault ${f.id} survived in ${f.file || '-'}: ${f.reason ? cut(f.reason, 90) : 'no reason yet (forgectl diffcheck reason ' + f.id + ' <why>)'}`);
-  return out.concat(parts.qualityOff(ctx), parts.acceptedTargets(ctx));
+  return out.concat(require('./plan').cardWeakened(ctx), parts.qualityOff(ctx), parts.acceptedTargets(ctx));
 }
 
 /** The task ids the plan still holds: cards whose title does not start with "(withdrawn)". Null when plan.md cannot be read or has no cards. */

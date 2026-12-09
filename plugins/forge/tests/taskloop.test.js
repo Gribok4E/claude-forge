@@ -103,9 +103,10 @@ test('fold: states, frozen entries, the failure count, retry, reopen and stale',
   const green = events.concat([e('task.green', { task: 'T-001', verdict: 'pass', ok: true, tree: 't1', run: 'r-0002' })]);
   st = taskloop.fold(green);
   assert.strictEqual(st.tasks['T-001'].state, 'green');
-  assert.deepStrictEqual(Object.keys(st.frozen), ['tests/held.cs'], 'new test files are released after green, held tests stay');
+  assert.deepStrictEqual(Object.keys(st.frozen).sort(), ['tests/held.cs', 'tests/new.cs'], 'new test files stay frozen until the commit');
   st = taskloop.fold(green.concat([e('task.committed', { task: 'T-001', commit: 'abc1234', tree: 't1' })]));
   assert.deepStrictEqual([st.tasks['T-001'].state, st.tasks['T-001'].commit], ['done', 'abc1234']);
+  assert.deepStrictEqual(Object.keys(st.frozen), ['tests/held.cs'], 'new test files are released at the commit, held tests stay');
   st = taskloop.fold(green.concat([e('task.committed', { task: 'T-001', commit: 'abc1234' }), e('evidence.staled', { tasks: ['T-001'], milestones: [], reason: 'change' })]));
   assert.deepStrictEqual([st.tasks['T-001'].state, st.tasks['T-001'].stale], ['todo', true]);
 
@@ -120,7 +121,7 @@ test('fold: states, frozen entries, the failure count, retry, reopen and stale',
   st = taskloop.fold([e('acceptance.held', { milestone: 2, files: [{ path: 'a' }] }), e('rework.started', { milestone: 2 }), e('rework.started', { milestone: 2 })]);
   assert.deepStrictEqual(st.held, { 2: [{ path: 'a' }] });
   assert.deepStrictEqual(st.reworks, { 2: 2 });
-  assert.deepStrictEqual(taskloop.fold([]), { tasks: {}, frozen: {}, held: {}, reopened: [], unchanged: [], reworks: {}, openRework: {} });
+  assert.deepStrictEqual(taskloop.fold([]), { tasks: {}, frozen: {}, held: {}, reopened: [], unchanged: [], reworks: {}, openRework: {}, touched: [] });
 });
 
 test('testFiles: words of the "tests" line are never globs', () => {

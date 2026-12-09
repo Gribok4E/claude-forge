@@ -167,7 +167,10 @@ const ADAPTERS = {
   coverage: {
     owner: '09b', lib: 'coverage', stage: 2, repoCode: false,
     call: (mod, ctx, env) => {
-      const r = mod.runFor(ctx, { scope: env.scope, task: scopeTask(env) });
+      const first = env.lineState && env.lineState.firstStartedMs;
+      const args = { scope: env.scope, task: scopeTask(env), verifyRun: true };
+      if (env.top === ctx.repo.top && Number.isFinite(first)) args.sinceMs = first;
+      const r = mod.runFor(ctx, args);
       if (!r || r.measured === false) return r;
       const head = typeof mod.headLine === 'function' ? `coverage: ${mod.headLine(r)}` : null;
       return Object.assign({}, r, { ok: env.tier === 'S' ? true : r.ok, notVerified: [], problems: r.ok || !head ? [] : [head] });
@@ -299,9 +302,10 @@ async function runLine(ctx, step, env) {
     cwd: env.cwd, env: runEnv, resultsDir, logFile: env.run.logFile, scope: env.scope, task: env.task || '', timeoutMs: env.timeoutMs, contract: env.contract,
   });
   const out = { exit: r.exit, seconds: r.seconds, reasons: [], failed: [] };
+  if (env.lineState && !Number.isFinite(env.lineState.firstStartedMs)) env.lineState.firstStartedMs = r.startedMs;
   if (r.exit === 124 || r.exit === 127) return Object.assign(out, { status: 'error', reasons: [cut(r.error || `exit ${r.exit}`, TEXT_CHARS)] });
   noteDevFolder(ctx, env);
-  const files = env.run.keep(step.id, runner.collectResults(env.contract, { cwd: env.cwd, resultsDir, sinceMs: r.startedMs }));
+  const files = env.run.keep(step.id, runner.collectResults(env.contract, { cwd: env.cwd, resultsDir, sinceMs: r.startedMs, untilMs: r.endedMs }));
   if (env.lineState) env.lineState.files += files.length;
   if (files.length === 0) {
     const status = verdict.judgeExit(r.exit);

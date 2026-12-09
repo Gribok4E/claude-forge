@@ -71,7 +71,7 @@ test('K02: a damaged ledger blocks with the adopt line; nothing is appended to i
   const { list } = runCheck(repo);
   assert.deepStrictEqual(codes(list), ['K02']);
   assert.strictEqual(list[0].level, 'block');
-  assert.strictEqual(list[0].line, 'the record of "inv-export" is damaged (event 3 is missing before line 3). Code stays locked. Run: forgectl propose adopt inv-export. Then the user types: /forge:approve adopt');
+  assert.strictEqual(list[0].line, 'the record of "inv-export" is damaged (event 3 is missing before line 3). Code stays locked. docs/inv-export/spec.md must exist and be committed. Then run: forgectl propose adopt inv-export. Then the user types: /forge:approve adopt');
   assert.strictEqual(list[0].action, '/forge:approve adopt');
   assert.strictEqual(fs.statSync(armed.feature.paths.ledger).size, size);
 });
@@ -98,7 +98,7 @@ test('K03: an approved document changed; the line names the path, the gate and t
   assert.deepStrictEqual(codes(first.list), ['K03']);
   assert.strictEqual(first.list[0].level, 'warn');
   assert.strictEqual(first.list[0].line,
-    `${SPEC} changed after the approval of gate spec. Code is locked. Undo the edit (approved copy: .git/forge/inv-export/approved/spec/) or the user types /forge:change <text>`);
+    `${SPEC} changed after the approval of gate spec. Code is locked. Undo the edit (forgectl change revert ${SPEC}) or the user types /forge:change <text>`);
   assert.deepStrictEqual(mismatches(first.ctx), ['K03']);
   const second = runCheck(repo);
   assert.deepStrictEqual(codes(second.list), ['K03']);
@@ -128,7 +128,7 @@ test('K03 for a program: the line does not say that code is locked, and the lock
   const got = runCheck(repo);
   assert.deepStrictEqual(codes(got.list), ['K03']);
   assert.strictEqual(got.list[0].line,
-    `${SPEC} changed after the approval of gate product. Undo the edit (approved copy: .git/forge/inv-export/approved/product/) or the user types /forge:change <text>`);
+    `${SPEC} changed after the approval of gate product. Undo the edit (forgectl change revert ${SPEC}) or the user types /forge:change <text>`);
   assert.strictEqual(got.ctx.state().lock.code, 'free');
 });
 

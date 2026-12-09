@@ -6,6 +6,7 @@ const GATE = /^[a-z][a-z0-9-]{0,39}$/;
 const KINDS = new Set(['approved', 'presented']);
 const MANIFEST = '.forge-presented.json';
 const MAX_FILES = 500;
+const HASHER_KEY = /^([^#]+)#([a-z][a-z0-9-]*):([^]*)$/;
 
 function fail(code, message) {
   return Object.assign(new Error(message), { code });
@@ -51,11 +52,37 @@ function read(file) {
   }
 }
 
-/** The text the user approved at a gate for a repo-relative file, or null. */
+function keyPath(key) {
+  const special = HASHER_KEY.exec(key);
+  if (special) return special[1];
+  const at = key.lastIndexOf('#');
+  return at === -1 ? key : key.slice(0, at);
+}
+
+function covers(key, rel) {
+  const keyRel = keyPath(key).replace(/\/+$/, '');
+  return keyRel !== '' && (rel === keyRel || rel.startsWith(keyRel + '/'));
+}
+
+/**
+ * True when the stored copy of a gate still has the hashes the gate was approved with, for every key that holds the file.
+ * <remarks>The copies are outside the folders the sandbox denies. A copy no approved key holds, or one that differs, is not the approved text.</remarks>
+ */
+function sealed(ctx, gate, base, rel) {
+  const gates = ctx.feature.control && ctx.feature.control.gates ? ctx.feature.control.gates : {};
+  const record = gates[gateName(gate)] ? gates[gateName(gate)].approved : null;
+  const hashes = record && record.hashes ? record.hashes : {};
+  const keys = Object.keys(hashes).filter((key) => covers(key, rel));
+  return keys.length > 0 && keys.every((key) => require('./live').hashKey(base, key) === hashes[key]);
+}
+
+/** The text the user approved at a gate for a repo-relative file, or null. A copy that does not match the approved hashes gives null. */
 function text(ctx, gate, relPath) {
   const base = dirOrNull(ctx, gate, 'approved');
   const file = base === null ? null : fileIn(base, relPath);
-  return file === null ? null : read(file);
+  if (file === null) return null;
+  const found = read(file);
+  return found !== null && sealed(ctx, gate, base, path.relative(base, file).split(path.sep).join('/')) ? found : null;
 }
 
 function approvedGates(control) {

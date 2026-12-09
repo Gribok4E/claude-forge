@@ -217,6 +217,32 @@ function isProtectedBranch(ctx, base) {
 }
 
 /**
+ * The facts of the damaged record of the feature on this branch: { here, tier, depth, base }. All empty for another feature.
+ * <remarks>here is true when the registry row of this branch holds the feature. Then adopt may run on a protected branch: the feature was armed there with --stay.</remarks>
+ */
+function restoring(ctx, feature) {
+  const none = { here: false, tier: null, depth: null, base: null };
+  const found = ctx.feature;
+  if (!found || found.name !== feature || !found.control || !found.control.damaged) return none;
+  let here = false;
+  try {
+    const registry = require('./registry');
+    const row = registry.row(registry.read(ctx.controlRoot), ctx.branch);
+    here = Boolean(row) && row.feature === feature && row.kind !== 'child';
+  } catch (err) {
+    here = false;
+  }
+  const c = found.control;
+  const base = c.base && typeof c.base === 'object' ? c.base.ref || c.base.sha : typeof c.base === 'string' ? c.base : null;
+  return {
+    here,
+    tier: TIERS.includes(c.tier) ? c.tier : null,
+    depth: DEPTHS.includes(c.depth) ? c.depth : null,
+    base: typeof base === 'string' && base !== '' ? base : null,
+  };
+}
+
+/**
  * The adopt plan of a branch without a record: { feature, docsRel, base, tier, depth, ui, milestones, approvals, docs, problems }.
  * <remarks>approvals[].match is true only when every stored hash equals the document now. Evidence is never part of the plan.</remarks>
  */
@@ -248,10 +274,11 @@ function plan(ctx, options) {
     text = '';
   }
   const read = readVerify(text);
-  const tier = o.tier ? String(o.tier).toUpperCase() : read.facts.tier;
-  const depth = o.depth ? String(o.depth).toLowerCase() : read.facts.depth;
-  const baseRef = o.base || read.facts.base;
-  if (isProtectedBranch(ctx, baseRef)) return stop(`adopt: ${ctx.branch} is a protected branch. Switch to the feature branch first.`);
+  const own = restoring(ctx, result.feature);
+  const tier = o.tier ? String(o.tier).toUpperCase() : read.facts.tier || own.tier;
+  const depth = o.depth ? String(o.depth).toLowerCase() : read.facts.depth || own.depth;
+  const baseRef = o.base || read.facts.base || own.base;
+  if (!own.here && isProtectedBranch(ctx, baseRef)) return stop(`adopt: ${ctx.branch} is a protected branch. Switch to the feature branch first.`);
   if (dirtyUnder(top, docsRel).length > 0) return stop(`adopt: ${docsRel}/ has uncommitted changes. Commit or discard them first.`);
   if (!TIERS.includes(tier) || !DEPTHS.includes(depth) || !baseRef) {
     return stop(`adopt: verify.md has no run facts. Ask the user, then run forgectl propose adopt ${result.feature} --base <branch> --tier <S|M|L> --depth <standard|deep>.`);

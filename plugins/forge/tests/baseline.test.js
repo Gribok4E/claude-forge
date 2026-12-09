@@ -234,7 +234,7 @@ test('baseline: verify block errors refuse the run', async () => {
 
 test('baseline: a running job refuses a second run and show says still running', async () => {
   const { ctx, lines } = setup();
-  worker.writeJob(ctx, { pid: process.pid, startedAt: '2026-01-02T03:04:05.000Z', worktree: worker.worktreePath(ctx, 'abcdef12'), phase: 'run1', plan: {} });
+  worker.writeJob(ctx, { pid: process.pid, pidAt: new Date().toISOString(), startedAt: '2026-01-02T03:04:05.000Z', worktree: worker.worktreePath(ctx, 'abcdef12'), phase: 'run1', plan: {} });
   const r = await exitOf(ctx, ['run']);
   assert.deepStrictEqual([r.code, r.message], [1, 'Baseline is already running (started 2026-01-02T03:04:05.000Z). Run forgectl baseline show.']);
   assert.deepStrictEqual(await exitOf(ctx, ['show']), { code: 0, message: null });
@@ -336,7 +336,7 @@ test('baseline: forgectl baseline show works through the CLI', () => {
   assert.strictEqual(r.status, 1, r.stderr);
   assert.match(r.stdout, /baseline: none recorded\. Run forgectl baseline run\./);
   const help = spawnSync(process.execPath, [CLI, 'help', 'baseline'], { cwd: repo.top, env: Object.assign({}, process.env, env), encoding: 'utf8', windowsHide: true });
-  assert.match(help.stdout, /usage: forgectl baseline env \| forgectl baseline run \[--wait <seconds>\] \| forgectl baseline show/);
+  assert.match(help.stdout, /usage: forgectl baseline env \| forgectl baseline run \[--wait <seconds>\] \[--none\] \| forgectl baseline show/);
 });
 
 test('baseline: with a detached start the command returns "still running" and show gives the result later', async (t) => {

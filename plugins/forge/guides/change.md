@@ -4,12 +4,12 @@ Exit: forgectl change status
 
 1. Add a row to the log of `decisions.md` (tier S: the part "Decisions" of `spec.md`): the next `D-nnn`, kind, state `decided`, the date of today, origin `change`. The answer holds the words of the user, unchanged. Business questions go to the user first (`forgectl guide asking`).
 2. Run `forgectl change open D-nnn`. It prints the approved gates and the documents you may edit.
-3. Edit the documents from the top down: `spec.md`, then `design.md`, then `plan.md`. Change only what the request needs. Do not edit code: it stays locked.
+3. Edit the documents from the top down: `spec.md`, then `design.md`, then `plan.md`. Change only what the request needs. A new AC, AB, S or FL needs its coverage row in `plan.md` now, in the same change (tier M and L). Do not edit code: it stays locked. A done feature is reopened by `change open`: it ends with a new `/forge:approve finish`.
 4. Commit the documents (tier M and L): `git add docs/<feature>` and `git commit -m "docs: change D-nnn"` (the subject form of `forgectl guide git`, at most 72 characters; never the feature name in the subject).
 5. Run `forgectl change impact`. Read the whole list. It names the changed IDs, the tasks and milestones whose proof is out of date, the tests to rewrite and the gates to approve again.
 6. For each gate of the last line, in the printed order: run `forgectl propose <gate>`, show the summary, stop. The summary shows only the delta. The user types `/forge:approve <gate>`. A document edited after the impact run: run `forgectl change impact` again first, the gate asks for it.
 7. Run `forgectl change status`. It must print `closed`. Then run `forgectl next`.
-8. After the approvals do what the impact list named: `forgectl task reopen-test <file> --reason "change D-nnn: <why>"` (10 characters or more) for each test that the list marks `(frozen)`, then each affected task again through red and green. A new AC needs a coverage row and a task. An affected milestone is verified again. You write `test-guide.md` and the request file again. A script writes `verify.md`.
+8. After the approvals do what the impact list named: `forgectl task reopen-test <file> --reason "change D-nnn: <why>"` (10 characters or more) for each test that the list marks `(frozen)`, then each affected task again through red and green. A red task that the change hit needs this too: `task green` refuses its old red run. A new AC needs a task. An affected milestone is verified again. You write `test-guide.md` and the request file again. A script writes `verify.md`.
 
 Cases:
 - An edit made by mistake: `forgectl change revert <file>` writes the approved text back (`spec.md`, `design.md` or `plan.md`; for `plan.md` only the part above the marker). No change record is needed.

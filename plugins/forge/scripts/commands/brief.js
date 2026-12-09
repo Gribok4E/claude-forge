@@ -265,6 +265,17 @@ function writeBrief(dir, brief) {
 
 // #endregion
 
+/** The finding IDs a refute brief of forge:reviewer hands to the verifier; [] for any other brief. review-check verdict accepts "refuted" only for these. */
+function refuteIds(brief) {
+  if (brief.role !== 'reviewer' || brief.mode !== 'refute') return [];
+  const ids = [];
+  for (const line of brief.sections.inputs || []) {
+    const m = /^- (FD-\d{3,}) /.exec(line);
+    if (m && !ids.includes(m[1])) ids.push(m[1]);
+  }
+  return ids;
+}
+
 function printOnly(ctx, brief) {
   const id = `${brief.role}-${brief.mode}`;
   ctx.out.line(`brief ${id} | ${brief.lineCount} lines | not stored (no feature)`);
@@ -280,9 +291,10 @@ function run(ctx, argv) {
   const brief = compose(ctx, args);
   if (!brief.stored) return printOnly(ctx, brief);
   const written = writeBrief(path.join(ctx.feature.dir, 'briefs'), brief);
-  ctx.append('brief.written', {
-    id: written.id, role: brief.role, agent: brief.agent, lines: brief.lineCount, hash: hash.docHash(written.text), base: brief.base,
-  });
+  const data = { id: written.id, role: brief.role, agent: brief.agent, lines: brief.lineCount, hash: hash.docHash(written.text), base: brief.base };
+  const refute = refuteIds(brief);
+  if (refute.length > 0) data.refute = refute;
+  ctx.append('brief.written', data);
   ctx.out.line(`brief ${written.id} | ${brief.lineCount} lines | ${written.file}`);
   ctx.out.line('agent: ' + brief.agent);
   ctx.out.line('prompt (copy it exactly):');

@@ -195,7 +195,8 @@ test('cliAllowed: the table of the spec', () => {
   assert.deepStrictEqual(sorted('designer'), ['guide', 'note', 'status', 'ui']);
   assert.deepStrictEqual(sorted('ui-reviewer'), ['guide', 'note', 'status', 'ui']);
   assert.deepStrictEqual(roles.cliAllowed('saboteur'), [], 'the saboteur has no CLI');
-  assert.deepStrictEqual(sorted('reviewer'), ['guide', 'note', 'review-check', 'status', 'trace']);
+  assert.deepStrictEqual(sorted('reviewer'), ['guide', 'note', 'status', 'trace']);
+  assert.ok(!roles.cliAllowed('reviewer').includes('review-check'), 'BK-052: the main thread records verdicts and closes findings, not the reviewer');
   assert.deepStrictEqual(roles.cliAllowed('scout'), []);
   assert.deepStrictEqual(roles.cliAllowed('spec-checker'), []);
   assert.strictEqual(roles.cliAllowed(null), null);

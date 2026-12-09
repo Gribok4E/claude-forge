@@ -56,7 +56,9 @@ test('done: not-done, ready, done on the walk fixture; a code change makes it no
   assert.strictEqual(final.code, 0, final.lines.join('\n') + (final.error || ''));
   const ready = await runDone(toy);
   assert.strictEqual(ready.code, 0, ready.lines.join('\n'));
-  assert.match(ready.lines[0], /^READY: (\d+) of \1 items proven for the current code, \d+ not verified\. Next: forgectl propose finish; then the user types \/forge:approve finish$/);
+  const head = /^READY: (\d+) of (\d+) items proven for the current code, \d+ not verified\. Next: forgectl propose finish; then the user types \/forge:approve finish$/.exec(ready.lines[0]);
+  assert.ok(head, ready.lines[0]);
+  assert.ok(Number(head[1]) <= Number(head[2]), 'the proven count is never above the total');
   assert.deepStrictEqual(checked(toy).map((event) => event.data.state), ['not-done', 'ready']);
   assert.match(done.stopLine(ctxFor(toy.repo), { stage: 1 }), /^forge: READY: 0 open, \d+ not verified\. forgectl done$/);
   assert.match(done.stopLine(ctxFor(toy.repo)), /^forge: NOT DONE: red-before-green: no diffcheck\.run; \d+ more\. forgectl done$/, 'the built plugin asks for the proofs of every stage');

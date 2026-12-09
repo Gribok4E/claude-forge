@@ -41,11 +41,47 @@ function changeLint(ctx) {
   };
 }
 
-/** Paths of rels that differ from HEAD or are not tracked: { names } or { error }. */
+/**
+ * Tracked paths of rels that git status does not see and whose file differs from the index: { names } or { error }. No rels means the whole repo.
+ * @remarks A path counts when it has the bit assume-unchanged or skip-worktree. A skip-worktree path with no file is sparse checkout and does not count.
+ */
+function hiddenChanges(top, rels) {
+  const r = git.git(top, ['ls-files', '-v', '-s', '-z', '--'].concat(rels || []));
+  if (r.code !== 0) return { error: oneLine(r.stderr || 'git ls-files failed') };
+  const flagged = [];
+  for (const part of r.stdout.split('\0')) {
+    const m = /^([a-zS]) \d+ ([0-9a-f]+) \d\t([\s\S]+)$/.exec(part);
+    if (m) flagged.push({ name: m[3], blob: m[2], skip: m[1] === 'S' || m[1] === 's' });
+  }
+  const names = [];
+  const present = [];
+  for (const item of flagged) {
+    if (fs.existsSync(path.join(top, ...item.name.split('/')))) present.push(item);
+    else if (!item.skip) names.push(item.name);
+  }
+  if (present.length === 0) return { names };
+  const h = git.git(top, ['hash-object', '--'].concat(present.map((item) => item.name)));
+  if (h.code !== 0) return { error: oneLine(h.stderr || 'git hash-object failed') };
+  const blobs = h.stdout.split(/\r?\n/);
+  present.forEach((item, i) => {
+    if (blobs[i] !== item.blob) names.push(item.name);
+  });
+  return { names };
+}
+
+/** Paths of rels that differ from HEAD, are not tracked, or are hidden from git status: { names, hidden } or { error }. */
 function uncommitted(top, rels) {
   const r = git.git(top, ['status', '--porcelain=v1', '-z', '-uall', '--'].concat(rels));
   if (r.code !== 0) return { error: oneLine(r.stderr || 'git status failed') };
-  return { names: r.stdout.split('\0').filter((part) => part.length > 3).map((part) => part.slice(3)) };
+  const names = r.stdout.split('\0').filter((part) => part.length > 3).map((part) => part.slice(3));
+  const hidden = hiddenChanges(top, rels);
+  if (hidden.error) return { error: hidden.error };
+  return { names: [...new Set(names.concat(hidden.names))], hidden: hidden.names };
+}
+
+/** The line for a path that git status does not show because of an index bit. */
+function hiddenLine(name) {
+  return `${name} is hidden from git status (assume-unchanged or skip-worktree) and differs from git. Run git update-index --no-assume-unchanged --no-skip-worktree -- ${name}, then commit it.`;
 }
 
 /**
@@ -60,7 +96,8 @@ function committedLint(ctx, rels) {
       const found = uncommitted(ctx.repo.top, rels);
       if (found.error) return { ok: false, lines: [`committed: git could not check the documents (${found.error})`] };
       if (found.names.length === 0) return { ok: true, lines: [] };
-      return { ok: false, lines: found.names.slice(0, 5).map((name) => `${name} is not committed. Make one docs commit with explicit paths, then propose again.`) };
+      const hidden = new Set(found.hidden);
+      return { ok: false, lines: found.names.slice(0, 5).map((name) => (hidden.has(name) ? hiddenLine(name) : `${name} is not committed. Make one docs commit with explicit paths, then propose again.`)) };
     },
   };
 }
@@ -127,15 +164,21 @@ function acceptedTargets(ctx) {
   }
 }
 
-/** Steps of the quality profile in design.md with mode none: lines for "Weakened". */
+/** Steps of the quality profile in design.md with mode none, and coverage globs that leave code out: lines for "Weakened". */
 function qualityOff(ctx) {
   try {
     const quality = require('./quality');
     const text = fs.readFileSync(path.join(ctx.feature.docsAbs, 'design.md'), 'utf8');
-    return quality.parseProfile(text).rows
+    const rows = quality.parseProfile(text).rows;
+    const off = rows
       .map((row) => ({ row, mode: quality.modeOf(row.mode) }))
       .filter((item) => item.mode.mode === 'none')
       .map((item) => oneLine(`quality check ${item.row.check || '?'} is off: mode none (${item.mode.reason})`));
+    const coverage = rows.find((row) => row.check === 'coverage');
+    const globs = (cell) => String(cell || '').trim();
+    if (coverage && globs(coverage.exclude) !== '') off.push(oneLine(`coverage exclusion: ${globs(coverage.exclude)}`));
+    if (coverage && globs(coverage.include) !== '') off.push(oneLine(`coverage counts only: ${globs(coverage.include)}`));
+    return off;
   } catch (err) {
     return [];
   }
@@ -160,4 +203,4 @@ function ownState(ctx, gate) {
 
 // #endregion
 
-module.exports = { optionalLib, fromProblems, changeLint, uncommitted, committedLint, optionalLints, guardedLint, uiLints, acceptedTargets, qualityOff, sourcesNotChecked, ownState };
+module.exports = { optionalLib, fromProblems, changeLint, hiddenChanges, hiddenLine, uncommitted, committedLint, optionalLints, guardedLint, uiLints, acceptedTargets, qualityOff, sourcesNotChecked, ownState };

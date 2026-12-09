@@ -265,10 +265,10 @@ test('next: a done feature gets the guide fix; a quick record gets the guide qui
 
 test('next: after a fix (feature reopened, finish approved again) the step is pr --update and the guide fix, step 9', () => {
   const { ctx } = inBuild({ tier: 'S' });
-  approveFixture(ctx, 'finish', {}, { tree: 't' });
+  approveFixture(ctx, 'finish', {}, { tree: ctx.live.tree() });
   store.append(ctx, 'pr.printed', { mode: 'command' });
   store.append(ctx, 'feature.reopened', {});
-  approveFixture(ctx, 'finish', {}, { tree: 't' });
+  approveFixture(ctx, 'finish', {}, { tree: ctx.live.tree() });
   ctx.reload();
   const lines = card.nextLines(ctx);
   assert.strictEqual(lines[2], 'next (claude): commit verify.md, then forgectl pr --update and forgectl pr --body');

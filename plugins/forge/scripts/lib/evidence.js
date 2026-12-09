@@ -452,9 +452,30 @@ function resultFiles(dir) {
   return out;
 }
 
+/** The name without a trailing argument list: "Adds(a: 1, b: 2)" -> "Adds". A name without one stays as it is. */
+function withoutArgs(name) {
+  const text = String(name || '').trim();
+  if (!text.endsWith(')')) return text;
+  let depth = 0;
+  for (let i = text.length - 1; i >= 0; i -= 1) {
+    if (text[i] === ')') depth += 1;
+    else if (text[i] === '(' && (depth -= 1) === 0) return i > 0 ? text.slice(0, i).trim() : text;
+  }
+  return text;
+}
+
+/**
+ * True when the test row has this name: the full name, "class :: name", "class.name", or one of them without the argument list.
+ * <remarks>A theory has one row per data set. Its name without the arguments matches every row, so all rows must pass.</remarks>
+ */
 function sameTest(test, name) {
   const className = test.className || '';
-  return [test.name, verdict.displayName(test), className ? `${className}.${test.name}` : test.name].includes(name);
+  const wanted = String(name).trim();
+  for (const base of [String(test.name || ''), withoutArgs(test.name)]) {
+    const names = [base, className ? `${className} :: ${base}` : base, className ? `${className}.${base}` : base];
+    if (names.includes(wanted)) return true;
+  }
+  return false;
 }
 
 /** True when the test passed in the newest green, not stale record of the current code tree. The result files kept in the run folder are read. */

@@ -15,7 +15,7 @@ const CODE = 'line 1\nline 2\nline 3\nline 4\nline 5\n';
 
 function setup(t, options) {
   const opts = Object.assign({ tier: 'M', depth: 'standard' }, options);
-  const repo = makeRepo({ files: { 'src/Refund.cs': CODE, 'docs/feat/spec.md': SPEC, 'docs/feat/decisions.md': '# Decisions\n\n## D-031\n', 'docs/domain.md': '- BR-099 shared rule\n' } });
+  const repo = makeRepo({ files: { 'src/Refund.cs': CODE, 'docs/feat/spec.md': SPEC, 'docs/feat/decisions.md': '# Decisions\n\n## D-031\n\nAccepted: FD-001 FD-002 FD-003 FD-004 FD-005 FD-006.\n', 'docs/domain.md': '- BR-099 shared rule\n' } });
   const env = envFor(repo, { HOME: path.join(repo.root, 'home') });
   const ctx = armFixture(repo, { tier: opts.tier, depth: opts.depth, ctx: { env } });
   const passed = new Set();
@@ -44,8 +44,13 @@ function green(ctx, scope) {
   ctx.append('verify.recorded', Object.assign({ scope: 'final', verdict: 'green', ok: true, tree: ctx.live.tree() }, scope));
 }
 
+let fixes = 0;
+
+/** Commit a code change, then close the finding as fixed by that commit. */
 function fixed(ctx, repo, id, test, passed) {
-  const sha = repo.git(['rev-parse', 'HEAD']);
+  fixes += 1;
+  repo.write('src/Fix.cs', `fix ${fixes}\n`);
+  const sha = repo.commit('fix ' + id);
   findings.close(ctx, id, { end: 'fixed', commit: sha, test });
   if (passed) passed.add(test);
 }
@@ -109,7 +114,8 @@ test('findings: add gives FD ids, the record of the spec and cut text', (t) => {
   assert.deepStrictEqual(first, { id: 'FD-001', duplicateOf: null });
   assert.strictEqual(second.id, 'FD-002');
   const event = store.lastEvent(ctx, 'finding.added', (e) => e.data.id === 'FD-001');
-  assert.deepStrictEqual(Object.keys(event.data), ['id', 'round', 'scope', 'milestone', 'fix', 'source', 'lens', 'severity', 'title', 'file', 'line', 'refs', 'evidence', 'failing', 'fingerprint', 'tree']);
+  assert.deepStrictEqual(Object.keys(event.data), ['id', 'round', 'scope', 'milestone', 'fix', 'source', 'lens', 'severity', 'title', 'file', 'line', 'refs', 'evidence', 'failing', 'fingerprint', 'tree', 'head']);
+  assert.strictEqual(event.data.head, ctx.repo && require('../scripts/lib/git').headSha(ctx.repo.top));
   assert.strictEqual(event.data.round, 1);
   assert.strictEqual(event.data.scope, 'branch');
   assert.strictEqual(event.data.source, 'review');
@@ -183,6 +189,8 @@ test('findings: close refusals', (t) => {
   repo.write('side.txt', 'x');
   const side = repo.commit('side');
   repo.git(['checkout', '-q', 'main']);
+  repo.write('src/Fix.cs', 'fix\n');
+  const fix = repo.commit('fix');
   const refuse = (id, options, message) => assert.throws(() => findings.close(ctx, id, options), { code: 'ECLOSE', message });
 
   assert.throws(() => findings.close(ctx, 'FD-404', { end: 'fixed' }), { code: 'ENOFINDING' });
@@ -192,15 +200,16 @@ test('findings: close refusals', (t) => {
   refuse(major, { end: 'deferred' }, 'D-nnn is not an answered decision in decisions.md.');
   refuse(major, { end: 'fixed', commit: side, test: 'T' }, `FD-001: commit ${side} is not on this branch.`);
   refuse(major, { end: 'fixed', commit: 'zzzz', test: 'T' }, 'FD-001: commit zzzz is not on this branch.');
-  refuse(major, { end: 'fixed', commit: head }, 'FD-001: name the test that proves the fix (--test), or give --no-test "<reason>" (it is listed under Weakened).');
-  refuse(human, { end: 'fixed', commit: head, test: 'T' }, 'FD-003: name the check that missed it: --missed-by <check> --cause <code>.');
+  refuse(major, { end: 'fixed', commit: head, test: 'T' }, `FD-001: commit ${head} is not a fix: it must come after ${head.slice(0, 7)} (the HEAD when FD-001 was added) and change code.`);
+  refuse(major, { end: 'fixed', commit: fix }, 'FD-001: name the test that proves the fix (--test), or give --no-test "<reason>" (it is listed under Weakened).');
+  refuse(human, { end: 'fixed', commit: fix, test: 'T' }, 'FD-003: name the check that missed it: --missed-by <check> --cause <code>.');
   refuse(minor, { end: 'duplicate', duplicateOf: 'FD-404' }, 'FD-002: FD-404 is not another finding of this feature.');
   refuse(minor, { end: 'refuted' }, 'FD-002: give the reason of the rejection.');
   assert.ok(findings.list(ctx).every((f) => f.end === null), 'a refused close records nothing');
 
   findings.close(ctx, minor, { end: 'refuted', reason: 'a wish, not a fault' });
   refuse(minor, { end: 'fixed', commit: head }, 'FD-002 is already closed (refuted).');
-  findings.close(ctx, human, { end: 'fixed', commit: head, test: 'T', missedBy: 'review', cause: 'human-review' });
+  findings.close(ctx, human, { end: 'fixed', commit: fix, test: 'T', missedBy: 'review', cause: 'human-review' });
   findings.close(ctx, major, { end: 'accepted', decision: 'D-031' });
   assert.deepStrictEqual(store.lastEvent(ctx, 'finding.closed').data, { id: major, end: 'accepted', decision: 'D-031' });
   assert.deepStrictEqual(findings.list(ctx).map((f) => f.end), ['accepted', 'refuted', 'fixed']);
@@ -219,10 +228,10 @@ test('findings: fixed needs green', (t) => {
   const major = findings.add(ctx, good()).id;
   const other = findings.add(ctx, good({ title: 'Second fault', severity: 'blocker' })).id;
   const small = findings.add(ctx, good({ title: 'Small fault', severity: 'minor' })).id;
-  green(ctx);
   fixed(ctx, repo, major, 'RefundTests.AC_004_2', null);
   findings.close(ctx, other, { end: 'fixed', commit: repo.git(['rev-parse', 'HEAD']), noTest: 'a config value, no code path' });
   findings.close(ctx, small, { end: 'fixed', commit: repo.git(['rev-parse', 'HEAD']) });
+  green(ctx);
   assert.deepStrictEqual(findings.list(ctx).map((f) => [f.id, f.end, f.open]), [['FD-001', 'fixed', true], ['FD-002', 'fixed', false], ['FD-003', 'fixed', false]]);
   assert.deepStrictEqual(findings.open(ctx).map((f) => f.id), ['FD-001']);
   let state = findings.roundState(ctx);
@@ -325,6 +334,7 @@ test('findings: stop rule', async (t) => {
     startRound(ctx, 2);
     findings.report(ctx, { lens: 'all', count: 1 });
     fixed(ctx, repo, findings.add(ctx, good({ title: 'Other fault', line: 4 })).id, 'RefundTests.Other', passed);
+    green(ctx);
     assert.strictEqual(findings.roundState(ctx).decision, 'READY', 'round 2 of 2: no third round');
     startRound(ctx, 1, { scope: 'milestone', milestone: 1 });
     findings.report(ctx, { lens: 'all', count: 1 });

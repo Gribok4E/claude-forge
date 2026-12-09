@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const approved = require('./approved');
 const hash = require('./hash');
 const jsonfile = require('./jsonfile');
 const live = require('./live');
@@ -137,6 +138,31 @@ function findNear(lines, lineNo, text) {
   return null;
 }
 
+function approvedItems(ctx, docs) {
+  if (!docs.rel) return new Map();
+  const rel = docs.decisionsIn === 'spec' ? docs.rel.spec : docs.rel.decisions;
+  let text;
+  try {
+    text = approved.text(ctx, 'spec', rel);
+  } catch (err) {
+    return new Map();
+  }
+  if (typeof text !== 'string') return new Map();
+  const part = docs.decisionsIn === 'spec' ? specdoc.parseSpec(text).decisionsText : text;
+  if (typeof part !== 'string') return new Map();
+  return new Map(specdoc.parseDecisions(part).items.filter((one) => one.id).map((one) => [one.id, one]));
+}
+
+/**
+ * True when the spec gate approved this decision with the same text.
+ * @remarks The build may change a cited line on purpose. Such a cite is not stale: the decision was checked and approved before the change.
+ */
+function approvedAsIs(job, item) {
+  if (job.approved === null) job.approved = approvedItems(job.ctx, job.docs);
+  const old = job.approved.get(item.id);
+  return Boolean(old) && old.state === item.state && old.checked === item.checked && old.q === item.q && JSON.stringify(old.f) === JSON.stringify(item.f);
+}
+
 function checkCode(job, item, entry, stored) {
   const read = readCodeLine(job.top, entry.ref);
   const rel = entry.ref.slice(0, entry.ref.lastIndexOf(':'));
@@ -157,6 +183,10 @@ function checkCode(job, item, entry, stored) {
   if (newLine !== null) {
     job.notes.push(`${item.id} moved: update ${job.place} to ${rel}:${newLine}`);
     return Object.assign({}, stored, { says: entry.says, state: 'moved', newLine, at: job.at, fresh: stored.state !== 'moved' || stored.newLine !== newLine });
+  }
+  if (approvedAsIs(job, item)) {
+    job.notes.push(`${item.id}: code cite ${entry.ref} changed after the spec approval; the approved check stays`);
+    return Object.assign({}, stored, { says: entry.says, state: 'ok', afterApproval: true, at: job.at, fresh: stored.state !== 'ok' || stored.says !== entry.says });
   }
   job.problems.push(fault('L26', item.id, `${item.id}: code cite ${entry.ref} is stale (the quoted line is gone). Read the code again, then cite the new line or run forgectl cite --renew ${item.id}.`));
   return Object.assign({}, stored, { says: entry.says, state: 'stale', at: job.at, fresh: stored.state !== 'stale' });
@@ -198,6 +228,7 @@ function runAll(ctx, docs, options) {
   const job = {
     top: ctx.repo.top, at: ctx.now().toISOString(), commit: live.head(ctx.repo), renew: new Set(options.renew || []),
     ruleIds: new Set(docs.domain.rules.map((rule) => rule.id)), problems: [],
+    ctx, docs, approved: null,
     place: docs.decisionsIn === 'spec' ? 'the part "Decisions" of spec.md' : 'decisions.md', notes: [], modelRead: new Set(),
   };
   const out = { computed: {}, reasons: {}, problems: job.problems, notes: job.notes, notChecked: [], modelRead: [], counts: { rules: 0, verified: 0, unverified: 0, conflict: 0, stale: 0 } };

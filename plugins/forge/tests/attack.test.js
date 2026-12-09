@@ -27,7 +27,10 @@ function armed(t, options) {
 }
 
 function approvePlan(ctx, text) {
-  put(approved.dir(ctx, 'plan'), ctx.feature.docsRel + '/plan.md', text);
+  const rel = ctx.feature.docsRel + '/plan.md';
+  put(approved.dir(ctx, 'plan'), rel, text);
+  helper.approveFixture(ctx, 'plan', { [rel]: require('../scripts/lib/hash').docHash(text) });
+  ctx.reload();
 }
 
 test('writeLimit: another agent type has no limit from this area', () => {

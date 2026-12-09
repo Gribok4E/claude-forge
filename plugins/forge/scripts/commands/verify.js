@@ -136,7 +136,9 @@ function isAgentWorktree(rel) {
 }
 
 function dirtyCode(ctx) {
-  return git.statusPorcelain(ctx.repo.top).map((entry) => entry.path).filter((file) => !underDocs(file, ctx.feature.docsRel) && !isAgentWorktree(file)).sort();
+  const hidden = require('../lib/gateparts').hiddenChanges(ctx.repo.top, []);
+  const names = git.statusPorcelain(ctx.repo.top).map((entry) => entry.path).concat(hidden.names || []);
+  return [...new Set(names)].filter((file) => !underDocs(file, ctx.feature.docsRel) && !isAgentWorktree(file)).sort();
 }
 
 function milestoneCount(ctx) {
@@ -167,6 +169,10 @@ function stateProblem(ctx, scope, n, contract) {
     const missing = [];
     for (let k = 1; k <= milestoneCount(ctx); k += 1) if (!approved(ctx, 'm' + k)) missing.push('M' + k);
     if (missing.length > 0) return `--final needs every milestone approved. Open: ${missing.join(', ')}`;
+  }
+  if (scope === 'final') {
+    const removed = require('../gates/plan').removedCards(ctx);
+    if (removed.length > 0) return `cards of the approved plan were removed: ${listed(removed, 10)}. Put them back in plan.md, or change the plan with /forge:change.`;
   }
   const cards = taskloop.cards(ctx).filter((card) => scope === 'final' || evidence.milestoneNumber(card.milestone) === n);
   const notDone = cards.filter((card) => !st.tasks[card.id] || st.tasks[card.id].state !== 'done').map((card) => card.id);
@@ -413,7 +419,7 @@ async function runScope(ctx, scope, wanted, deps) {
   const contract = runContract(ctx);
   const n = scope === 'milestone' ? evidence.milestoneNumber(wanted !== null ? wanted : ctx.state().milestone) : null;
   if (scope === 'milestone' && typeof n !== 'number') throw refuse('every milestone is approved. Run: forgectl verify --final');
-  if (scope === 'milestone' && n > milestoneCount(ctx)) throw refuse(`the plan has no milestone M${n}`);
+  if (scope === 'milestone' && (n < 1 || n > milestoneCount(ctx))) throw refuse(`the plan has no milestone M${n}`);
   const label = scope === 'final' ? 'final' : `M${n}`;
   const guard = targetsGuard(ctx, deps.modules);
   const release = takeLock(ctx);

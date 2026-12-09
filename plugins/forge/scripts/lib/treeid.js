@@ -5,6 +5,9 @@ const path = require('path');
 const { gitOk } = require('./git');
 
 const ALWAYS_EXCLUDED = ['.claude/worktrees'];
+const QUALITY_FILE = path.join(__dirname, '..', '..', 'rules', 'quality.json');
+
+let codeMatch = null;
 
 function fail(code, message) {
   return Object.assign(new Error(message), { code });
@@ -19,6 +22,29 @@ function cleanExclude(exclude) {
       throw fail('EEXCLUDE', `exclude path must be inside the repo: ${String(item)}`);
     }
     return rel;
+  });
+}
+
+/**
+ * True for a path inside an excluded folder (relative to that folder) that is still code: it matches codeGlobs of rules/quality.json
+ * and is no document and no UI kit file (the same classes as the write gate).
+ */
+function codeInDocs(inside) {
+  const rel = String(inside || '').replace(/\\/g, '/');
+  if (rel === '') return false;
+  if (codeMatch === null) codeMatch = require('./diff').anyGlob(JSON.parse(fs.readFileSync(QUALITY_FILE, 'utf8')).codeGlobs);
+  if (!codeMatch(rel)) return false;
+  const type = require('./paths').docType(rel);
+  return !(type === 'doc' || (type === 'ui' && rel.toLowerCase().startsWith('ui/')));
+}
+
+/** The files of the temp index under the excluded paths, without the code files that codeInDocs keeps. ALWAYS_EXCLUDED keeps nothing. */
+function droppedFiles(top, env, exclude) {
+  const listed = gitOk(top, ['ls-files', '-z', '--', ...exclude], { env }).split('\0').filter(Boolean);
+  return listed.filter((file) => {
+    if (ALWAYS_EXCLUDED.some((rel) => file === rel || file.startsWith(rel + '/'))) return true;
+    const dir = exclude.find((rel) => file.startsWith(rel + '/'));
+    return dir === undefined || !codeInDocs(file.slice(dir.length + 1));
   });
 }
 
@@ -43,7 +69,10 @@ function clearHidingBits(top, env) {
   updateIndex(top, env, '--no-skip-worktree', skipped);
 }
 
-/** The git tree id of the working tree content (tracked and untracked, not ignored) without the paths in options.exclude and without .claude/worktrees. */
+/**
+ * The git tree id of the working tree content (tracked and untracked, not ignored) without the paths in options.exclude and without .claude/worktrees.
+ * @remarks A source file (codeInDocs) inside an excluded folder stays in the tree: code under the docs folder is code.
+ */
 function codeTreeId(top, options = {}) {
   const always = ALWAYS_EXCLUDED.filter((rel) => fs.existsSync(path.join(top, ...rel.split('/'))));
   const exclude = [...new Set(cleanExclude(options.exclude || []).concat(always))];
@@ -58,8 +87,12 @@ function codeTreeId(top, options = {}) {
       clearHidingBits(top, env);
     }
     gitOk(top, ['add', '-A', '--', '.'], { env });
-    if (exclude.length > 0) {
-      gitOk(top, ['rm', '-r', '-q', '-f', '--cached', '--ignore-unmatch', '--', ...exclude], { env });
+    const always = exclude.filter((rel) => ALWAYS_EXCLUDED.includes(rel));
+    if (always.length > 0) gitOk(top, ['rm', '-r', '-q', '-f', '--cached', '--ignore-unmatch', '--', ...always], { env });
+    const rest = exclude.filter((rel) => !ALWAYS_EXCLUDED.includes(rel));
+    const dropped = rest.length > 0 ? droppedFiles(top, env, rest) : [];
+    for (let i = 0; i < dropped.length; i += 200) {
+      gitOk(top, ['rm', '-q', '-f', '--cached', '--ignore-unmatch', '--', ...dropped.slice(i, i + 200)], { env });
     }
     return gitOk(top, ['write-tree'], { env });
   } finally {
@@ -67,4 +100,4 @@ function codeTreeId(top, options = {}) {
   }
 }
 
-module.exports = { codeTreeId, ALWAYS_EXCLUDED };
+module.exports = { codeTreeId, codeInDocs, ALWAYS_EXCLUDED };

@@ -124,6 +124,37 @@ function cardsLine(ctx, text) {
   return `cards changed: ${ids.length > 0 ? names(ids) : 'none'}`;
 }
 
+/**
+ * Card edits below the marker since the plan approval that weaken the plan: lines for "Weakened" of later gates.
+ * @remarks A removed card, a card with no files line any more, and a card with new files globs count. A new card does not.
+ */
+function cardWeakened(ctx, text) {
+  const before = approved.text(ctx, 'plan', relOf(ctx));
+  if (before === null) return [];
+  const now = new Map(plandoc.parseTasks(text === undefined ? textOf(ctx) || '' : text).map((task) => [task.id, task]));
+  const out = [];
+  for (const old of plandoc.parseTasks(before)) {
+    const card = now.get(old.id);
+    if (!card) {
+      out.push(`card ${old.id} was removed after the plan approval`);
+    } else if (card.files.length === 0 && old.files.length > 0) {
+      out.push(`card ${old.id} lost its files line after the plan approval: no scope check for it`);
+    } else {
+      const added = card.files.filter((glob) => !old.files.includes(glob));
+      if (added.length > 0) out.push(`card ${old.id} files widened after the plan approval: ${names(added)}`);
+    }
+  }
+  return out;
+}
+
+/** The ids of cards of the approved plan that plan.md does not hold any more. */
+function removedCards(ctx) {
+  const before = approved.text(ctx, 'plan', relOf(ctx));
+  if (before === null) return [];
+  const now = new Set(plandoc.parseTasks(textOf(ctx) || '').map((task) => task.id));
+  return plandoc.parseTasks(before).map((task) => task.id).filter((id) => !now.has(id));
+}
+
 function baselineGaps(record) {
   if (!record || record.kind === 'empty') return [];
   const out = [];
@@ -196,4 +227,6 @@ module.exports = {
   },
 
   baselineState,
+  cardWeakened,
+  removedCards,
 };

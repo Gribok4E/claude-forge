@@ -53,7 +53,7 @@ test('gate adopt: the module has the gate shape', () => {
 test('gate adopt: documents are the gate documents of the folder; the lint is green', async () => {
   const w = world();
   const ctx = withArgs(w.ctx(), []);
-  assert.deepStrictEqual(gate.documents(ctx), [{ path: 'docs/pay/spec.md' }, { path: 'docs/pay/design.md' }]);
+  assert.deepStrictEqual(gate.documents(ctx), [{ path: 'docs/pay/spec.md' }, { path: 'docs/pay/design.md' }, { path: 'docs/pay/verify.md' }]);
   const lints = gate.lints(ctx);
   assert.deepStrictEqual(lints.map((lint) => lint.name), ['adopt']);
   assert.deepStrictEqual(await lints[0].run(), { ok: true, lines: [] });
@@ -185,4 +185,56 @@ test('gate adopt: a healthy feature on the branch still refuses', async () => {
   const again = await runPropose(w, ['pay']);
   assert.strictEqual(again.code, 1);
   assert.strictEqual(again.message, 'adopt: this branch already has a forge feature (pay).');
+});
+
+test('BK-020 gate adopt: approval rows written by hand into proposal.json are not taken over', async () => {
+  const w = world();
+  w.repo.write('docs/pay/design.md', '# Design: refunds\n\nchanged\n');
+  w.repo.commit('docs: design');
+  assert.strictEqual((await runPropose(w, [])).code, 0);
+  const file = w.proposalFile(w.ctx(), 'pay');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const design = saved.approvals.find((row) => row.gate === 'design');
+  design.hashes = { 'docs/pay/design.md': saved.docs['docs/pay/design.md'] };
+  design.match = true;
+  saved.approvals.push({ gate: 'finish', hashes: { 'docs/pay/spec.md': saved.docs['docs/pay/spec.md'] }, match: true });
+  fs.writeFileSync(file, JSON.stringify(saved));
+  const ctx = withArgs(w.ctx(), []);
+  ctx.gate.feature = 'pay';
+  assert.deepStrictEqual(gate.canApprove(ctx), { ok: false, reason: 'the adopt plan is not the one that was shown to you. Nothing was approved. Claude runs: forgectl propose adopt again.' });
+  assert.throws(() => gate.onApproved(ctx, { feature: 'pay' }), { code: 'ECHANGED' });
+  const result = await runApprove(w);
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.code, 'T07');
+  assert.strictEqual(w.ctx().feature, null);
+});
+
+test('BK-020 gate adopt: a forged tier in proposal.json does not count', async () => {
+  const w = world();
+  assert.strictEqual((await runPropose(w, [])).code, 0);
+  const file = w.proposalFile(w.ctx(), 'pay');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  saved.tier = 'S';
+  fs.writeFileSync(file, JSON.stringify(saved));
+  const result = await runApprove(w);
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(w.ctx().feature, null);
+});
+
+test('BK-020/BK-075 gate adopt: the id of the proposal binds the approval; verify.md is one of the shown documents', async () => {
+  const w = world();
+  const shown = await runPropose(w, []);
+  assert.strictEqual(shown.code, 0, shown.message || shown.text);
+  const id = /\/forge:approve adopt ([0-9a-f]{6})/.exec(shown.text)[1];
+  const typed = (word) => approve.run(w.ctx({ origin: 'typed', command: 'approve' }), ['adopt', word], { ticket: { prompt_id: 'p-test' }, loadLib: () => null });
+  const wrong = await typed(id === 'abcdef' ? 'fedcba' : 'abcdef');
+  assert.deepStrictEqual([wrong.ok, wrong.code], [false, 'T04']);
+  const verify = path.join(w.ctx().repo.top, 'docs', 'pay', 'verify.md');
+  const before = fs.readFileSync(verify, 'utf8');
+  fs.appendFileSync(verify, '\n');
+  const changed = await typed(id);
+  assert.deepStrictEqual([changed.ok, changed.code], [false, 'T04']);
+  fs.writeFileSync(verify, before);
+  const result = await typed(id);
+  assert.strictEqual(result.ok, true, JSON.stringify(result));
 });

@@ -199,7 +199,7 @@ function lintAc(req, ac, add) {
   if (!ac.id.startsWith('AC-' + req.id.slice(2) + '.')) add('L02', ac.id, `${ac.id} does not belong to ${req.id}`);
   if (ac.withdrawn) return;
   for (const tag of ac.tags) if (!AC_TAGS.includes(tag.split(':')[0].trim())) add('L14', ac.id, `${ac.id}: unknown tag "${tag}"`);
-  if (!/\bgiven\b.*\bwhen\b.*\bthen\b/i.test(ac.text)) add('L14', ac.id, `${ac.id} must have the form "Given ..., when ..., then ..."`);
+  if (!/\bgiven\b.*\bwhen\b.*\bthen\b/is.test(ac.text)) add('L14', ac.id, `${ac.id} must have the form "Given ..., when ..., then ..."`);
   if (ac.tags.some((tag) => NEED_EXAMPLE.includes(tag)) && !/Example: \S/.test(ac.text)) {
     add('L15', ac.id, `${ac.id} is tagged [${ac.tags.join(', ')}] and has no "Example:" with real values or rule rows`);
   }
@@ -212,6 +212,7 @@ function lintReqs(spec, add, uniq) {
     uniq(req.id);
     for (const ac of req.acs) uniq(ac.id);
     for (const ac of req.acs) lintAc(req, ac, add);
+    for (const line of req.bad || []) add('L14', req.id, `${req.id}: bad criterion line "${line.slice(0, 80)}" (use "- AC-nnn.n [tags]: Given ..., when ..., then ...")`);
     if (req.withdrawn) continue;
     const live = req.acs.filter((ac) => !ac.withdrawn);
     if (!['yes', 'no'].includes(req.visible)) add('L11', req.id, `${req.id} needs the line "user-visible: yes" or "user-visible: no"`);

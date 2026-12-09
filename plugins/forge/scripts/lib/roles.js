@@ -11,7 +11,7 @@ const ROLES = {
   designer: { write: 'ui', cli: ['ui'].concat(COMMON) },
   'ui-reviewer': { write: 'ui', cli: ['ui'].concat(COMMON) },
   saboteur: { write: 'sabotage', cli: [] },
-  reviewer: { write: 'none', cli: ['review-check', 'trace'].concat(COMMON) },
+  reviewer: { write: 'none', cli: ['trace'].concat(COMMON) },
   scout: { write: 'none', cli: [] },
   'spec-checker': { write: 'none', cli: [] },
 };

@@ -28,6 +28,7 @@ const TEXT = {
   noChecks: 'lessons: checks are not part of this plugin version yet (forge stage 2)',
   changed: 'lessons: the incidents changed after the last "forgectl retro". Run forgectl retro again.',
   slotArmed: 'lessons: --slot needs an active forge feature on this branch',
+  changedSince: (n) => `lessons: candidate ${n} changed after /forge:lessons list showed it. Not saved. Type /forge:lessons list, read it again, then accept.`,
 };
 
 function personalOf(ctx) {
@@ -445,11 +446,16 @@ function accept(ctx, numbers) {
     const out = { saved: [], refused: [] };
     const rows = [];
     docs.rows = rows;
+    const shown = lessons.shownHashes(personalOf(ctx));
     for (const raw of numbers) {
       const n = String(raw);
       const cand = recordsOf(docs.pending).find((record) => record.id === n);
       if (!cand) {
         out.refused.push({ n, msg: `lessons: no candidate ${n}` });
+        continue;
+      }
+      if (shown.has(n) && shown.get(n) !== lessons.candidateHash(cand)) {
+        out.refused.push({ n, msg: TEXT.changedSince(n) });
         continue;
       }
       let result;
@@ -472,6 +478,18 @@ function accept(ctx, numbers) {
     for (const item of out.saved) note(ctx, 'lesson.saved', { action: 'accept', id: item.id, n: Number(item.n) });
     return out;
   });
+}
+
+/**
+ * Record the pending candidates a typed list shows: one protected row "shown" with the full hash of each. accept refuses a candidate that differs from it.
+ * <remarks>Call it only from the typed list (a hook). It throws under the sandbox, so a Bash call cannot record what the user saw.</remarks>
+ */
+function markShown(ctx, records) {
+  const list = (records || []).filter((record) => record && has(record.id));
+  if (list.length === 0) return;
+  const hashes = {};
+  for (const record of list) hashes[String(record.id)] = lessons.candidateHash(record);
+  protect(ctx, [{ sub: 'shown', ids: list.map((record) => String(record.id)), hashes }]);
 }
 
 /** Remove candidates and write a tombstone for the cause of each: { ok, lines, errors }. */
@@ -570,4 +588,4 @@ function exportLine(ctx, id) {
   return { ok: true, line: parts.join(' | '), errors: [] };
 }
 
-module.exports = { queue, accept, drop, retire, setLevel, exportLine, openDoc, saveDoc, TEXT, KINDS, LEVELS, BACKUPS };
+module.exports = { queue, accept, markShown, drop, retire, setLevel, exportLine, openDoc, saveDoc, TEXT, KINDS, LEVELS, BACKUPS };

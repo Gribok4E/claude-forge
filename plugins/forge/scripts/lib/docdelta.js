@@ -11,6 +11,7 @@ const ROW_ID = new RegExp('^\\|\\s*`?(' + ID + ')(?:\\.\\.(?:AC-\\d{3}\\.)?\\d+)
 const ANY_HEAD = /^(#{1,6})\s+(.*)$/;
 const FENCE = /^(```|~~~)\s*([\w-]*)\s*$/;
 const RANGE = /^(AC-\d{3})\.(\d+)\.\.(?:AC-\d{3}\.)?(\d+)$/;
+const NO_TABLE = /^\s*no table:\s*(BR-\d{3})(?![\w.-])/i;
 const MAX_RANGE = 99;
 
 function sha(text) {
@@ -85,13 +86,18 @@ function walker() {
       if (line.trim() !== '' && /^\s*/.exec(line)[0].length > state.item.indent) return add(state.item.id, line);
       state.item = null;
     }
+    const own = NO_TABLE.exec(line);
+    if (own) return add(own[1], line);
     if (line.trim() !== '') add(home(), line);
   }
 
   return { map, feed };
 }
 
-/** Cut a document into blocks by ID: { text: Map<key, string>, hash: Map<key, hex> }. Keys: an ID, "prose:<heading path>", "block:forge-<name>". */
+/**
+ * Cut a document into blocks by ID: { text: Map<key, string>, hash: Map<key, hex> }. Keys: an ID, "prose:<heading path>", "block:forge-<name>".
+ * @remarks A "no table: BR-nnn ..." line belongs to that rule, not to the rule heading above it.
+ */
 function blocks(text) {
   const walk = walker();
   for (const line of hash.normalize(typeof text === 'string' ? text : '').split('\n')) walk.feed(line);

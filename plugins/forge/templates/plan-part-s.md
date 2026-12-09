@@ -17,6 +17,8 @@ none
 ### Verify commands
 
 <!-- No shell: no "cd", no "&&", no pipe. Use the keys cwd and env. -->
+<!-- results is required: "<glob> trx|junit", the result file that the test command writes. "none" is refused at the baseline. -->
+<!-- .NET: the block below. Node: each command is node --test --test-reporter=junit --test-reporter-destination=TestResults/node.xml test/ and results is TestResults/*.xml junit. Other stacks: see the recipe (recipes/<stack>/recipe.md). -->
 ```forge-verify
 task: ./dev test
 milestone: ./dev verify

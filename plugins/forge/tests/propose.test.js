@@ -57,6 +57,10 @@ async function pass(w, gate, mods) {
   await approveGate(w, gate, mods);
 }
 
+function toApprove(gate, hashes, args) {
+  return `To approve, the user types alone on one line:  /forge:approve ${gate} ${propose.lib.proposalId(hashes, args || [])}`;
+}
+
 function refused(r, code, text) {
   assert.strictEqual(r.code, 1, r.lines.join('\n'));
   assert.strictEqual(r.lines[0], `REFUSED ${code}: ${text}`);
@@ -142,7 +146,7 @@ test('a saved proposal: summary in the fixed order, presented copy, ledger event
     'Weakened: none',
     'Not verified: none',
     'Veto list (O3): none',
-    'To approve, the user types alone on one line:  /forge:approve spec',
+    toApprove('spec', { [key]: full }),
   ]);
   const copy = fs.readFileSync(path.join(w.top, '.git', 'forge', 'feat', 'presented', 'spec', 'docs', 'feat', 'spec.md'), 'utf8');
   assert.strictEqual(copy, hash.normalize(world.FILES[key]));
@@ -172,7 +176,7 @@ test('M1 is read as m1; the plan is hashed by its contract part', async () => {
   assert.strictEqual(r.code, 0, r.lines.join('\n'));
   assert.strictEqual(r.lines[0], 'PROPOSAL m1  feature feat  tier M  (proposal 1 for this gate)');
   assert.strictEqual(r.lines[1], 'Documents: none');
-  assert.strictEqual(r.lines[r.lines.length - 1], 'To approve, the user types alone on one line:  /forge:approve m1');
+  assert.strictEqual(r.lines[r.lines.length - 1], toApprove('m1', {}));
   assert.deepStrictEqual(r.ctx.gate, { name: 'm1', kind: 'milestone', n: 1, args: [] });
 });
 
@@ -420,7 +424,7 @@ test('the summary stays inside 40 lines and always ends with the line to type', 
   assert.strictEqual(r.code, 0);
   assert.ok(r.lines.length <= 40, 'lines: ' + r.lines.length);
   assert.ok(r.lines.includes('extra line 20') && !r.lines.includes('extra line 21'));
-  assert.strictEqual(r.lines[r.lines.length - 2], 'To approve, the user types alone on one line:  /forge:approve spec');
+  assert.strictEqual(r.lines[r.lines.length - 2], toApprove('spec', w.events('gate.proposed').pop().data.hashes));
   const veto = r.lines.find((line) => line.startsWith('Veto list (O3): '));
   assert.match(veto, /; and 37 more \(see the full lists\)$/);
   assert.ok(veto.length <= 240, veto);
@@ -446,7 +450,8 @@ test('adopt: no record is needed; the copy and the hashes go to <control root>/a
   assert.strictEqual(code, 0, box.lines.join('\n'));
   assert.deepStrictEqual(seen.args, ['feat', '--tier', 'M']);
   assert.strictEqual(box.lines[0], 'PROPOSAL adopt  feature feat  (proposal 1 for this gate)');
-  assert.strictEqual(box.lines[box.lines.length - 1], 'To approve, the user types alone on one line:  /forge:approve adopt');
+  const shownManifest = JSON.parse(fs.readFileSync(path.join(repo.top, '.git', 'forge', 'adopt', 'feat', 'presented', propose.lib.MANIFEST), 'utf8'));
+  assert.strictEqual(box.lines[box.lines.length - 1], toApprove('adopt', shownManifest.hashes, ['feat', '--tier', 'M']));
   const dir = path.join(repo.top, '.git', 'forge', 'adopt', 'feat', 'presented');
   assert.strictEqual(fs.readFileSync(path.join(dir, 'docs', 'feat', 'spec.md'), 'utf8'), hash.normalize(world.FILES['docs/feat/spec.md']));
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, propose.lib.MANIFEST), 'utf8'));
@@ -488,7 +493,7 @@ test('through forgectl: exit 0 with the summary, exit 1 with REFUSED in the firs
   const lines = ok.stdout.trim().split('\n');
   assert.strictEqual(lines[0], 'PROPOSAL spec  feature feat  tier S  (proposal 1 for this gate)');
   assert.ok(lines.includes('Veto list (O3): D-001 retry count 3'));
-  assert.strictEqual(lines[lines.length - 1], 'To approve, the user types alone on one line:  /forge:approve spec');
+  assert.strictEqual(lines[lines.length - 1], toApprove('spec', w.events('gate.proposed').pop().data.hashes));
   w.repo.write('gate-knobs.json', '{ "lintFail": true }\n');
   const red = call(['spec']);
   assert.strictEqual(red.status, 1);

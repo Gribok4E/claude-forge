@@ -12,6 +12,9 @@ const OPERATIONS = [
   ['REVERT_HEAD', 'revert'], ['BISECT_START', 'bisect'],
 ];
 const CODE_PHASES = new Set(['build', 'finish', 'done']);
+const REVERTABLE = ['spec.md', 'design.md', 'plan.md'];
+const TIERS = ['S', 'M', 'L'];
+const DEPTHS = ['standard', 'deep'];
 
 function item(code, level, line, action, extra) {
   return Object.assign({ code, level, line, action: action || null }, extra);
@@ -39,8 +42,11 @@ function recordChecks(ctx, list) {
     return false;
   }
   if (c.damaged) {
+    const name = ctx.feature.name;
+    const docs = typeof c.docsPath === 'string' && c.docsPath !== '' ? c.docsPath : `docs/${name}`;
+    const facts = TIERS.includes(c.tier) && DEPTHS.includes(c.depth) && c.base && (c.base.ref || c.base.sha) ? '' : ' --base <branch> --tier <S|M|L> --depth <standard|deep>';
     list.push(item('K02', 'block',
-      `the record of "${ctx.feature.name}" is damaged (${c.damaged.why}). Code stays locked. Run: forgectl propose adopt ${ctx.feature.name}. Then the user types: /forge:approve adopt`,
+      `the record of "${name}" is damaged (${c.damaged.why}). Code stays locked. ${docs}/spec.md must exist and be committed. Then run: forgectl propose adopt ${name}${facts}. Then the user types: /forge:approve adopt`,
       '/forge:approve adopt', { feature: ctx.feature.name, why: c.damaged.why }));
     return false;
   }
@@ -68,7 +74,6 @@ function documentChecks(ctx, list) {
     if (own === 'stale') {
       const doc = pathOfKey(firstDiff(gate.approved.hashes, hashes[name]));
       const dir = path.join(ctx.feature.paths.approved, name);
-      const copy = paths.toRel(ctx.repo.top, dir) || dir.replace(/\\/g, '/');
       if (change === undefined) change = openChange(ctx);
       if (change) {
         list.push(item('K03', 'warn',
@@ -77,8 +82,9 @@ function documentChecks(ctx, list) {
         continue;
       }
       const locked = c.kind === 'program' ? '' : ' Code is locked.';
+      const undo = REVERTABLE.includes(path.posix.basename(doc)) ? `forgectl change revert ${doc}` : 'undo it with Edit';
       list.push(item('K03', 'warn',
-        `${doc} changed after the approval of gate ${name}.${locked} Undo the edit (approved copy: ${copy}/) or the user types /forge:change <text>`,
+        `${doc} changed after the approval of gate ${name}.${locked} Undo the edit (${undo}) or the user types /forge:change <text>`,
         '/forge:change <text>', { gate: name, path: doc, approvedDir: dir }));
     } else if (own === 'redo') {
       const doc = pathOfKey(firstDiff(gate.proposed.hashes, hashes[name]));

@@ -24,7 +24,8 @@ function put(dir, rel, text) {
   fs.writeFileSync(file, text);
 }
 
-function approve(gate, rel, text) {
+function approve(gate, rel, text, work) {
+  if (work !== undefined) repo.write(rel, work);
   helper.approveFixture(ctx, gate, [rel]);
   put(approved.dir(ctx, gate), rel, text);
   ctx.reload();
@@ -85,8 +86,8 @@ test('text: a path that leaves the folder, a folder, a bad gate and a ctx withou
 });
 
 test('text: a BOM is removed', () => {
-  put(approved.dir(ctx, 'spec'), 'docs/feat/bom.md', '\uFEFF# Bom\n');
-  assert.strictEqual(approved.text(ctx, 'spec', 'docs/feat/bom.md'), '# Bom\n');
+  approve('bom', 'docs/feat/bom.md', '\uFEFF# Bom\n', '# Bom\n');
+  assert.strictEqual(approved.text(ctx, 'bom', 'docs/feat/bom.md'), '# Bom\n');
 });
 
 test('textOf: the newest approved gate that holds the file', () => {
@@ -94,9 +95,11 @@ test('textOf: the newest approved gate that holds the file', () => {
   approve('design', 'docs/feat/design.md', '# Design\n');
   assert.deepStrictEqual(approved.textOf(ctx, 'docs/feat/design.md'), { gate: 'design', text: '# Design\n' });
   assert.deepStrictEqual(approved.textOf(ctx, 'docs/feat/spec.md'), { gate: 'spec', text: '# Spec\n\nR-001 one rule\n' });
-  put(approved.dir(ctx, 'design'), 'docs/feat/spec.md', '# Spec as shown at the design gate\n');
+  put(approved.dir(ctx, 'design'), 'docs/feat/spec.md', '# Spec no key of the design gate holds\n');
+  assert.deepStrictEqual(approved.textOf(ctx, 'docs/feat/spec.md'), { gate: 'spec', text: '# Spec\n\nR-001 one rule\n' });
+  approve('design', 'docs/feat/spec.md', '# Spec as shown at the design gate\n', '# Spec as shown at the design gate\n');
   assert.deepStrictEqual(approved.textOf(ctx, 'docs/feat/spec.md'), { gate: 'design', text: '# Spec as shown at the design gate\n' });
-  approve('spec', 'docs/feat/spec.md', '# Spec, approved again\n');
+  approve('spec', 'docs/feat/spec.md', '# Spec, approved again\n', '# Spec, approved again\n');
   assert.deepStrictEqual(approved.textOf(ctx, 'docs/feat/spec.md'), { gate: 'spec', text: '# Spec, approved again\n' });
 });
 
@@ -107,7 +110,7 @@ test('textOf: a folder of a gate that is not approved is not read', () => {
   assert.ok(ctx.feature.control.gates.plan && ctx.feature.control.gates.plan.approved === null);
   put(approved.dir(ctx, 'plan'), 'docs/feat/plan.md', '# Plan, proposed and never approved\n');
   assert.strictEqual(approved.textOf(ctx, 'docs/feat/plan.md'), null);
-  assert.strictEqual(approved.text(ctx, 'plan', 'docs/feat/plan.md'), '# Plan, proposed and never approved\n', 'text() reads the folder it is asked for');
+  assert.strictEqual(approved.text(ctx, 'plan', 'docs/feat/plan.md'), null, 'a gate that is not approved has no approved text');
   assert.strictEqual(approved.textOf(ctx, '../../secret.txt'), null);
   assert.strictEqual(approved.textOf(helper.ctxFor(makeBare()), 'a.txt'), null);
 });

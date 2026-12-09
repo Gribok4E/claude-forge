@@ -68,7 +68,7 @@ function specIds(docs) {
   return {
     items: new Map(decisions.items.filter((item) => item.id).map((item) => [item.id, item])),
     rules: new Map(domain.rules.map((rule) => [rule.id, rule])),
-    rows: new Set(spec.rules.flatMap((table) => table.rows.map((row) => row[0]))),
+    rows: new Set([...spec.rules.flatMap((table) => table.rows.map((row) => row[0])), ...spec.states.flatMap((table) => table.ids || [])]),
     withdrawn: new Set([
       ...spec.reqs.filter((req) => req.withdrawn).map((req) => req.id),
       ...spec.reqs.flatMap((req) => req.acs.filter((ac) => ac.withdrawn || req.withdrawn).map((ac) => ac.id)),

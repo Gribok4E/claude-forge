@@ -12,6 +12,9 @@ const SEPARATORS = /\r?\n|;|&&|\|\||\||&/;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+/;
 const WRAPPER = /^(?:command|time|nohup|exec|eval|builtin|then|do|else|elif|if|while|until)\s+/;
 const OPENER = /^(?:[({!]\s*|\\(?=[A-Za-z]))/;
+const HEAD_WORD = /^(?:"[^"$`\\]*"|'[^']*'|\\[^\s]|[^\s"'\\$`;&|<>(){}])+(?=\s|$)/;
+const HOME_WORD = /(^|[\s"'=:>(])(?:~|\$HOME\b|\$\{HOME\})(?=[/\\\s"']|$)/g;
+const GIT_ENV_DIR = /(?:^|[\s(])GIT_(?:DIR|WORK_TREE)=("[^"]*"|'[^']*'|[^\s;&|)]*)/g;
 const RUNNER = new RegExp('^(?:'
   + 'sudo(?:\\s+-[A-Za-z]*[ughpCTR]\\s+\\S+|\\s+-\\S+)*'
   + '|doas(?:\\s+-u\\s+\\S+|\\s+-\\S+)*'
@@ -84,6 +87,16 @@ function clean(segment) {
     text = text.replace(OPENER, '').replace(ASSIGNMENT, '').replace(WRAPPER, '');
   } while (text !== before);
   return text;
+}
+
+/** A segment with its command word in plain form: no quotes, no backslashes, no folder and no .exe. /bin/rm gives rm, "rm" gives rm. */
+function plainHead(segment) {
+  const head = HEAD_WORD.exec(segment);
+  if (!head || !/["'\\/]/.test(head[0])) return segment;
+  const windows = /^["']?[A-Za-z]:\\/.test(head[0]);
+  const joined = head[0].replace(/"([^"]*)"|'([^']*)'/g, (all, a, b) => (a !== undefined ? a : b));
+  const name = (windows ? joined.split(/[\\/]/).pop() : joined.split('/').pop().replace(/\\(.)/g, '$1')).replace(/\.exe$/i, '');
+  return name === '' ? segment : name + segment.slice(head[0].length);
 }
 
 function closing(text, from) {
@@ -168,12 +181,15 @@ function pieces(command, depth) {
   const add = (segment) => {
     let raw = clean(segment);
     let top = true;
+    let source = segment;
     while (raw !== '') {
-      const plain = plainGit(raw);
-      found.push({ raw, text: plain.text, top });
+      const head = plainHead(raw);
+      const plain = plainGit(head);
+      found.push({ raw, text: plain.text, top, source });
       inner(plain.extra);
-      const next = raw.replace(RUNNER, '');
-      if (next === raw) break;
+      source = '';
+      const next = head.replace(RUNNER, '');
+      if (next === head) break;
       raw = clean(next);
       top = false;
     }
@@ -284,12 +300,72 @@ function pathRe(value) {
   return parts.length === 0 ? NEVER : parts.join('[/\\\\]');
 }
 
+/** A folder of forge as it can be spelled: as given, its real path, and /tmp for /private/tmp (and back). */
+function spellings(value) {
+  if (typeof value !== 'string' || value.trim() === '') return [];
+  const found = [value];
+  try {
+    found.push(fs.realpathSync(value));
+  } catch (err) {
+    void err;
+  }
+  for (const item of found.slice()) {
+    const slashed = item.replace(/\\/g, '/');
+    const moved = /^\/private\/(?:tmp|var|etc)(?=\/|$)/.test(slashed) ? slashed.slice('/private'.length) : /^\/(?:tmp|var|etc)(?=\/|$)/.test(slashed) ? '/private' + slashed : null;
+    if (moved) found.push(moved);
+  }
+  return unique(found);
+}
+
+function placeRe(value) {
+  const list = spellings(value).map(pathRe);
+  return list.length === 0 ? NEVER : `(?:${list.join('|')})`;
+}
+
 function source(text, ctx) {
   return String(text)
     .split('{git}').join(GIT)
-    .split('{commonDir}').join(pathRe(ctx.commonDir))
-    .split('{pluginRoot}').join(pathRe(ctx.pluginRoot))
-    .split('{personal}').join(pathRe(ctx.personalDir));
+    .split('{commonDir}').join(placeRe(ctx.commonDir))
+    .split('{pluginRoot}').join(placeRe(ctx.pluginRoot))
+    .split('{personal}').join(placeRe(ctx.personalDir));
+}
+
+/** A text with ~, $HOME and ${HOME} at the start of a word replaced by the home folder. */
+function homeForm(text, home) {
+  return typeof home === 'string' && home !== '' ? text.replace(HOME_WORD, (all, lead) => lead + home.replace(/[\\/]+$/, '')) : text;
+}
+
+/** A text where each absolute glob word that fits a folder of forge, part by part, is replaced by that folder. */
+function globForm(text, places) {
+  return text.replace(/(^|[\s"'=>])(\/[^\s"']*[*?[{][^\s"']*)/g, (all, lead, word) => {
+    const parts = word.split('/');
+    for (const place of places) {
+      const want = place.replace(/\\/g, '/').replace(/\/+$/, '').split('/');
+      if (parts.length < want.length) continue;
+      const fits = want.every((part, i) => {
+        if (parts[i] === part) return true;
+        const re = /[*?[{]/.test(parts[i]) ? globRe(parts[i]) : null;
+        return re !== null && re.test(part);
+      });
+      if (fits) return lead + want.concat(parts.slice(want.length)).join('/');
+    }
+    return all;
+  });
+}
+
+/** More spellings for the "anywhere" rules: the home folder written out, and glob words that fit a folder of forge. */
+function placeForms(list, ctx) {
+  const home = typeof ctx.home === 'string' ? ctx.home : require('node:os').homedir();
+  const places = [ctx.pluginRoot, ctx.personalDir, ctx.commonDir].flatMap(spellings);
+  const found = list.slice();
+  for (const item of list) {
+    const homed = homeForm(item, home);
+    const globbed = globForm(homed, places);
+    for (const form of [homed, globbed]) {
+      if (form !== item) found.push(form, ...canon(form));
+    }
+  }
+  return unique(found);
 }
 
 function regex(text, ctx, flags, anchored) {
@@ -354,14 +430,15 @@ function listsOf(rules, ctx) {
 
 /**
  * The guard verdict for a command: { hit: null | { id, class, decision, text, segment } }.
- * ctx: { armed, commonDir, pluginRoot, personalDir, rules, only: 'always' | 'rules', projects, startDir }. A deny wins over a guard.
+ * ctx: { armed, commonDir, pluginRoot, personalDir, rules, only: 'always' | 'rules', projects, startDir, cwd, home }. A deny wins over a guard.
+ * cwd: the folder of the shell; relative paths are read from it too. home: the home folder for ~ and $HOME (default: os.homedir()).
  * projects: Compose project names made by forge; a rule with "project" does not hit a command that names one of them.
  */
 function check(command, ctx) {
   const given = ctx || {};
   const rules = given.rules || loadRules(given.pluginRoot);
   const segments = split(command);
-  const all = wide(command, given.startDir);
+  const all = placeForms(wide(command, given.startDir || given.cwd), given);
   let first = null;
   for (const list of listsOf(rules, given)) {
     for (const rule of list) {
@@ -550,7 +627,7 @@ function gitTargets(segment) {
 
 /**
  * The folders a command works in besides the cwd: { dirs: [absolute], unknown }.
- * dirs: cd and pushd targets (in order) and the values of git -C, --git-dir and --work-tree. unknown: a folder that is a variable or $( ).
+ * dirs: cd and pushd targets (in order), the values of git -C, --git-dir and --work-tree, and of GIT_DIR= and GIT_WORK_TREE=. unknown: a folder that is a variable or $( ).
  */
 function movedDirs(command, cwd, home) {
   const user = home || require('node:os').homedir();
@@ -566,6 +643,11 @@ function movedDirs(command, cwd, home) {
       } else if (moved) {
         out.unknown = true;
       }
+    }
+    for (const match of (item.source || '').matchAll(GIT_ENV_DIR)) {
+      const value = /^["']/.test(match[1]) ? match[1].slice(1, -1) : match[1];
+      if (knownDir(value)) out.dirs.push(path.resolve(current, expandHome(value, user)));
+      else out.unknown = true;
     }
     if (!GIT_WORD.test(item.text)) continue;
     const own = gitTargets(item.text);

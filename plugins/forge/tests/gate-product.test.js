@@ -167,7 +167,7 @@ test('gate product: propose prints the proposal within 40 lines; a red lint refu
     'What it is: product: docs/billing/product.md, architecture.md, roadmap.md',
     'requirements: 3 of 4 in an item, 1 marked later',
     'branch model: integration branch main (D-011)',
-    'To approve, the user types alone on one line:  /forge:approve product',
+    lines.find((line) => /^To approve, the user types alone on one line: {2}\/forge:approve product [0-9a-f]{6}$/.test(line)),
   ]) assert.ok(lines.includes(wanted), wanted + '\n' + lines.join('\n'));
   assert.ok(lines.length <= 40);
   assert.deepStrictEqual(store.lastEvent(ctx, 'gate.proposed').data.lintSet, ['change', 'committed', 'program', 'architecture']);

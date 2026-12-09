@@ -153,7 +153,8 @@ test('fix: a human finding is closed as fixed only with --missed-by and --cause'
   assert.strictEqual(added.code, 0, added.lines.join('\n'));
   const recorded = s.events('finding.added').map((event) => event.data);
   assert.deepStrictEqual(recorded.map((item) => [item.id, item.source, item.scope, item.fix]), [['FD-001', 'human', 'fix', 1], ['FD-002', 'human', 'fix', 1]]);
-  const sha = s.repo.git(['rev-parse', 'HEAD']);
+  s.repo.write('src/Refund.cs', 'currency fixed\n');
+  const sha = s.repo.commit('fix: currency');
   const refused = await s.review('close', 'FD-001', '--fixed', sha, '--test', 'RefundTests.Currency');
   assert.strictEqual(refused.code, 1);
   assert.strictEqual(refused.message, 'FD-001: name the check that missed it: --missed-by <check> --cause <code>.');

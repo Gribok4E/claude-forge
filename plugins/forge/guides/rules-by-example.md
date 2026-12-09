@@ -19,6 +19,7 @@ A business rule is proven by rows, not by prose. Each row becomes one test with 
 5. State table rules:
    - `field:`, `states:` with exactly one `(initial)`, final states marked `(final)`, `events:`, one table.
    - Every state can be reached. A state without an exit is `(final)`.
+   - A final state has no row to another state. A row back to the same state is allowed, for example a replay: `| BR-002.2 | done | complete | done | - | edge |`.
    - A pair of state and event is listed once, or twice when both rows have a guard.
    - Do not list every rejected pair. The export adds each missing pair as a `REJECT` row with an id from `BR-nnn.101`.
 6. Run `forgectl rules lint`. Fix until the first line ends with `GREEN`. A value you do not know is a question for the user, never a guess.

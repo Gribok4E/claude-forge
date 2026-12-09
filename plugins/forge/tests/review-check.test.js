@@ -20,7 +20,7 @@ const NO_ROUND = 'review-check: no open round. Run forgectl review-check pack fi
 
 function setup(t, options) {
   const opts = Object.assign({ tier: 'M', depth: 'standard', arm: true }, options);
-  const repo = makeRepo({ files: { 'src/Refund.cs': CODE, 'docs/feat/spec.md': SPEC, 'docs/feat/decisions.md': '## D-031\n\n## D-032\n', 'docs/domain.md': '- BR-099\n' } });
+  const repo = makeRepo({ files: { 'src/Refund.cs': CODE, 'docs/feat/spec.md': SPEC, 'docs/feat/decisions.md': '## D-031\n\n## D-032\n\nDefer FD-001.\n', 'docs/domain.md': '- BR-099\n' } });
   const env = envFor(repo, { HOME: path.join(repo.root, 'home'), CLAUDE_CONFIG_DIR: path.join(repo.root, 'home', '.claude') });
   repo.git(['checkout', '-q', '-b', 'feature/x']);
   const ctx = opts.arm ? armFixture(repo, { tier: opts.tier, depth: opts.depth, ctx: { env } }) : ctxFor(repo, { env });
@@ -133,7 +133,7 @@ test('review-check: add records valid findings, refuses bad ones with the exact 
   assert.ok(mixed.lines.includes('recorded 1 new findings, rejected 4 (source review)'));
   assert.ok(mixed.lines.some((line) => line.startsWith('  FD-001 major src/Refund.cs:3 AC-004.2,BR-012 ')));
   assert.ok(mixed.lines.includes('rejected items: send them back to the same reviewer once. Do not repair them yourself.'));
-  assert.ok(mixed.lines[mixed.lines.length - 1].startsWith('next: write the failing test for FD-001'), 'tier S has no verifier agent');
+  assert.strictEqual(mixed.lines[mixed.lines.length - 1], 'next: send the rejected items back, then forgectl review-check add <path> with the repaired answer. The lens counts as reported only then.');
   assert.strictEqual(s.events('finding.added').length, 1);
   const reported = s.events('review.reported');
   assert.strictEqual(reported.length, 1);
@@ -216,6 +216,7 @@ test('review-check: the whole loop: verdict, close, round CONTINUE, then READY',
   assert.strictEqual(early2.code, 1);
   assert.strictEqual(early2.message, 'FD-002: a major finding is closed as rejected only after a verifier refuted it, or with --accepted <D-nnn>.');
 
+  s.ctx.append('brief.written', { id: 'reviewer-refute-1', role: 'reviewer', agent: 'forge:reviewer', lines: 1, hash: 'h', base: null, refute: ['FD-001', 'FD-002'] });
   const verdicts = await s.call('verdict', s.file({ verdicts: [
     { id: 'FD-001', verdict: 'confirmed', proof: 'test', test: 'RefundTests.AC_004_2', note: 'expected 400, got 200' },
     { id: 'FD-002', verdict: 'refuted', note: 'src/Refund.cs:2 already checks it' },
@@ -234,7 +235,8 @@ test('review-check: the whole loop: verdict, close, round CONTINUE, then READY',
   assert.strictEqual(open.lines[2], 'decision: CONTINUE');
   assert.strictEqual(open.lines[3], 'next: fix FD-001 with a task card (forgectl task start <T>), then forgectl verify --final, then forgectl review-check pack --scope branch');
 
-  const sha = s.repo.git(['rev-parse', 'HEAD']);
+  s.repo.write('src/Refund.cs', CODE + 'line 6 fixed\n');
+  const sha = s.repo.commit('fix: FD-001');
   const noTest = await s.call('close', 'FD-001', '--fixed', sha);
   assert.strictEqual(noTest.message, 'FD-001: name the test that proves the fix (--test), or give --no-test "<reason>" (it is listed under Weakened).');
   const offBranch = await s.call('close', 'FD-001', '--fixed', '0123456789abcdef0123456789abcdef01234567', '--test', 'RefundTests.AC_004_2');
@@ -364,9 +366,10 @@ test('review-check: add takes the result file of the deep attack run (actor, ab,
   assert.deepStrictEqual(checked.errors || [], [], 'the input has the shape that the deep run stores');
   data.findings.push({ error: 'no answer of the attacker for actor a3' });
   const result = await s.call('add', s.file(data), '--source', 'attack');
-  assert.strictEqual(result.code, 0, result.text);
+  assert.strictEqual(result.code, 1, 'a run without a result is a rejected item: ' + result.text);
   assert.ok(result.lines.includes('finding 4: the run gave no result: no answer of the attacker for actor a3'), result.text);
-  assert.ok(result.lines.includes('recorded 3 new findings, rejected 0 (source attack)'), result.text);
+  assert.ok(result.lines.includes('recorded 3 new findings, rejected 1 (source attack)'), result.text);
+  assert.ok(result.lines.includes('attack pass not recorded: 0 rejected, 1 without a result. Repair the file and add it again.'), result.text);
   const added = s.events('finding.added').map((event) => event.data);
   assert.deepStrictEqual(added.map((item) => [item.source, item.severity, item.file, item.line, item.refs]), [
     ['attack', 'blocker', 'tests/attack/a1-refund.test.js', 1, ['AB-003']],
@@ -447,7 +450,8 @@ test('review-check: close in a final round names forgectl verify --final until t
 test('review-check: close refuses a --cause that is not in rules/causes.json', async (t) => {
   const s = setup(t);
   await s.call('add', s.file({ findings: [{ severity: 'minor', title: 'Please rename the endpoint', evidence: 'The reviewer says the name does not fit the API guide.' }] }), '--source', 'human');
-  const sha = s.repo.git(['rev-parse', '--short', 'HEAD']);
+  s.repo.write('src/Refund.cs', CODE + 'line 6 renamed\n');
+  const sha = s.repo.commit('fix: rename').slice(0, 7);
   const refused = await s.call('close', 'FD-001', '--fixed', sha, '--missed-by', 'review', '--cause', 'human-review');
   assert.strictEqual(refused.code, 2);
   assert.strictEqual(refused.message, 'forgectl review-check: --cause "human-review" is not a cause code of rules/causes.json. For a defect that reached a person or CI: review.missed.');
@@ -492,9 +496,9 @@ test('review-check: close with a decision of the user, and as a duplicate', asyn
   await s.call('pack', '--scope', 'branch');
   await reportRound(s, { all: [good(), good({ title: 'Second claim', line: 4 })] });
   assert.strictEqual((await s.call('close', 'FD-001', '--accepted', 'D-404')).message, 'D-404 is not an answered decision in decisions.md.');
-  assert.strictEqual((await s.call('close', 'FD-001', '--deferred', 'D-032')).code, 0);
   assert.strictEqual((await s.call('close', 'FD-002', '--duplicate', 'FD-001')).code, 0);
-  assert.deepStrictEqual(s.events('finding.closed').map((event) => [event.data.id, event.data.end]), [['FD-001', 'deferred'], ['FD-002', 'duplicate']]);
+  assert.strictEqual((await s.call('close', 'FD-001', '--deferred', 'D-032')).code, 0);
+  assert.deepStrictEqual(s.events('finding.closed').map((event) => [event.data.id, event.data.end]), [['FD-002', 'duplicate'], ['FD-001', 'deferred']]);
   assert.strictEqual((await s.call('close', 'FD-009', '--rejected', 'x')).message, 'FD-009 is not a finding of this feature.');
 });
 
@@ -521,7 +525,8 @@ test('review-check: close warns when the test name is not in the last test run o
   const s = setup(t);
   await s.call('pack', '--scope', 'milestone', '--milestone', 'M1');
   await reportRound(s, { all: [good({ severity: 'blocker' })] });
-  const sha = s.repo.git(['rev-parse', 'HEAD']);
+  s.repo.write('src/Refund.cs', CODE + 'line 6 fixed\n');
+  const sha = s.repo.commit('fix: FD-001');
   const run = path.join(s.ctx.feature.paths.evidence, 'r-0001');
   fs.mkdirSync(run, { recursive: true });
   fs.writeFileSync(path.join(run, 'results.xml'), 'x');

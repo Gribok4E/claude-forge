@@ -21,6 +21,9 @@ const MAX_LINE = 200;
 const MAX_ITEMS = 6;
 const MAX_REASONS = 5;
 const MAX_RULE_IDS = 60;
+const MAX_VALUES = 3;
+const GIVEN_CHARS = 50;
+const RESULT_CHARS = 100;
 const NOT_RUN = 'nothing was run. A green spec says the documents are consistent, not that the rules are right.';
 
 const memo = new WeakMap();
@@ -445,18 +448,29 @@ function rulesLine(ctx, docs, stats) {
   return parts.join(' ');
 }
 
-function valuesLine(docs) {
+/** One line of a cell: runs of white space shrink to one space, but not inside a `code span`, where every space is part of the value. */
+function exactLine(text) {
+  return String(text).split(/(`[^`\n]*`)/).map((part, i) => (i % 2 === 1 ? part.replace(/[\t\r\n]/g, ' ') : part.replace(/\s+/g, ' '))).join('').trim();
+}
+
+function exactCut(text, max) {
+  const line = exactLine(text);
+  return line.length > max ? line.slice(0, max - 3) + '...' : line;
+}
+
+/** The edge and abuse rows the user must check, one line per row. The given values may be cut; the result is shown whole up to RESULT_CHARS. */
+function valuesLines(docs) {
   const rows = [];
   for (const table of docs.spec.rules) {
     for (const row of table.rows) {
       if (row[row.length - 1] === 'normal' || row.length < 4) continue;
       const given = row.slice(1, -2).map((cell, i) => `${table.head[i + 1] || 'value'} ${cell}`).join(', ');
-      rows.push(`${row[0]} ${given} -> ${row[row.length - 2]}`);
+      rows.push(`${row[0]} ${exactCut(given, GIVEN_CHARS)} -> ${exactCut(row[row.length - 2], RESULT_CHARS)}`);
     }
   }
-  if (rows.length === 0) return null;
-  const shown = rows.slice(0, 4).map((row) => cut(row, 60));
-  return 'Please check these values: ' + shown.join('; ') + (rows.length > shown.length ? `; and ${rows.length - shown.length} more edge rows in the tables` : '');
+  const shown = rows.slice(0, MAX_VALUES).map((row, i) => (i === 0 ? 'Please check these values: ' : 'Please check also: ') + row);
+  if (rows.length > shown.length) shown.push(`... and ${rows.length - shown.length} more edge rows in the tables`);
+  return shown;
 }
 
 function decisionLines(docs, stats, label) {
@@ -491,6 +505,17 @@ function checkerLine(ctx) {
   return parts.length > 0 ? 'Checked by: ' + parts.join(', ') : 'Checked by: no checker run is recorded';
 }
 
+/**
+ * The checker findings Claude closed itself since the last spec approval: one line each.
+ * @remarks They are the notes "closed ..." of step 12 of the guide spec. The user did not see the finding, so the gate shows it.
+ */
+function closedLines(ctx) {
+  const list = store.events(ctx, { type: ['note.added', 'gate.approved'] });
+  const last = list.map((event) => event.type === 'gate.approved' && event.data && event.data.gate === 'spec').lastIndexOf(true);
+  const notes = list.slice(last + 1).filter((event) => event.type === 'note.added' && /^closed\b/i.test(String((event.data || {}).text || '').trim()));
+  return notes.map((event) => `checker finding closed by Claude, not asked: ${cut(String(event.data.text).trim().replace(/^closed\s*/i, ''), 120)}`);
+}
+
 function planLines(ctx, docs) {
   if (ctx.feature.control.tier !== 'S') return [];
   const plandoc = optional(ctx, 'lib', 'plandoc');
@@ -510,7 +535,7 @@ function gatesAfter(ctx) {
 }
 
 function capped(lines) {
-  const clean = lines.filter(Boolean).map((line) => cut(line, MAX_LINE));
+  const clean = lines.filter(Boolean).map((line) => exactCut(line, MAX_LINE));
   if (clean.length <= MAX_EXTRA) return clean;
   return clean.slice(0, MAX_EXTRA - 1).concat(`(${clean.length - MAX_EXTRA + 1} more lines are left out: run forgectl lint all)`);
 }
@@ -530,7 +555,7 @@ function summary(ctx) {
     `Read: ${docs.rel.spec} (${count(stats.prose, 'prose line')}, ${count(stats.tables + stats.states, 'table')})`,
     `Requirements ${stats.reqs}, criteria ${stats.acs}${manualText(docs)}`,
   ];
-  const extra = [changedLine(ctx, docs, label), rulesLine(ctx, docs, stats), valuesLine(docs)];
+  const extra = [changedLine(ctx, docs, label), rulesLine(ctx, docs, stats), ...valuesLines(docs)];
   if (cite.modelRead.length > 0) extra.push('Read by Claude, not checked by a script: ' + listed(cite.modelRead));
   extra.push(...decisionLines(docs, stats, label), targetLine(targets), checkerLine(ctx), ...planLines(ctx, docs));
   const notVerified = [NOT_RUN];
@@ -539,7 +564,7 @@ function summary(ctx) {
   return {
     what,
     sourcesNotChecked: cite.notChecked.map((item) => `${item.source} (${count(item.count, 'rule')})`),
-    weakened: targets.accepted.map((name) => `data target ${name} is not local and accepted${targets.decision ? ` (${targets.decision})` : ''}`),
+    weakened: targets.accepted.map((name) => `data target ${name} is not local and accepted${targets.decision ? ` (${targets.decision})` : ''}`).concat(closedLines(ctx)),
     notVerified,
     veto: stats.defaults.map(label),
     extra: capped(extra),
@@ -603,4 +628,4 @@ function canApprove(ctx) {
 
 // #endregion
 
-module.exports = { documents, lints, summary, canApprove, lintNames, targetState };
+module.exports = { documents, lints, summary, canApprove, lintNames, targetState, ruleProblems, rulesLib };

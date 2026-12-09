@@ -12,7 +12,7 @@ const baselineLib = require('./baseline');
 const evidence = require('./evidence');
 const runner = require('./runner');
 const verdict = require('./verdict');
-const { ALWAYS_EXCLUDED } = require('./treeid');
+const { ALWAYS_EXCLUDED, codeInDocs } = require('./treeid');
 
 const TEST_GLOBS = [
   '**/tests/**', '**/test/**', '**/__tests__/**', '**/e2e/**', '**/*Tests/**', '**/*.Tests/**', '**/*Tests.cs',
@@ -29,6 +29,9 @@ const MAX_REOPEN = 2;
 const MAX_EVENT_NAMES = 20;
 const MAX_RED_NAMES = 500;
 const NAME_CHARS = 120;
+const MAX_DEPS = 50;
+const IMPORT_SPEC = /\brequire\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)|\bfrom\s+['"](\.{1,2}\/[^'"]+)['"]|\bimport\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g;
+const IMPORT_EXT = ['', '.js', '.ts', '.mjs', '.cjs', '.jsx', '.tsx', '.mts', '.cts', '/index.js', '/index.ts'];
 const STEP = 'task';
 const HOLD_TASK = 'task hold';
 
@@ -126,6 +129,47 @@ function testFiles(card, changedFiles) {
   return (Array.isArray(changedFiles) ? changedFiles : []).filter((file) => globMatch(file, globs));
 }
 
+let qualityGlobs = null;
+
+/** True for a file that any test pattern names: the test entries of the card, TEST_GLOBS or testGlobs of rules/quality.json. */
+function looksLikeTest(card, file) {
+  if (qualityGlobs === null) qualityGlobs = require('./quality').data().testGlobs || [];
+  return globMatch(file, testGlobsOf(card)) || globMatch(file, TEST_GLOBS) || globMatch(file, qualityGlobs);
+}
+
+function isFile(top, rel) {
+  try {
+    return fs.statSync(path.join(top, ...rel.split('/'))).isFile();
+  } catch (err) {
+    return false;
+  }
+}
+
+/**
+ * The local test helpers that test files load (require, import, import()): files inside the repo, not in node_modules, that a test pattern names.
+ * @remarks A helper of a frozen test is frozen with it, else an edit of the helper could empty the test. Code under test is never a helper here.
+ */
+function testDeps(top, card, files) {
+  const seen = new Set(files.map(lower));
+  const queue = files.slice();
+  const out = [];
+  while (queue.length > 0 && out.length < MAX_DEPS) {
+    const file = queue.shift();
+    const text = textOrNull(path.join(top, ...file.split('/')));
+    if (text === null) continue;
+    for (const m of text.matchAll(IMPORT_SPEC)) {
+      const base = path.posix.normalize(path.posix.join(path.posix.dirname(file), m[1] || m[2] || m[3]));
+      if (base === '..' || base.startsWith('../')) continue;
+      const hit = IMPORT_EXT.map((ext) => base + ext).find((rel) => isFile(top, rel));
+      if (!hit || seen.has(lower(hit)) || hit.split('/').includes('node_modules') || !looksLikeTest(card, hit)) continue;
+      seen.add(lower(hit));
+      out.push(hit);
+      queue.push(hit);
+    }
+  }
+  return out.sort();
+}
+
 // #endregion
 
 // #region Fold
@@ -133,14 +177,19 @@ function testFiles(card, changedFiles) {
 function newTask() {
   return {
     state: 'todo', enabling: false, milestone: null, checkout: null, head: null, redRun: null, redFailed: [], fails: 0, retries: 0,
-    greenTree: null, greenRun: null, commit: null, flaky: [], stale: false, redIds: [], proven: [], unchangedIds: [],
+    greenTree: null, greenRun: null, commit: null, flaky: [], stale: false, redIds: [], proven: [], unchangedIds: [], rounds: 0,
   };
 }
 
+/**
+ * Freeze the test files of an event.
+ * @remarks A red run never takes over a file that another task froze: only task start (held tests) and test.reopened move a file.
+ */
 function freeze(out, tests, task, kind, replaced) {
   if (!tests || typeof tests !== 'object') return;
   for (const file of Object.keys(tests)) {
     const key = lower(file);
+    if (kind === 'task' && out.frozen[key] && out.frozen[key].task !== task) continue;
     const held = kind === 'held' || out.heldPaths.has(key);
     if (held) out.heldPaths.add(key);
     const was = (replaced && replaced[file]) || (out.frozen[key] && out.frozen[key].was) || null;
@@ -157,7 +206,7 @@ const FOLD = {
   'task.started'(out, t, d, e) {
     Object.assign(t, newTask(), {
       state: 'started', enabling: Boolean(d.enabling), milestone: d.milestone === undefined ? null : d.milestone,
-      checkout: d.checkout || '.', head: e.head || null, retries: t.retries, proven: t.proven,
+      checkout: d.checkout || '.', head: e.head || null, retries: t.retries, proven: t.proven, rounds: t.rounds,
     });
     freeze(out, d.tests, d.task, 'held', d.replaced);
     delete out.openRework[String(d.milestone)];
@@ -180,12 +229,12 @@ const FOLD = {
       return;
     }
     Object.assign(t, { state: 'green', greenTree: d.tree || null, greenRun: d.run || null, flaky: Array.isArray(d.flaky) ? d.flaky : [] });
+  },
+  'task.committed'(out, t, d) {
+    Object.assign(t, { state: 'done', commit: d.commit || null, stale: false, proven: [...new Set(t.proven.concat(t.redIds, t.unchangedIds))], rounds: t.rounds + 1 });
     for (const key of Object.keys(out.frozen)) {
       if (out.frozen[key].task === d.task && out.frozen[key].kind === 'task') delete out.frozen[key];
     }
-  },
-  'task.committed'(out, t, d) {
-    Object.assign(t, { state: 'done', commit: d.commit || null, stale: false, proven: [...new Set(t.proven.concat(t.redIds, t.unchangedIds))] });
   },
   'task.retried'(out, t) {
     t.fails = 0;
@@ -197,14 +246,16 @@ const FOLD = {
 /**
  * The task state from ledger events (pure): { tasks: { id: { state, enabling, milestone, checkout, head, redRun, redFailed, fails,
  * retries, greenTree, greenRun, commit, flaky, stale } }, frozen: { lowerPath: { task, sha256, kind, path } }, held: { milestone: files },
- * reopened: [], reworks: { milestone: n }, openRework: { milestone: { count, reason, head } } }. States: todo, started, red, green, done, stopped.
+ * reopened: [], reworks: { milestone: n }, openRework: { milestone: { count, reason, head } }, touched: [IDs a change named] }.
+ * States: todo, started, red, green, done, stopped. `rounds` counts the committed rounds of a task.
  * @remarks A task.green event with `refused: true` (scope or frozen-test refusal) is no failed run. `proven` holds the IDs that had a red record
  * in an earlier committed round of the task or before a test of the open round was reopened, or that a decision marked unchanged
  * (`unchanged`: [{ task, milestone, ids, decision }]);
- * a change that names an ID removes it. A rework is open until a task of its milestone starts.
+ * a change that names an ID removes it. A rework is open until a task of its milestone starts. The test files of a red run stay frozen
+ * until the task is committed, so a second green checks them too.
  */
 function fold(events) {
-  const out = { tasks: {}, frozen: {}, held: {}, reopened: [], unchanged: [], reworks: {}, openRework: {}, heldPaths: new Set() };
+  const out = { tasks: {}, frozen: {}, held: {}, reopened: [], unchanged: [], reworks: {}, openRework: {}, touched: [], heldPaths: new Set() };
   const taskOf = (id) => {
     if (!out.tasks[id]) out.tasks[id] = newTask();
     return out.tasks[id];
@@ -230,6 +281,7 @@ function fold(events) {
     } else if (event.type === 'change.assessed') {
       const changed = (Array.isArray(d.changed) ? d.changed : []).concat(Array.isArray(d.removed) ? d.removed : []);
       for (const t of Object.values(out.tasks)) t.proven = t.proven.filter((id) => !sameOrRow(id, changed));
+      for (const id of changed.concat(Array.isArray(d.added) ? d.added : [])) if (typeof id === 'string' && !out.touched.includes(id)) out.touched.push(id);
     } else if (event.type === 'evidence.staled') {
       for (const id of Array.isArray(d.tasks) ? d.tasks : []) {
         if (out.tasks[id] && out.tasks[id].state === 'done') Object.assign(out.tasks[id], { state: 'todo', stale: true });
@@ -398,6 +450,16 @@ function underDocs(rel, docsRel) {
   });
 }
 
+/** True for a document under the docs folder: a source file there (codeInDocs) is code, not a document. */
+function isDocument(rel, docsRel) {
+  const file = String(rel).replace(/\\/g, '/').replace(/^\.\//, '');
+  return [].concat(docsRel || []).filter(Boolean).some((item) => {
+    const base = lower(item).replace(/\/+$/, '');
+    if (lower(file) === base) return true;
+    return lower(file).startsWith(base + '/') && !codeInDocs(file.slice(base.length + 1));
+  });
+}
+
 /** The paths that are no code for the task checks: the docs folder of the feature and the domain file. */
 function docsOf(ctx) {
   return [ctx.feature.docsRel, ctx.feature.control && ctx.feature.control.domainPath].filter(Boolean);
@@ -424,18 +486,22 @@ function isAgentWorktree(rel) {
 }
 
 function isCode(file, docsRel) {
-  return !underDocs(file, docsRel) && !isAgentWorktree(file);
+  return !isDocument(file, docsRel) && !isAgentWorktree(file);
 }
 
 function dirtyCode(top, docsRel) {
   return git.statusPorcelain(top).map((entry) => entry.path).filter((file) => isCode(file, docsRel)).sort();
 }
 
-/** Files that differ from the base commit, with untracked files, without the docs path. */
+/** Files that differ from the base commit, with untracked files, without the documents. A rename gives both paths. */
 function changedSince(top, base, docsRel) {
-  const names = new Set(git.statusPorcelain(top).map((entry) => entry.path));
+  const names = new Set();
+  for (const entry of git.statusPorcelain(top)) {
+    names.add(entry.path);
+    if (entry.origPath) names.add(entry.origPath);
+  }
   if (base) {
-    const r = git.git(top, ['diff', '--name-only', '-z', base]);
+    const r = git.git(top, ['diff', '--name-only', '--no-renames', '-z', base]);
     if (r.code === 0) for (const name of r.stdout.split('\0')) if (name !== '') names.add(name);
   }
   return [...names].filter((file) => isCode(file, docsRel)).sort();
@@ -610,6 +676,33 @@ function heldCopy(ctx, milestone, rel) {
   return path.join(ctx.feature.paths.held, `M${milestone}`, ...rel.split('/'));
 }
 
+function linesOf(text) {
+  return String(text).split(/\r?\n/).map((line) => line.replace(/\s+$/, '')).filter((line) => line !== '');
+}
+
+/** True when the new text keeps every line of the old text in the same order: only lines were added. */
+function addsOnly(oldText, newText) {
+  const old = linesOf(oldText);
+  const now = linesOf(newText);
+  let at = 0;
+  for (const line of now) if (at < old.length && line === old[at]) at += 1;
+  return at === old.length;
+}
+
+/**
+ * The refusal when a new version of a test file changes the frozen tests of another task, or null.
+ * @remarks New tests may be added to a frozen file. A changed or removed line of an old test needs task reopen-test, so it is listed at the gate.
+ */
+function frozenRewrite(ctx, st, id, rel, newText) {
+  const item = st.frozen[lower(rel)];
+  if (!item || item.task === id || newText === null) return null;
+  const top = ctx.repo.top;
+  const reopen = `forgectl task reopen-test ${item.path} --reason "<why, 10+ characters>"`;
+  if (fileHash(top, item.path) !== item.sha256) return `frozen test changed: ${item.path}. Restore it, or run: ${reopen}`;
+  if (addsOnly(textOrNull(path.join(top, ...item.path.split('/'))), newText)) return null;
+  return `${item.path} is a frozen test of ${item.task}: the new version changes or removes its lines. Only new tests may be added. If an old test is wrong: ${reopen}`;
+}
+
 /**
  * Copy the held tests of a task into the tree: { tests: { path: hash }, replaced: { path: hash before } }.
  * @remarks A file that exists is replaced only when it is still the version the test author extended. Else the call refuses before the first copy.
@@ -626,6 +719,8 @@ function copyHeld(ctx, id, st) {
     if (now !== null && now !== item.hash && now !== item.was) {
       throw refuse(`held test would overwrite ${item.path}: the file exists with other content. Run the test author again: forgectl brief test-author --part M${item.milestone}`);
     }
+    const rewrite = now === item.hash ? null : frozenRewrite(ctx, st, id, item.path, textOrNull(heldCopy(ctx, item.milestone, item.path)));
+    if (rewrite) throw refuse(rewrite);
   }
   const tests = {};
   const replaced = {};
@@ -785,6 +880,9 @@ function start(ctx, id) {
   const needsHeld = !isSmall(ctx) && !enabling && automatedIds(card, contract.coverage).length > 0;
   if (needsHeld && !st.held[String(n)]) throw refuse(`${card.milestone} has no held acceptance tests. Run the test author first: forgectl guide build`);
   const { tests, replaced, kept } = copyHeld(ctx, id, st);
+  for (const dep of testDeps(ctx.repo.top, card, Object.keys(tests))) {
+    if (!st.frozen[lower(dep)]) tests[dep] = fileHash(ctx.repo.top, dep);
+  }
   const data = { task: id, milestone: typeof n === 'number' ? n : null, enabling, checkout };
   if (Object.keys(tests).length > 0) data.tests = tests;
   if (Object.keys(replaced).length > 0) data.replaced = replaced;
@@ -850,12 +948,16 @@ async function red(ctx, id, options) {
   const { st, t } = openOwn(ctx, id);
   if (t.state === 'stopped') throw refuse(stopText(id));
   if (t.enabling) throw refuse(`${id} is an enabling task: it needs no red record. Run: forgectl task green ${id}`);
+  const frozen = frozenProblem(ctx, st, t.checkout);
+  if (frozen) throw refuse(frozen);
   const contract = runContract(ctx);
   ignoreResults(ctx);
   const top = ctx.repo.top;
   const heldPaths = Object.values(st.frozen).filter((item) => item.task === id && item.kind === 'held').map((item) => item.path);
-  const changed = testFiles(card, changedSince(top, t.head, docsOf(ctx))).filter((file) => fileHash(top, file) !== null);
-  const files = [...new Set(changed.concat(heldPaths))].sort();
+  const foreign = (file) => Boolean(st.frozen[lower(file)]) && st.frozen[lower(file)].task !== id;
+  const changed = changedSince(top, t.head, docsOf(ctx)).filter((file) => looksLikeTest(card, file) && fileHash(top, file) !== null && !foreign(file));
+  const own = [...new Set(changed.concat(heldPaths))];
+  const files = [...new Set(own.concat(testDeps(top, card, own).filter((file) => !foreign(file))))].sort();
   if (files.length === 0) throw refuse(`${id} has no test files. Write the failing test first.`);
   const result = await runTaskLine(ctx, contract, { kind: 'task-red', task: id, milestone: t.milestone });
   if (result.error) throw errorRefusal(ctx, id, result);
@@ -868,14 +970,17 @@ async function red(ctx, id, options) {
   const heldSame = heldUnchanged(st, t.milestone);
   const open = all.filter((item) => !t.proven.includes(item) && !heldSame.includes(item));
   if (unchanged.length > 0) {
-    const problem = unchangedProblem(result, open, unchanged);
+    const untouched = unchanged.filter((item) => !sameOrRow(item, st.touched));
+    const problem = unchangedProblem(result, open, unchanged)
+      || (untouched.length > 0 ? `--unchanged is only for IDs that a change named (forgectl change impact). No change named: ${untouched.join(', ')}. Write a failing test for them.` : null);
     if (problem) {
       closeRun(result, 'red', ['--unchanged refused']);
       throw refuse(problem);
     }
   }
   const wanted = open.filter((item) => !unchanged.includes(item));
-  const restart = wanted.length === 0 && all.length > 0;
+  const again = all.length === 0 && t.rounds > 0 && failed.length === 0;
+  const restart = wanted.length === 0 && (all.length > 0 || again);
   if (failed.length === 0 && !restart) {
     closeRun(result, 'green', []);
     throw refuse('no test failed: a test must fail before the code exists');
@@ -893,6 +998,7 @@ async function red(ctx, id, options) {
     task: id, milestone: t.milestone, tests, run: result.run.run,
     failed: failed.slice(0, MAX_EVENT_NAMES).map((name) => cut(name, NAME_CHARS)), acs: wanted,
     ...(unchanged.length > 0 ? { unchanged, decision: opts.decision } : {}),
+    ...(again ? { restart: true } : {}),
   });
   const held = files.filter((file) => heldPaths.includes(file)).length;
   return {
@@ -901,7 +1007,8 @@ async function red(ctx, id, options) {
       `${id} red (run ${result.run.run}, ${Math.round(result.r.seconds)} s)`,
       `failing: ${failed.length} new, ${known} known   total ${result.set.total}`,
       ...(unchanged.length > 0 ? [`unchanged by decision ${opts.decision}: ${listed(unchanged, 12)}. Their passing tests count; the IDs are listed at the gate.`] : []),
-      ...(restart && failed.length === 0 ? [`restart: every ID was red before${unchanged.length > 0 ? ' or is unchanged' : ''} (${listed(all, 12)}); no new failing test is needed`] : []),
+      ...(restart && failed.length === 0 && !again ? [`restart: every ID was red before${unchanged.length > 0 ? ' or is unchanged' : ''} (${listed(all, 12)}); no new failing test is needed`] : []),
+      ...(again ? [`restart: the card covers no IDs and an earlier round of ${id} was committed; no new failing test is needed (the red event holds restart: true)`] : []),
       ...namesBlock(failed, 5),
       `frozen: ${files.length} test files (${held} held, ${files.length - held} new)`,
       `next: write the code, then: forgectl task green ${id}`,
@@ -925,7 +1032,7 @@ function frozenProblem(ctx, st, checkout) {
 
 function scopeProblem(ctx, card, st, changed) {
   if (!Array.isArray(card.files) || card.files.length === 0) return null;
-  const own = new Set(Object.values(st.frozen).filter((item) => item.task === card.id).map((item) => lower(item.path)));
+  const own = new Set(Object.values(st.frozen).filter((item) => item.task === card.id && item.kind === 'held').map((item) => lower(item.path)));
   const tests = new Set(testFiles(card, changed));
   const outside = changed.filter((file) => !globMatch(file, card.files) && !tests.has(file) && !own.has(lower(file)));
   if (outside.length === 0) return null;
@@ -946,7 +1053,7 @@ function otherChecks(ctx, id) {
   const diffcheck = guarded('./diffcheck');
   if (diffcheck && typeof diffcheck.run === 'function') {
     const found = diffcheck.run(ctx, { scope: 'task', task: id }) || {};
-    const bad = (Array.isArray(found.red) ? found.red : []).filter((item) => !(item && item.kind === 'out-of-scope' && (isAgentWorktree(item.file || '') || underDocs(item.file || '', docsOf(ctx)))));
+    const bad = (Array.isArray(found.red) ? found.red : []).filter((item) => !(item && item.kind === 'out-of-scope' && (isAgentWorktree(item.file || '') || isDocument(item.file || '', docsOf(ctx)))));
     if (bad.length > 0) throw refuse(`diffcheck: ${bad.slice(0, 5).map((item) => cut(typeof item === 'string' ? item : item.text || item.msg || JSON.stringify(item), 160)).join('; ')}`);
   }
 }
@@ -1146,6 +1253,11 @@ async function hold(ctx, milestone, fromDir, options) {
   const foreign = owners.filter((item) => !item.card).map((item) => item.file).concat(all.filter((file) => fileHash(repo.top, file) === null));
   if (foreign.length > 0) throw refuse(`the test author changed files that are no test files of a card of ${name}: ${listed(foreign, 8)}`);
   if (owners.length === 0) throw refuse(`the test author changed files that are no test files of a card of ${name}: (no file was changed)`);
+  const before = state(ctx);
+  for (const { file, card } of owners) {
+    const rewrite = frozenRewrite(ctx, before, card.id, file, textOrNull(path.join(repo.top, file)));
+    if (rewrite) throw refuse(rewrite);
+  }
   const contract = runContract(ctx);
   const result = await runTaskLine(ctx, contract, { kind: 'held-red', milestone: n, top: repo.top, tree: freshTree(ctx, repo.top) });
   if (result.error) throw errorRefusal(ctx, null, result);
@@ -1291,9 +1403,16 @@ function retry(ctx, id, decision) {
 
 // #region Ranges
 
-/** The first commit of a milestone: HEAD at the first "task start" of the milestone, or null. */
+/**
+ * The first commit of a milestone: HEAD at the approval before it (plan for M1, else the gate of the milestone before), or null.
+ * @remarks Code committed after that approval and before the first "task start" is inside the range. Without an approval with a head,
+ * HEAD at the first "task start" of the milestone counts.
+ */
 function milestoneBase(ctx, milestone) {
   const n = evidence.milestoneNumber(milestone);
+  const gate = typeof n === 'number' && n > 1 ? 'm' + (n - 1) : 'plan';
+  const approval = store.lastEvent(ctx, 'gate.approved', (event) => event.data && event.data.gate === gate);
+  if (approval && approval.head) return approval.head;
   const first = store.events(ctx, { type: 'task.started', where: (event) => event.data.milestone === n })[0];
   return first ? first.head || null : null;
 }
@@ -1340,11 +1459,11 @@ function isFrozen(control, absPath, top) {
   return null;
 }
 
-/** Hook helper for a git commit: { ok, message }. ok when every staged file is under the docs path, no task is open here, or the open task is green. */
+/** Hook helper for a git commit: { ok, message }. ok when every staged file is a document under the docs path, no task is open here, or the open task is green. */
 function commitCheck(ctx, stagedFiles) {
   if (!ctx || !ctx.feature || !ctx.repo) return { ok: true, message: null };
   const files = Array.isArray(stagedFiles) ? stagedFiles : [];
-  if (files.length > 0 && files.every((file) => underDocs(file, docsOf(ctx)))) return { ok: true, message: null };
+  if (files.length > 0 && files.every((file) => isDocument(file, docsOf(ctx)))) return { ok: true, message: null };
   const open = openTask(ctx);
   if (!open || open.state === 'green') return { ok: true, message: null };
   return { ok: false, message: `forge: ${open.id} is ${open.state}. Only green code is committed. Run: forgectl task green ${open.id}` };

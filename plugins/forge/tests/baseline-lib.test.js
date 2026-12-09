@@ -75,7 +75,7 @@ test('baseline: outside names failed and skipped tests that the baseline does no
 test('baseline: judge: two equal runs are ok; failed and skipped tests are the known state', () => {
   const verdict = baseline.judge({ runs: [RUN, RUN], exits: [1, 1], mutates: [], cannotRun: [] });
   assert.deepStrictEqual(verdict, { status: 'ok', reason: null, runs: 2, total: 4, passed: 2, failed: ['OrderTests.Rounds_half_up'], skipped: ['MailTests.Sends'], flaky: [],
-    mutates: [], level: 'full', cannotRun: [] });
+    seen: ['ClockTests.Ticks', 'MailTests.Sends', 'OrderTests.Adds', 'OrderTests.Rounds_half_up'], mutates: [], level: 'full', cannotRun: [] });
   assert.deepStrictEqual(baseline.judge({ runs: [RUN, RUN], exits: [0, 0], cannotRun: ['Legacy.Web.Tests'] }).level, 'partial');
 });
 

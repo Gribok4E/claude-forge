@@ -39,6 +39,33 @@ function seqDamage(line, seq, expected) {
   return { line, why: `event ${seq} is repeated or out of order at line ${line}` };
 }
 
+let ownVersion;
+
+/** The version of this forge from plugin.json, or null when it cannot be read. */
+function runningVersion() {
+  if (ownVersion === undefined) {
+    try {
+      ownVersion = require('./compat').pluginVersion(path.resolve(__dirname, '..', '..')).version;
+    } catch (err) {
+      ownVersion = null;
+    }
+  }
+  return ownVersion;
+}
+
+/**
+ * The damage of a line with a schema above 1. It is "newer" only when its forge version is above the version of this forge.
+ * @remarks A line with the same or an older forge version is plain damage: the adopt route repairs it, a plugin update does not.
+ */
+function schemaDamage(line, event) {
+  const compat = require('./compat');
+  const own = runningVersion();
+  const from = typeof event.forge === 'string' ? event.forge : null;
+  const higher = own === null || (compat.parseVersion(from) !== null && compat.compare(from, own) > 0);
+  if (higher) return { line, why: `line ${line} has the newer schema ${event.v}`, code: 'newer', forge: from };
+  return { line, why: `line ${line} has schema ${event.v}, but it names forge ${from || '(none)'}, not a newer one` };
+}
+
 /**
  * Read a ledger: { events, size, damage, tail, keep, missing, marks }. A last line that does not parse is a leftover (tail).
  * <remarks>marks: seq -> SHA-256 of the ledger bytes before the line, for each typed-only event. A seal must name the same bytes.</remarks>
@@ -81,7 +108,7 @@ function read(file) {
     if (event.seq !== last + 1 && !damage) damage = seqDamage(i + 1, event.seq, last + 1);
     last = event.seq;
     if (typeof event.v === 'number' && event.v > 1) {
-      if (!damage) damage = { line: i + 1, why: `line ${i + 1} has the newer schema ${event.v}`, code: 'newer', forge: event.forge || null };
+      if (!damage) damage = schemaDamage(i + 1, event);
       continue;
     }
     events.push(event);

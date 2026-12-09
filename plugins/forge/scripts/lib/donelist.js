@@ -149,10 +149,15 @@ function dataOf(event) {
   return isPlain(event.data) ? event.data : event;
 }
 
-function latest(events, type, where, has) {
+function notRun(data) {
+  return data.mode === 'none' || data.result === 'skipped' || data.notVerified === true;
+}
+
+function latest(events, type, where, has, skip) {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     if (events[i].type !== type) continue;
     const data = dataOf(events[i]);
+    if (data.source === 'manual' || (skip && skip(data))) continue;
     if ((has || []).some((key) => data[key] === undefined || data[key] === null)) continue;
     if (Object.keys(where || {}).every((key) => data[key] === where[key])) return data;
   }
@@ -213,10 +218,14 @@ function partState(item, part, events, opts) {
   if (part.rule === 'each-gate') return eachGate(events, opts);
   const filters = Object.keys(part.where || {}).map((key) => `${key} ${part.where[key]}`).concat((part.has || []).map((key) => `a value for ${key}`));
   const scope = filters.length > 0 ? ' with ' + filters.join(', ') : '';
-  const data = latest(events, part.event, part.where, part.has);
+  const found = latest(events, part.event, part.where, part.has);
+  const measured = found && notRun(found) && typeof found.tree === 'string'
+    ? latest(events, part.event, part.where, part.has, (item) => notRun(item) || item.tree !== found.tree)
+    : null;
+  const data = measured || found;
   if (!data && part.missing === 'not-verified') return { state: 'not-verified', reason: `no ${part.event}${scope}: the check did not measure` };
   if (!data) return { state: 'open', reason: `no ${part.event}${scope}` };
-  if (data.mode === 'none' || data.result === 'skipped' || data.notVerified === true) {
+  if (notRun(data)) {
     return { state: 'not-verified', reason: `${part.event} did not run the check` };
   }
   if ((part.need || 'ok') === 'ok' && data.ok !== true) return { state: 'open', reason: `${part.event}${scope} is red` };
@@ -238,6 +247,7 @@ function applies(part, opts) {
  * stage is the built stage of forge: a proof of a later stage is "not verified". The worst part gives the state.
  * A proof part with "missing": "not-verified" is "not verified" while its event does not exist (the check writes no event when it cannot measure).
  * A proof part with "has": [field] reads the latest event that holds a value for each field.
+ * @remarks An event with source 'manual' is never proof. A skipped event never hides an older measured event of the same code tree.
  */
 function proofDetail(item, events, options) {
   const opts = options || {};

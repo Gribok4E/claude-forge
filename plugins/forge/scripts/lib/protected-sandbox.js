@@ -93,9 +93,16 @@ function personalWritable(merged, personal, top) {
   return defaultWritable(top).concat(merged.allowWrite).some((entry) => paths.isInside(personal, entry));
 }
 
-/** What is missing: a list of short texts; empty when the sandbox protects every folder. */
-function problems(merged, folders) {
+/** The protected folders and their parents that must not be links: the control folder, its protected folder and the personal protected folder. */
+function linkFolders(repo, personal) {
+  const list = repo ? protectedStore.repoFolders(gitdir.controlRoot(repo)) : [];
+  return list.concat(protectedStore.personalDir(personal));
+}
+
+/** What is missing: a list of short texts; empty when the sandbox protects every folder. links: folders that are symbolic links. */
+function problems(merged, folders, links) {
   const out = [];
+  for (const link of links || []) out.push(`${link} is a symbolic link: the sandbox does not protect the folder it points to. Remove the link`);
   if (merged.enabled !== true) out.push('the sandbox is off');
   if (merged.failIfUnavailable !== true) out.push('"failIfUnavailable" is not true');
   if (merged.allowUnsandboxedCommands !== false) out.push('"allowUnsandboxedCommands" is not false');
@@ -114,8 +121,9 @@ function state(options) {
   const personal = opts.personal || paths.personalRoot(env);
   const folders = protectedFolders(opts.repo || null, personal);
   const merged = merge(sources(configDir, top));
+  const links = linkFolders(opts.repo || null, personal).filter((folder) => protectedStore.linkOf([folder]));
   return {
-    platform: opts.platform || process.platform, folders, personal, merged, problems: problems(merged, folders), configDir, top,
+    platform: opts.platform || process.platform, folders, personal, merged, problems: problems(merged, folders, links), configDir, top,
     personalWritable: personalWritable(merged, personal, top),
   };
 }

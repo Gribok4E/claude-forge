@@ -248,6 +248,24 @@ function applyTyped(records, typed) {
   });
 }
 
+/** The full hash of a candidate: its id, text and every other field. The protected row "shown" keeps it for each candidate a typed list showed. */
+function candidateHash(record) {
+  return 'sha256:' + sha(sealParts(record).join('\n'));
+}
+
+/**
+ * The hash of each pending candidate as the user last saw it in a typed list: Map n -> hash.
+ * <remarks>Read only from the protected log, never from lessons.pending.md: a model can rewrite that file.</remarks>
+ */
+function shownHashes(personal) {
+  const out = new Map();
+  for (const row of require('./protected').lessonDecisions(personal)) {
+    if (row.sub !== 'shown' || row.hashes === null || typeof row.hashes !== 'object') continue;
+    for (const id of row.ids.map(String)) if (typeof row.hashes[id] === 'string') out.set(id, row.hashes[id]);
+  }
+  return out;
+}
+
 /** The hash of the id and the text of a lesson, kept in the protected rows saved and promoted. */
 function textHash(record) {
   return 'sha256:' + sha(String(record.id) + '\n' + String(record.text));
@@ -503,6 +521,6 @@ function holdsText(docText, factText) {
 module.exports = {
   MAX_TEXT, MAX_SHORT, CAP, FACT_CAP, PENDING_CAP, BLOCK_MAX, BLOCK_CHARS, FIELD_ORDER, FILES, MARKERS, HEADERS, HEADER,
   MISSING_WARNING, BROKEN_WARNING,
-  norm, newId, seal, formatLine, parseLine, parseFile, pendingNext, pathsOf, readAll, counters, typedState, applyTyped, textHash,
+  norm, newId, seal, formatLine, parseLine, parseFile, pendingNext, pathsOf, readAll, counters, typedState, applyTyped, textHash, candidateHash, shownHashes,
   globMatch, phaseOf, matchIn, match, block, holdsText,
 };

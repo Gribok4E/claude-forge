@@ -625,10 +625,13 @@ function answered(docs, id) {
   return Boolean(item) && item.state === 'decided' && item.f.picked !== 'default';
 }
 
-/** The size rule P9 on a plan text: null, or the text of the problem. isAnswered(id) says if a D-nnn is answered by the user. */
+/**
+ * The size rule P9 on a plan text: null, or the text of the problem. isAnswered(id) says if a D-nnn is answered by the user.
+ * @remarks Cards with milestone finish do not count: review and finish add them after the plan approval.
+ */
 function sizeProblem(text, isAnswered) {
   const milestones = parseMilestones(text).length;
-  const tasks = parseTasks(text).length;
+  const tasks = parseTasks(text).filter((item) => item.milestone !== 'finish').length;
   if (milestones <= MAX_MILESTONES && tasks <= MAX_TASKS) return null;
   const accepted = parseBudgets(text)['size-accepted'];
   if (accepted && isAnswered(accepted)) return null;

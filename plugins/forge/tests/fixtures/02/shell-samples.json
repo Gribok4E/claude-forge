@@ -56,8 +56,8 @@
   ],
   "always": {
     "typed-js": {
-      "hit": ["node \"{{root}}/scripts/typed.js\" approve --session x spec", "node scripts\\typed.js approve", "cat x | node ./scripts/typed.js pause"],
-      "miss": ["node scripts/typed-check.js", "cat typed.js", "echo typed"]
+      "hit": ["node \"{{root}}/scripts/typed.js\" approve --session x spec", "node {{root}}\\scripts\\typed.js approve", "cat x | node \"$CLAUDE_PLUGIN_ROOT\"/scripts/typed.js pause", "node ~/.claude/plugins/cache/forge/forge/1.0.0/scripts/typed.js pause", "node ../plugins/forge/scripts/typed.js pause", "node typed.js approve", "node ./typed.js pause"],
+      "miss": ["node scripts/typed-check.js", "cat typed.js", "echo typed", "node scripts/typed.js", "cat src/scripts/typed.js", "node src\\scripts\\typed.js"]
     },
     "typed-dynamic": {
       "hit": ["T=typed; node scripts/$T.js approve --session s spec", "node scripts/typ?d.js approve", "node \"$(ls scripts | grep typ)\"", "node -e \"require('./scripts/ty'+'ped.js')\"", "node \"$(dirname \"$(command -v forgectl)\")/../scripts/$T.js\" pause"],
@@ -163,12 +163,12 @@
       "miss": ["git subtree pull --prefix=web origin main", "git lfs pull", "git lfs status", "git subtree add --prefix=web x main"]
     },
     "git-push-var": {
-      "hit": ["g=git; $g push", "${G} push origin x", "$g lfs push origin"],
-      "miss": ["$g status", "echo push", "$EDITOR a.cs"]
+      "hit": ["g=git; $g push", "${G} push origin x", "$g lfs push origin", "$(which git) push", "`which git` push", "\"$(command -v git)\" push origin main"],
+      "miss": ["$g status", "echo push", "$EDITOR a.cs", "$(which git) status"]
     },
     "git-push-inline": {
-      "hit": ["python3 -c \"import subprocess;subprocess.run(['git','push'])\"", "node -e \"require('child_process').execSync('git push')\"", "perl -e 'system(\"git push\")'", "python3 -c \"import os;os.system('git push')\"", "python3 -c \"import subprocess; subprocess.run('git push', shell=True)\"", "bash -c \"echo hi && git push\"", "zsh -c 'cd web; git push origin main'"],
-      "miss": ["node -e \"a.push(1)\"", "python3 -c \"print('git')\"", "node scripts/push.js", "bash -c \"git status\"", "ssh host ls"]
+      "hit": ["python3 -c \"import subprocess;subprocess.run(['git','push'])\"", "node -e \"require('child_process').execSync('git push')\"", "perl -e 'system(\"git push\")'", "python3 -c \"import os;os.system('git push')\"", "python3 -c \"import subprocess; subprocess.run('git push', shell=True)\"", "bash -c \"echo hi && git push\"", "zsh -c 'cd web; git push origin main'", "python3 <<EOF\nimport os\nos.system('git push')\nEOF", "cd web && sh -c 'git push'"],
+      "miss": ["node -e \"a.push(1)\"", "python3 -c \"print('git')\"", "node scripts/push.js", "bash -c \"git status\"", "ssh host ls", "node build.js && echo \"next: git push\"", "cat deploy.sh | grep \"git push\"", "python3 tool.py; echo 'git push'"]
     },
     "git-push-xargs": {
       "hit": ["echo push | xargs git", "printf push | xargs -n1 git"],
@@ -177,6 +177,14 @@
     "git-alias": {
       "hit": ["git config alias.x push", "git config --global alias.p '!git push'", "git config --local alias.st status"],
       "miss": ["git config --get alias.x", "git config user.name x", "git config --list"]
+    },
+    "git-config-env": {
+      "hit": ["GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p", "export GIT_CONFIG_PARAMETERS=\"'alias.p'='push'\"; git p", "env GIT_CONFIG_GLOBAL=/tmp/a.cfg git p", "git --config-env=alias.p=PUSHV p", "printf '[alias]\\n\\tp = push\\n' >> ~/.gitconfig", "echo x | tee -a ~/.config/git/config"],
+      "miss": ["GIT_CONFIG_NOSYSTEM=1 git status", "GIT_CONFIG_GLOBAL=/dev/null git log", "git config user.name x", "cat ~/.gitconfig", "git --config-env=core.editor=ED commit"]
+    },
+    "git-include": {
+      "hit": ["git config include.path /tmp/a.cfg", "git -c include.path=/tmp/a.cfg p origin HEAD", "git config --global includeIf.gitdir:~/w/.path /tmp/a.cfg", "git -c \"include.path=/tmp/a.cfg\" status"],
+      "miss": ["git config --get include.path", "git config --list", "git config user.email a@b.c", "git log --grep include"]
     },
     "git-dynamic": {
       "hit": ["git $(echo push)", "git `echo push`", "git $CMD origin", "git \"$SUB\""],
@@ -205,7 +213,7 @@
       "miss": ["git add a.cs", "git commit -m x", "git add a.cs && git status", "git commit -m \"git add later\""]
     },
     "rm-recursive": {
-      "hit": ["rm -rf /tmp/x", "rm -r ~/work", "rm -fr $HOME/x", "rm -rf ../other", "rm -rf .", "rm -rf *", "rm -Rf .git", "rm --recursive docs", "rm -rf a/../b", "rm -rf build docs/", "rm -rf \"/a b\"", "rm -rf C:\\work"],
+      "hit": ["rm -rf /tmp/x", "rm -r ~/work", "rm -fr $HOME/x", "rm -rf ../other", "rm -rf .", "rm -rf *", "rm -Rf .git", "rm --recursive docs", "rm -rf a/../b", "rm -rf build docs/", "rm -rf \"/a b\"", "rm -rf C:\\work", "/bin/rm -rf ~", "\"rm\" -rf ~", "r\\m -rf ~", "/usr/bin/env rm -rf ~"],
       "miss": ["rm -rf build", "rm -rf node_modules dist", "rm file.txt", "rm -f /tmp/x.log", "rm -rf ./bin obj", "rmdir a"]
     },
     "find-delete": {
@@ -225,11 +233,11 @@
       "miss": ["docker compose down", "docker compose up -d", "docker compose logs -v", "docker compose -p x down"]
     },
     "kube": {
-      "hit": ["kubectl apply -f a.yml", "kubectl delete pod x", "kubectl exec -it x -- sh", "helm install a b", "helm upgrade a b", "kubectl rollout restart deploy/x"],
+      "hit": ["kubectl apply -f a.yml", "kubectl delete pod x", "kubectl exec -it x -- sh", "helm install a b", "helm upgrade a b", "kubectl rollout restart deploy/x", "/usr/local/bin/kubectl apply -f x.yaml", "\"kubectl\" delete pod x", "C:\\tools\\kubectl.exe apply -f a.yml"],
       "miss": ["kubectl get pods", "kubectl describe pod x", "helm list", "helm template a b", "kubectl logs x"]
     },
     "terraform": {
-      "hit": ["terraform apply", "terraform destroy -auto-approve", "tofu apply", "terraform state rm a.b", "terraform import a b"],
+      "hit": ["terraform apply", "terraform destroy -auto-approve", "tofu apply", "terraform state rm a.b", "terraform import a b", "/usr/local/bin/terraform destroy", "'terraform' apply"],
       "miss": ["terraform plan", "terraform validate", "terraform state list", "tofu fmt", "terraform init"]
     },
     "cloud-cli": {
@@ -237,11 +245,11 @@
       "miss": ["az account show", "aws s3 ls", "aws sts get-caller-identity", "gcloud config list", "az --version", "aws ec2 describe-instances", "az vm list -o table", "gcloud compute instances list", "awsome x", "az"]
     },
     "publish": {
-      "hit": ["npm publish", "pnpm publish --access public", "yarn publish", "dotnet nuget push a.nupkg", "nuget push a.nupkg", "docker push a/b", "gh pr create --fill", "gh pr merge 1", "gh release create v1", "gh repo delete x", "gh workflow run ci", "gh api repos/a/b -X POST", "gh api x --method DELETE", "gh api --method=POST repos/a/b/git/refs", "gh api repos/a/b -X=PUT", "gh api repos/o/r/pulls -f head=feat", "gh api repos/o/r/pulls -F draft=true", "gh api repos/o/r/pulls --field head=feat", "gh api repos/o/r/pulls --raw-field body=x", "gh api repos/o/r/pulls --input body.json", "gh api repos/o/r/pulls -fhead=feat"],
-      "miss": ["npm run publish-docs", "npm pack", "gh pr view 1", "gh pr list", "gh api repos/a/b", "gh api repos/a/b --jq .name", "gh api repos/a/b --paginate", "docker pull a/b", "gh repo view"]
+      "hit": ["npm publish", "pnpm publish --access public", "yarn publish", "dotnet nuget push a.nupkg", "nuget push a.nupkg", "docker push a/b", "gh pr create --fill", "gh pr merge 1", "gh release create v1", "gh repo delete x", "gh workflow run ci", "gh api repos/a/b -X POST", "gh api x --method DELETE", "gh api --method=POST repos/a/b/git/refs", "gh api repos/a/b -X=PUT", "gh api repos/o/r/pulls -f head=feat", "gh api repos/o/r/pulls -F draft=true", "gh api repos/o/r/pulls --field head=feat", "gh api repos/o/r/pulls --raw-field body=x", "gh api repos/o/r/pulls --input body.json", "gh api repos/o/r/pulls -fhead=feat", "gh -R o/r pr create --fill", "gh --repo o/r pr create --fill", "gh -R o/r pr merge 1", "gh pr --repo o/r create", "gh pr review 1 --approve", "gh pr comment 1 --body x", "gh pr edit 1 --title x", "gh issue create --title x", "gh gist create f", "gh secret set X", "gh --repo=o/r release create v1"],
+      "miss": ["npm run publish-docs", "npm pack", "gh pr view 1", "gh pr list", "gh api repos/a/b", "gh api repos/a/b --jq .name", "gh api repos/a/b --paginate", "docker pull a/b", "gh repo view", "gh -R o/r pr view 1", "gh issue list", "gh secret list", "gh gist list"]
     },
     "install": {
-      "hit": ["sudo ls", "npm install -g x", "npm i --global x", "pnpm add -g x", "brew install jq", "dotnet tool install -g x", "dotnet workload install maui", "apt-get install -y jq", "choco install x", "winget install x", "pipx install x"],
+      "hit": ["sudo ls", "npm install -g x", "npm i --global x", "pnpm add -g x", "brew install jq", "dotnet tool install -g x", "dotnet workload install maui", "apt-get install -y jq", "choco install x", "winget install x", "pipx install x", "/usr/bin/sudo whoami", "/opt/homebrew/bin/brew install jq"],
       "miss": ["npm install", "npm ci", "pnpm add x", "dotnet tool install x", "dotnet restore", "brew list", "npm i x", "pseudo x"]
     },
     "claude-settings": {
@@ -249,8 +257,12 @@
       "miss": ["cat .claude/settings.json", "ls .claude", "jq . .claude/settings.json", "cp a .claude/commands/x.md", "grep hooks .claude/settings.json"]
     },
     "db-remote": {
-      "hit": ["sqlcmd -S prod-sql.example.net -d App -Q \"select 1\"", "psql -h db.example.net -U app", "mysql --host=db.example.net -u a", "mongosh mongodb://db.example.net/app", "psql postgres://u@db.example.net/app", "sqlcmd -Sdb01 -E"],
-      "miss": ["sqlcmd -S localhost -d App", "psql -h 127.0.0.1 -U app", "mysql --host=localhost -u a", "mongosh mongodb://localhost:27017/app", "psql --version", "sqlcmd -S . -E", "psql -U app -d app", "sqlcmd -S tcp:localhost,1433"]
+      "hit": ["sqlcmd -S prod-sql.example.net -d App -Q \"select 1\"", "psql -h db.example.net -U app", "mysql --host=db.example.net -u a", "mongosh mongodb://db.example.net/app", "psql postgres://u@db.example.net/app", "sqlcmd -Sdb01 -E", "psql -h localhost -h prod-db.corp.example -c \"drop table x\"", "psql \"host=prod-db.corp.example dbname=app\" -c \"select 1\"", "sqlcmd -S localhost -S prod-db.corp.example -Q \"select 1\"", "/usr/bin/psql -h db.example.net"],
+      "miss": ["sqlcmd -S localhost -d App", "psql -h 127.0.0.1 -U app", "mysql --host=localhost -u a", "mongosh mongodb://localhost:27017/app", "psql --version", "sqlcmd -S . -E", "psql -U app -d app", "sqlcmd -S tcp:localhost,1433", "sqlcmd -S \"(localdb)\\MSSQLLocalDB\" -Q \"select 1\"", "sqlcmd -S (localdb)\\MSSQLLocalDB -Q \"select 1\"", "sqlcmd -S (LocalDB)\\v11.0 -E", "psql -h 0.0.0.0 -U a", "psql -h db.localhost -U a", "psql \"host=localhost dbname=app\"", "sqlcmd -S localhost\\SQLEXPRESS -E"]
+    },
+    "db-remote-env": {
+      "hit": ["PGHOST=prod-db.corp.example psql -c \"select 1\"", "export PGHOST=db.example.net; psql -U app", "MYSQL_HOST=db.example.net mysql -u a"],
+      "miss": ["PGHOST=localhost psql -c \"select 1\"", "PGHOST=127.0.0.1 pg_dump app", "psql -U app", "PGHOST=db.example.net npm test"]
     },
     "db-ef": {
       "hit": ["dotnet ef database update", "dotnet ef database drop --force", "dotnet ef database update Init --project src/App"],

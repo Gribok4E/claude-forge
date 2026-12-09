@@ -11,6 +11,7 @@ const REGISTRY_DAMAGED = 'the forge registry of this repository is damaged. Noth
 const AMBIGUOUS = 'more than one forge feature fits this branch. Nothing changed. Run /forge:doctor.';
 const damaged = (feature) => `the forge record of feature ${feature} is damaged. Nothing changed. Claude runs: forgectl propose adopt ${feature}, then you type /forge:approve adopt.`;
 const MAX_DOC_LINES = 5;
+const ID_WORD = /^[0-9a-f]{6}$/i;
 
 function refusal(code, text, gate) {
   return { ok: false, code, text, gate: gate || undefined };
@@ -26,7 +27,7 @@ function usage(list) {
 
 function precheck(args) {
   if (args.length === 0) return refusal('T00', usage(ALL_GATES));
-  if (args.length > 1) return refusal('T10', `takes only names and IDs. Example: ${EXAMPLE}`);
+  if (args.length > 2 || (args.length === 2 && !ID_WORD.test(String(args[1])))) return refusal('T10', `takes only names and IDs. Example: ${EXAMPLE}`);
   return gates.parseGate(args[0]) ? null : refusal('T00', usage(ALL_GATES));
 }
 
@@ -121,12 +122,29 @@ function withExtras(data, extras) {
   return data;
 }
 
-/** Add the weakened keys that the proposal showed to the user (gate.proposed.weakenedKeys) to the approval. */
-function withShownWeakened(data, shown) {
-  const list = shown && shown.data && Array.isArray(shown.data.weakenedKeys) ? shown.data.weakenedKeys.filter((key) => typeof key === 'string') : [];
+/**
+ * Add the weakened keys that the proposal showed to the user (gate.proposed.weakenedKeys) to the approval.
+ * <remarks>The ledger is not protected: only keys that are still open now (propose.openWeakened) count. A key written by hand is dropped.</remarks>
+ */
+function withShownWeakened(ctx, data, shown) {
+  const open = new Set(gates.openWeakened(ctx).map((item) => item.key));
+  const list = shown && shown.data && Array.isArray(shown.data.weakenedKeys) ? shown.data.weakenedKeys.filter((key) => typeof key === 'string' && open.has(key)) : [];
   if (list.length === 0) return data;
   data.weakenedKeys = [...new Set((Array.isArray(data.weakenedKeys) ? data.weakenedKeys : []).concat(list))];
   return data;
+}
+
+/** The earlier gate approved after the proposal (seq) was made, or null. Such a proposal was checked against old text. */
+function approvedAfter(ctx, gate, seq) {
+  const control = ctx.feature.control;
+  const docGates = state.gatesFor(control);
+  const names = docGates.slice(0, docGates.includes(gate.name) ? docGates.indexOf(gate.name) : docGates.length);
+  const last = gate.kind === 'milestone' ? gate.n - 1 : gate.kind === 'finish' && Number.isInteger(control.milestones) ? control.milestones : 0;
+  for (let k = 1; k <= last; k += 1) names.push('m' + k);
+  return names.find((name) => {
+    const approved = control.gates[name] && control.gates[name].approved;
+    return Boolean(approved) && Number.isInteger(approved.seq) && Number.isInteger(seq) && approved.seq > seq;
+  }) || null;
 }
 
 function stateRefusal(ctx, gate) {
@@ -147,7 +165,53 @@ function stateRefusal(ctx, gate) {
     return refusal('T05', `${before.file} changed after you approved gate ${before.gate}. Approve ${before.gate} again first: forgectl propose ${before.gate}`, gate.name);
   }
   if (before) return refusal('T06', `gate ${before.gate} is not approved yet.`, gate.name);
+  const again = approvedAfter(ctx, gate, record.proposed.seq);
+  if (again) {
+    return refusal('T04', `gate ${again} was approved again after this proposal was shown to you. Nothing was approved. Claude runs: forgectl propose ${gate.name} again.`, gate.name);
+  }
   return null;
+}
+
+/**
+ * The documents of the gate as they are now: { hashes } or { refusal }.
+ * <remarks>The proposal in the ledger is not protected. The approval takes the document list from the gate module, never from the ledger, and needs the typed id to fit it.</remarks>
+ */
+function liveDocs(mod, ctx, gate, proposed, id) {
+  const again = `Nothing was approved. Claude runs: forgectl propose ${gate.name} again.`;
+  let docs;
+  try {
+    docs = gates.documentsOf(mod, ctx);
+  } catch (err) {
+    return { refusal: refusal('T07', `the documents of gate ${gate.name} could not be read (${oneLine(err.message)}). ${again}`, gate.name) };
+  }
+  const { hashes, missing } = gates.hashDocs(ctx.repo.top, docs);
+  if (missing.length > 0) return { refusal: refusal('T04', `${missing[0]} is missing. ${again}`, gate.name) };
+  const shown = (proposed && proposed.hashes) || {};
+  const keys = Object.keys(hashes);
+  if (keys.length !== Object.keys(shown).length || keys.some((key) => shown[key] !== hashes[key])) {
+    return { refusal: refusal('T04', `the proposal of gate ${gate.name} does not list its documents as they are now. ${again}`, gate.name) };
+  }
+  if (id !== null && gates.proposalId(hashes, []) !== id) {
+    return { refusal: refusal('T04', `proposal ${id} is not the latest proposal of gate ${gate.name}: the documents changed after it was shown to you. ${again}`, gate.name) };
+  }
+  return { hashes };
+}
+
+/** Names of the lints of the gate module, as propose runs them; null when the module fails. */
+function lintNames(mod, ctx) {
+  try {
+    const list = typeof mod.lints === 'function' ? mod.lints(ctx) : [];
+    return (Array.isArray(list) ? list : []).filter((lint) => lint && typeof lint.run === 'function').map((lint) => String(lint.name || 'lint'));
+  } catch (err) {
+    return null;
+  }
+}
+
+/** A note when the user typed no id and the gate had more than one proposal. */
+function replacedLine(control, gate, hashes, id) {
+  const count = control.gates[gate.name] ? control.gates[gate.name].proposals : 0;
+  if (id !== null || !Number.isInteger(count) || count < 2) return [];
+  return [`This approves proposal ${count} (id ${gates.proposalId(hashes, [])}). It replaced proposal ${count - 1}.`];
 }
 
 function featureRefusal(ctx, gate) {
@@ -165,7 +229,7 @@ function featureRefusal(ctx, gate) {
   return stateRefusal(ctx, gate);
 }
 
-async function approveGate(ctx, gate, info) {
+async function approveGate(ctx, gate, info, id) {
   const first = featureRefusal(ctx, gate);
   if (first) return first;
   const load = loaders(ctx, info);
@@ -180,12 +244,15 @@ async function approveGate(ctx, gate, info) {
 
   const store = require('../lib/store');
   const proposed = ctx.feature.control.gates[gate.name].proposed;
+  const now = liveDocs(mod, ctx, gate, proposed, id);
+  if (now.refusal) return now.refusal;
+  const replaced = replacedLine(ctx.feature.control, gate, now.hashes, id);
   const shown = store.lastEvent(ctx, 'gate.proposed', (event) => event.data && event.data.gate === gate.name);
-  const data = withShownWeakened(withExtras({
+  const data = withShownWeakened(ctx, withExtras({
     gate: gate.name,
-    hashes: proposed.hashes,
+    hashes: now.hashes,
     tree: proposed.tree || null,
-    lintSet: shown && shown.data.lintSet !== undefined ? shown.data.lintSet : null,
+    lintSet: lintNames(mod, ctx),
     prompt: (info.ticket && info.ticket.prompt_id) || null,
   }, can.extras), shown);
   const featureName = ctx.feature.name;
@@ -195,7 +262,7 @@ async function approveGate(ctx, gate, info) {
   after(notes, 'the copy of the approved text', () => saveApproved(ctx, gate.name, data.hashes));
   after(notes, 'the removal of the presented copy', () => fs.rmSync(gates.presentedDir(ctx, gate.name), { recursive: true, force: true, maxRetries: 3 }));
   const approvedAt = eventTime(ctx, result.seq);
-  const lines = docLines(data.hashes).concat(`Approved by a typed command at ${stamp(approvedAt)}. forge ${ctx.version}.`, lockedLine(ctx));
+  const lines = docLines(data.hashes).concat(replaced, `Approved by a typed command at ${stamp(approvedAt)}. forge ${ctx.version}.`, lockedLine(ctx));
   const verifymd = load.lib('verifymd');
   if (verifymd && typeof verifymd.write === 'function') after(notes, 'the update of verify.md', () => verifymd.write(ctx));
   if (typeof mod.onApproved === 'function') {
@@ -256,7 +323,7 @@ function removeIfEmpty(dir) {
   }
 }
 
-async function approveAdopt(ctx, info) {
+async function approveAdopt(ctx, info, id) {
   const none = refusal('T03', 'nothing was proposed for gate adopt. Claude runs: forgectl propose adopt', 'adopt');
   if (!ctx.repo) return none;
   const found = gates.adoptProposals(ctx)[0];
@@ -271,6 +338,9 @@ async function approveAdopt(ctx, info) {
     return refusal('T16', 'the gate module "adopt" is missing in this plugin version. Nothing changed.', 'adopt');
   }
   const args = Array.isArray(found.manifest.args) ? found.manifest.args.map(String) : [];
+  if (id !== null && gates.proposalId(found.manifest.hashes, args) !== id) {
+    return refusal('T04', `proposal ${id} is not the latest proposal of gate adopt. Nothing was approved. Claude runs: forgectl propose adopt again.`, 'adopt');
+  }
   ctx.gate = { name: 'adopt', kind: 'adopt', n: null, args, feature: found.feature };
   ctx.gateArgs = args;
   const can = await canApprove(mod, ctx);
@@ -305,11 +375,12 @@ async function approveAdopt(ctx, info) {
   return { ok: true, head: `adopt  feature ${ctx.feature.name}`, lines: lines.concat(notes) };
 }
 
-/** /forge:approve <gate>: checks what was presented, then appends the approval and saves the approved text. */
+/** /forge:approve <gate> [<id>]: checks what was presented, then appends the approval and saves the approved text. The id is the one the proposal printed. */
 async function run(ctx, args, info) {
   const gate = gates.parseGate(args[0]);
   if (!gate) return refusal('T00', usage(ALL_GATES));
-  return gate.kind === 'adopt' ? approveAdopt(ctx, info || {}) : approveGate(ctx, gate, info || {});
+  const id = args.length > 1 && ID_WORD.test(String(args[1])) ? String(args[1]).toLowerCase() : null;
+  return gate.kind === 'adopt' ? approveAdopt(ctx, info || {}, id) : approveGate(ctx, gate, info || {}, id);
 }
 
 module.exports = { name: 'approve', usage: usage(ALL_GATES), example: EXAMPLE, precheck, run };

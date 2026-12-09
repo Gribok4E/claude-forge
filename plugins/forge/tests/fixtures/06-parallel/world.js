@@ -75,8 +75,9 @@ function makeWorld(t, options) {
     const rel = `docs/${opts.feature}/plan.md`;
     const file = path.join(main.feature.paths.approved, 'plan', ...rel.split('/'));
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, text === undefined ? PLAN : text);
-    approveFixture(main, 'plan', {});
+    const body = text === undefined ? PLAN : text;
+    fs.writeFileSync(file, body);
+    approveFixture(main, 'plan', { [rel]: require('../../../scripts/lib/hash').docHash(body) });
   };
   t.after(() => {
     fs.rmSync(main.tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

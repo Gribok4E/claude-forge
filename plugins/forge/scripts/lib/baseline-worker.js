@@ -14,8 +14,11 @@ const results = require('./results');
 const RUNS = 2;
 const DEFAULT_TIMEOUT_S = 1200;
 const MAX_OUTPUT = 256 * 1024 * 1024;
-const MAX_NAMES = 200;
+const MAX_MUTATES = 200;
 const LOG_NAME = 'baseline.log';
+const START_SLACK_MS = 60 * 1000;
+const SETUP_MS = 30 * 60 * 1000;
+const TASK_RESULTS = '.forge-task-results';
 
 function fail(code, message) {
   return Object.assign(new Error(message), { code });
@@ -61,6 +64,36 @@ function pidAlive(pid) {
   } catch (err) {
     return err.code === 'EPERM';
   }
+}
+
+/** The start time of a running process in ms, or null when it cannot be read. */
+function processStartMs(pid) {
+  if (process.platform === 'win32') return null;
+  const r = require('./proc').run('ps', ['-o', 'etime=', '-p', String(pid)], { timeoutMs: 2000, env: { LC_ALL: 'C' } });
+  const match = r.code === 0 && /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s*$/.exec(r.stdout || '');
+  if (!match) return null;
+  const [days, hours, minutes, seconds] = match.slice(1).map((part) => Number(part || 0));
+  return Date.now() - (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000;
+}
+
+/** The longest time a job of this plan may run: every command of both runs and the task check at its timeout, plus setup. */
+function maxAgeMs(job) {
+  const plan = (job && job.plan) || {};
+  const lines = (Array.isArray(plan.commands) ? plan.commands.length : 1) * RUNS + (Array.isArray(plan.taskCommands) ? plan.taskCommands.length : 0);
+  return Math.max(1, lines) * (Number(plan.timeoutSec) || DEFAULT_TIMEOUT_S) * 1000 + SETUP_MS;
+}
+
+/**
+ * True when the process of a job file still runs this job.
+ * @remarks A live pid is not trusted when the job is older than its longest run, or the process started after the pid was written: the pid was reused.
+ */
+function jobAlive(job) {
+  if (!job || !pidAlive(job.pid)) return false;
+  const since = Date.parse(job.pidAt || job.startedAt);
+  if (!Number.isFinite(since)) return true;
+  if (Date.now() - since > maxAgeMs(job)) return false;
+  const start = processStartMs(job.pid);
+  return start === null || start - START_SLACK_MS <= since;
 }
 
 // #endregion
@@ -172,16 +205,23 @@ function findFiles(root, globs) {
   return [...found].sort();
 }
 
-function clearResults(worktree, globs) {
-  for (const name of findFiles(worktree, globs)) fs.rmSync(path.join(worktree, ...name.split('/')), { force: true });
+/** The folder the result globs start from: the cwd key inside the worktree, the same folder verify reads them from. */
+function resultRoot(worktree, plan) {
+  const cwd = insideOf(worktree, plan.cwd || '.');
+  if (!cwd) throw fail('ECWD', 'the cwd key points outside the repo');
+  return cwd;
 }
 
-function parseResults(worktree, globs, log) {
+function clearResults(root, globs) {
+  for (const name of findFiles(root, globs)) fs.rmSync(path.join(root, ...name.split('/')), { force: true });
+}
+
+function parseResults(root, globs, log) {
   const list = [];
   let broken = 0;
-  for (const name of findFiles(worktree, globs)) {
+  for (const name of findFiles(root, globs)) {
     try {
-      list.push(results.parseResultFile(path.join(worktree, ...name.split('/'))));
+      list.push(results.parseResultFile(path.join(root, ...name.split('/'))));
     } catch (err) {
       broken += 1;
       log(`result file ${name} cannot be read (${err.code || 'error'})`);
@@ -204,10 +244,19 @@ function envOf(plan) {
   return env;
 }
 
+/** A test for repo-relative paths: true when the path, seen from cwd, matches a result glob. */
+function resultTest(worktree, cwd, globs) {
+  const matches = diff.anyGlob(globs);
+  const prefix = path.relative(worktree, cwd).split(path.sep).join('/');
+  return (name) => {
+    if (!prefix) return matches(name);
+    return name.startsWith(prefix + '/') && matches(name.slice(prefix.length + 1));
+  };
+}
+
 async function runCommands(worktree, plan, state, log, tag) {
-  const cwd = insideOf(worktree, plan.cwd || '.');
-  if (!cwd) throw fail('ECWD', 'the cwd key points outside the repo');
-  const isResult = diff.anyGlob(state.globs);
+  const cwd = resultRoot(worktree, plan);
+  const isResult = resultTest(worktree, cwd, state.globs);
   require('./runner').makeResultFolders({ results: plan.results }, cwd);
   let ms = 0;
   for (const line of plan.commands) {
@@ -249,36 +298,78 @@ async function execute(ctx, job, onPhase) {
   };
   let warnings = copyLocalSetup(ctx.repo.top, worktree, plan.localSetup, log).length;
   state.before = new Set(trackedChanges(worktree));
+  const root = resultRoot(worktree, plan);
   const runs = [];
   const files = [];
   const durationMs = [];
   for (let n = 1; n <= RUNS; n += 1) {
     phase('run' + n);
-    clearResults(worktree, globs);
+    clearResults(root, globs);
     durationMs.push(await runCommands(worktree, plan, state, log, 'run' + n));
-    const parsed = parseResults(worktree, globs, log);
+    const parsed = parseResults(root, globs, log);
     warnings += parsed.warnings;
     log(`[run${n}] ${parsed.files} result files, ${parsed.result.total} tests`);
     runs.push(parsed.result);
     files.push(parsed.files);
   }
-  return { runs, files, exits: state.exits, mutates: state.mutates, durationMs, warnings, timedOut: state.timedOut };
+  phase('task');
+  const taskCheck = await checkTaskLine(worktree, plan, state, log);
+  return { runs, files, exits: state.exits, mutates: state.mutates, durationMs, warnings, timedOut: state.timedOut, taskCheck };
 }
 
-function capped(list) {
-  return Array.isArray(list) ? list.slice(0, MAX_NAMES) : [];
+/**
+ * Run the task line once, the way verify runs it, and count its result files: { ran, files, exit }.
+ * It runs only when the task line differs from the baseline commands, and not for level none.
+ */
+async function checkTaskLine(worktree, plan, state, log) {
+  const lines = Array.isArray(plan.taskCommands) ? plan.taskCommands : [];
+  if (plan.none || lines.length === 0 || lines.join('\n') === plan.commands.join('\n')) return { ran: false, files: 0, exit: null };
+  const runner = require('./runner');
+  const cwd = resultRoot(worktree, plan);
+  const contract = { verify: { results: plan.results } };
+  const resultsDir = path.join(worktree, TASK_RESULTS);
+  clearResults(cwd, state.globs);
+  let files = 0;
+  let exit = 0;
+  for (const line of lines) {
+    const parsed = plandoc.tokenize(line);
+    if (parsed.error || parsed.tokens.length === 0) throw fail('ECOMMAND', `the command cannot be read: ${line}`);
+    log(`[task] $ ${line}`);
+    const r = await runner.runLine(parsed.tokens, {
+      cwd, env: envOf(plan), resultsDir, logFile: state.logFile, scope: 'task', timeoutMs: state.timeoutMs, contract,
+    });
+    if (r.exit !== 0 && exit === 0) exit = r.exit;
+    files += runner.collectResults(contract, { cwd, resultsDir, sinceMs: r.startedMs }).length;
+  }
+  log(`[task] ${files} result files, exit ${exit}`);
+  return { ran: true, files, exit };
 }
 
-/** The baseline record of a finished run (not stored yet). */
+function noneReason(verdict) {
+  if (verdict.mutates.length > 0) return verdict.reason;
+  if (verdict.total > 0) return `level none is only for a repo with no tests, but the verify block ran ${verdict.total} tests`;
+  return null;
+}
+
+function taskReason(check) {
+  if (!check || !check.ran || check.files > 0) return null;
+  return `the task line wrote no result file for the results key (exit ${check.exit}). Add a test reporter to the task line, for example dotnet test --logger trx --results-directory TestResults`;
+}
+
+/** The baseline record of a finished run (not stored yet). plan.none: the user chose "no tests"; zero tests is then level none. */
 function recordOf(plan, parts) {
   const verdict = baseline.judge({ runs: parts.runs, files: parts.files, exits: parts.exits, mutates: parts.mutates, cannotRun: plan.cannotRun });
-  const reason = verdict.reason === 'command failed without a test result' && parts.timedOut
+  let reason = verdict.reason === 'command failed without a test result' && parts.timedOut
     ? `command timed out after ${Number(plan.timeoutSec) || DEFAULT_TIMEOUT_S} seconds`
     : verdict.reason;
+  if (plan.none) reason = noneReason(verdict);
+  if (!reason) reason = taskReason(parts.taskCheck);
+  const level = plan.none ? 'none' : plan.partial ? 'partial' : verdict.level;
   return {
-    kind: 'run', status: verdict.status, baseSha: plan.baseSha, baseBranch: plan.baseBranch || null, commands: plan.commands, verifyHash: plan.verifyHash,
-    runs: verdict.runs, total: verdict.total, passed: verdict.passed, failed: capped(verdict.failed), skipped: capped(verdict.skipped), flaky: capped(verdict.flaky),
-    mutates: capped(verdict.mutates), level: plan.partial ? 'partial' : verdict.level, cannotRun: verdict.cannotRun,
+    kind: 'run', status: reason ? 'red' : 'ok', baseSha: plan.baseSha, intakeSha: plan.intakeSha || plan.baseSha, baseBranch: plan.baseBranch || null,
+    commands: plan.commands, verifyHash: plan.verifyHash,
+    runs: verdict.runs, total: verdict.total, passed: verdict.passed, failed: verdict.failed, skipped: verdict.skipped, flaky: verdict.flaky, seen: verdict.seen,
+    mutates: verdict.mutates.slice(0, MAX_MUTATES), level, cannotRun: verdict.cannotRun,
     durationMs: parts.durationMs, warnings: parts.warnings, reason,
   };
 }
@@ -296,12 +387,13 @@ function failedRecord(plan, message) {
 async function work(ctx) {
   const job = readJob(ctx);
   if (!job || !job.plan || !Array.isArray(job.plan.commands)) return null;
-  const mine = Object.assign({}, job, { pid: process.pid });
+  const mine = Object.assign({}, job, { pid: process.pid, pidAt: new Date().toISOString() });
   writeJob(ctx, mine);
   let record;
   try {
     const parts = await execute(ctx, mine, (phase) => writeJob(ctx, Object.assign(mine, { phase })));
     record = recordOf(job.plan, parts);
+    if (job.plan.frozen) record = baseline.clamp(record, baseline.read(ctx)).record;
   } catch (err) {
     record = failedRecord(job.plan, (err && err.message) || err);
     try {
@@ -344,6 +436,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  RUNS, DEFAULT_TIMEOUT_S, logFile, readJob, writeJob, dropJob, pidAlive, worktreePath, isBaselineFolder, dropWorktree,
+  RUNS, DEFAULT_TIMEOUT_S, logFile, readJob, writeJob, dropJob, pidAlive, jobAlive, worktreePath, isBaselineFolder, dropWorktree,
   findFiles, copyLocalSetup, execute, recordOf, failedRecord, work, main,
 };

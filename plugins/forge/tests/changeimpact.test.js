@@ -106,13 +106,13 @@ test('changeimpact: an AC change marks its task and milestone stale and names th
   const result = changeimpact.assess(w.ctx);
   assert.deepStrictEqual(result.impact, {
     docs: ['spec.md'], gates: ['spec'], changed: ['AC-002.1'], added: [], removed: [], editorial: 0, cards: [],
-    tasks: [{ id: 'T-003', state: 'green', stale: true }], uncovered: [], frozenTests: [TEST_FILE], milestones: ['M2'],
+    tasks: [{ id: 'T-003', state: 'green', stale: true }], uncovered: [], contract: false, frozenTests: [TEST_FILE], milestones: ['M2'],
     rebuild: ['verify.md', 'test-guide.md#M2', 'http/m2.http'],
   });
   assert.deepStrictEqual(result.staled, { tasks: ['T-003'], milestones: [2], final: false });
   assert.deepStrictEqual(types(w, 'evidence.staled'), [{ tasks: ['T-003'], milestones: [2], reason: 'change D-014' }]);
   assert.deepStrictEqual(types(w, 'change.assessed'), [{
-    id: 'D-014', gates: ['spec'], changed: ['AC-002.1'], added: [], removed: [], staleTasks: ['T-003'], staleMilestones: ['M2'],
+    id: 'D-014', gates: ['spec'], changed: ['AC-002.1'], added: [], removed: [], staleTasks: ['T-003'], staleMilestones: ['M2'], redTasks: [],
   }]);
   const control = store.control(w.ctx);
   assert.deepStrictEqual([control.evidence.task['T-003'], control.evidence.milestone['2']], [undefined, undefined]);

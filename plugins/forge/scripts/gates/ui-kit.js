@@ -308,19 +308,44 @@ function weakenedCommon(ctx) {
   return lines.concat(gateparts.acceptedTargets(ctx));
 }
 
+function reviewRound(ctx, gate) {
+  try {
+    const opened = require('../lib/store').events(ctx, { type: 'ui.round-opened' }).filter((event) => event.data && event.data.gate === gate);
+    if (opened.length > 0) return Number(opened[opened.length - 1].data.round) || 1;
+  } catch (err) {
+    return packet.uiState(ctx).round || 1;
+  }
+  return packet.uiState(ctx).round || 1;
+}
+
+/** Lines about the UI review of the round of this gate: { lines, reviewed }. reviewed is true when a reviewer finding was recorded. */
+function reviewLines(ctx, scope) {
+  const gate = scope === 'flows' ? 'ui-flows' : 'ui-kit';
+  const round = reviewRound(ctx, gate);
+  const state = packet.reviewStatus(ctx, round);
+  if (!state.built || state.packets.length === 0) return { lines: [`UI review: not run. No reviewer packet for round ${round}. Run: forgectl ui shots, the reviewers, forgectl ui check --findings ${round}`], reviewed: false };
+  if (state.noFile.length === state.packets.length) return { lines: [`UI review: not reviewed. Round ${round} has no findings file for ${state.noFile.join(', ')}, so no reviewer finding was recorded.`], reviewed: false };
+  const lines = [];
+  if (state.noFile.length > 0) lines.push(`UI review: round ${round} not reviewed for ${state.noFile.join(', ')} (no findings file)`);
+  if (!state.checked) lines.push(`UI review: round ${round} was not checked. Run: forgectl ui check --findings ${round}`);
+  else if (state.missed.length > 0) lines.push(`UI review: round ${round} seeded defects found: ${state.missed.map((name) => `${name} ${state.canary[name]}`).join(', ')}`);
+  return { lines, reviewed: state.checked };
+}
+
 function notVerifiedCommon(ctx, scope) {
   const d = packet.dirs(ctx);
   const map = packet.readJson(path.join(d.ui, 'map.json')) || {};
   const kit = packet.readJson(path.join(d.ui, 'kit', 'kit.json')) || {};
   const brief = packet.readText(path.join(d.ui, 'brief.md')) || '';
-  const lines = notRunOf(ctx, scope).map((item) => 'not run: ' + item);
+  const review = reviewLines(ctx, scope);
+  const lines = review.lines.concat(notRunOf(ctx, scope).map((item) => 'not run: ' + item));
   const others = list(map.locales).slice(1).filter((locale) => locale !== 'pseudo');
   if (others.length > 0) lines.push(`languages checked by script only, not read by you: ${others.join(', ')}`);
   for (const widget of list(map.widgets).filter((item) => item && item.proven !== true)) lines.push(cut(`widget ${widget.id}: behaviour not proven (${widget.notes || 'static states only'})`, 160));
   if (list(map.screens).some((screen) => screen.kind === 'email')) lines.push('emails: real mail clients were not tested');
   if (/logo:\s*.*placeholder/i.test(brief)) lines.push('the logo is a placeholder');
   if (kit.kitMode === 'library') lines.push('library kit: the real look of the library is signed at the gate m1 on /_kit, not here');
-  lines.push('the reviewer finds only some defects: the seeded defects give a floor, not a proof');
+  if (review.reviewed) lines.push('the reviewer finds only some defects: the seeded defects give a floor, not a proof');
   return lines;
 }
 
@@ -357,7 +382,7 @@ function runLints(lints) {
 
 const shared = {
   uiRel, keyOf, setOf, documentsOf, checkLint, freshLint, mapLint, findingsLint, mustLint, browserLine, notRunOf, seenOf, seenLine, inventoryOf,
-  weakenedCommon, notVerifiedCommon, fit, runLints, lastCheck, list, count, cut, notBuilt, MAX_SUMMARY,
+  weakenedCommon, notVerifiedCommon, reviewLines, fit, runLints, lastCheck, list, count, cut, notBuilt, MAX_SUMMARY,
 };
 
 /** Gate "ui-kit": brief, formats and the kit. Its approval also pins the map (screens, flows, cells). */

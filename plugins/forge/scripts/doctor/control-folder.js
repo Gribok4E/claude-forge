@@ -73,6 +73,14 @@ function ledgerFindings(root, feature, out, lost) {
   if (read.damage) out.fail.push([`feature "${feature}": the ledger is damaged at line ${read.damage.line} (${read.damage.why})`, ADOPT]);
 }
 
+/** Feature folders on disk: a legal feature name that holds a ledger.jsonl or a control.json. */
+function featureFolders(root) {
+  return list(root)
+    .filter((entry) => entry.isDirectory() && paths.validFeatureName(entry.name))
+    .filter((entry) => ['ledger.jsonl', 'control.json'].some((name) => fs.existsSync(path.join(root, entry.name, name))))
+    .map((entry) => entry.name);
+}
+
 function branchGone(repo, branch) {
   if (repo.head.branch === branch || repo.head.branch === '.invalid') return false;
   return live.refSha(repo, 'refs/heads/' + branch) === null;
@@ -108,8 +116,9 @@ function run(ctx) {
   const branches = Object.keys(reg.branches).sort();
   const features = [...new Set(branches.map((branch) => reg.branches[branch].feature))].sort();
   const lost = new Map(protectedFeature.lost(root).map((item) => [item.feature, Object.assign({ root }, item)]));
-  for (const feature of features) ledgerFindings(root, feature, out, lost);
-  for (const item of lost.values()) if (!features.includes(item.feature)) out.fail.push(lostLine(item));
+  const onDisk = featureFolders(root).filter((name) => !features.includes(name)).sort();
+  for (const feature of features.concat(onDisk)) ledgerFindings(root, feature, out, lost);
+  for (const item of lost.values()) if (!features.includes(item.feature) && !onDisk.includes(item.feature)) out.fail.push(lostLine(item));
   for (const text of leftovers(root, features, Date.now())) out.warn.push([text, CLEAN]);
   for (const branch of branches) {
     if (branchGone(ctx.repo, branch)) {

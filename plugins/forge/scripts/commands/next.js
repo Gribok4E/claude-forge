@@ -27,6 +27,15 @@ function templatesLine(pluginRoot) {
   return `templates: ${path.join(pluginRoot, 'templates')}${path.sep} (read a template with the Read tool and its full path; the shell may not read the plugin folder)`;
 }
 
+/** One line per red task whose red run is older than a change of its IDs: task green refuses it until its test is reopened. */
+function changedRedLines(ctx) {
+  const tasks = ctx.feature && ctx.feature.control ? ctx.feature.control.tasks || {} : {};
+  const red = Object.keys(tasks).filter((id) => tasks[id] && tasks[id].state === 'red').sort();
+  if (red.length === 0) return [];
+  const task = require('./task');
+  return red.map((id) => [id, task.changedSinceRed(ctx, id)]).filter(([, found]) => found).map(([id, found]) => 'Before task green: ' + task.changedText(id, found).replace(/^forgectl task green \S+: /, ''));
+}
+
 module.exports = {
   name: 'next',
   summary: 'Print the card of the current phase: state, next step, guide',
@@ -38,6 +47,8 @@ module.exports = {
     ctx.out = rec.out;
     try {
       card.printNext(ctx);
+      const extra = changedRedLines(ctx);
+      if (extra.length > 0) rec.out.lines(extra);
     } catch (err) {
       if (err.code !== 'ENOGUIDE') throw err;
       throw Object.assign(new Error(`forgectl next: guide "${err.guide}" is missing in this plugin version`), { exit: 1 });
@@ -52,4 +63,5 @@ module.exports = {
     return 0;
   },
   templatesLine,
+  changedRedLines,
 };

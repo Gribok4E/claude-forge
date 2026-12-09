@@ -54,8 +54,14 @@ function armed(t, options) {
 function approveAll(ctx, texts) {
   const given = Object.assign({ spec: SPEC, design: DESIGN, plan: PLAN }, texts);
   for (const gate of ['spec', 'design', 'plan']) {
-    if (given[gate] !== null) put(approved.dir(ctx, gate), `${ctx.feature.docsRel}/${gate}.md`, given[gate]);
+    if (given[gate] !== null) approveCopy(ctx, gate, `${ctx.feature.docsRel}/${gate}.md`, given[gate]);
   }
+}
+
+function approveCopy(ctx, gate, rel, text) {
+  put(approved.dir(ctx, gate), rel, text);
+  require('./helpers/store').approveFixture(ctx, gate, { [rel]: require('../scripts/lib/hash').docHash(text) });
+  ctx.reload();
 }
 
 test('the command module has the fields the cli needs', () => {
@@ -255,7 +261,7 @@ test('export: lint errors, too many cases and a folder outside the repo are refu
 test('export: the default folder is tests/rules when the plan names none; tier S reads the plan part of the spec', (t) => {
   const { ctx, run } = armed(t, { tier: 'S' });
   const small = SPEC + '\n## Plan\n\n```forge-verify\ntask: npm test\nmilestone: npm test\nfinal: npm test\nresults: results/*.xml junit\n```\n';
-  put(approved.dir(ctx, 'spec'), `${ctx.feature.docsRel}/spec.md`, small);
+  approveCopy(ctx, 'spec', `${ctx.feature.docsRel}/spec.md`, small);
   const out = run(['export']);
   assert.strictEqual(out.code, 0, out.text);
   assert.match(out.lines[0], /-> tests\/rules\/ /);

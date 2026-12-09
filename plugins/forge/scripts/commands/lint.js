@@ -168,9 +168,11 @@ function runAll(ctx, argv) {
     notChecked: cite.notChecked.map((item) => item.source),
   });
   const tier = ctx.feature.control.tier === 'S' ? require('../lib/tiercheck').recheck(ctx) : null;
-  const ok = spec.ok && trace.ok && budget.ok && citeOk && (!tier || tier.ok);
+  const rules = rulesCheck(ctx, spec.problems);
+  const ok = spec.ok && trace.ok && budget.ok && citeOk && (!tier || tier.ok) && (!rules || rules.ok);
   const tierPart = tier ? `, tier ${tier.ok ? 'ok' : 'FAIL'}` : '';
-  ctx.out.line(`lint all: ${ok ? 'OK' : 'FAIL'}  spec ${spec.ok ? 'ok' : 'FAIL'}, trace ${trace.ok ? 'ok' : 'FAIL'}, budget ${budget.ok ? 'ok' : 'FAIL'}, cite ${citeOk ? 'ok' : 'FAIL'}${tierPart}`);
+  const rulesPart = rules ? `, rules ${rules.ok ? 'ok' : 'FAIL'}` : '';
+  ctx.out.line(`lint all: ${ok ? 'OK' : 'FAIL'}  spec ${spec.ok ? 'ok' : 'FAIL'}, trace ${trace.ok ? 'ok' : 'FAIL'}, budget ${budget.ok ? 'ok' : 'FAIL'}, cite ${citeOk ? 'ok' : 'FAIL'}${rulesPart}${tierPart}`);
   if (tier && !tier.ok) ctx.out.line(`tier: FAIL  ${tier.message}`);
   ctx.out.line(spec.head);
   ctx.out.lines(problemLines(spec.problems));
@@ -182,7 +184,22 @@ function runAll(ctx, argv) {
   ctx.out.lines(problemLines(cite.problems));
   for (const id of Object.keys(cite.computed)) if (cite.computed[id] === 'conflict') ctx.out.line(`${id} conflict: ${cite.reasons[id]}. Ask the user.`);
   ctx.out.lines(cite.notes);
+  if (rules) {
+    ctx.out.line(`rules: ${rules.ok ? 'OK' : 'FAIL'}`);
+    ctx.out.lines(rules.problems.map((item) => item.msg));
+  }
+  if (ctx.feature.control.tier !== 'S' && fs.existsSync(path.join(ctx.feature.docsAbs, 'design.md'))) {
+    ctx.out.line('not run here: the lints of the gates design and plan (quality, plan and more). forgectl propose runs them.');
+  }
   return ok ? 0 : 1;
+}
+
+/** The rules lint that the gate spec runs: { ok, problems } or null when the rules module is not built. */
+function rulesCheck(ctx, specProblems) {
+  const gate = require('../gates/spec');
+  if (!gate.rulesLib(ctx)) return null;
+  const problems = gate.ruleProblems(ctx, specProblems);
+  return { ok: problems.every((item) => item.level === 'warn'), problems };
 }
 
 // #endregion

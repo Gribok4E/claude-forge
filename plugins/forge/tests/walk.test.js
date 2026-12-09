@@ -603,6 +603,11 @@ test('walk 15: review, fix and attack: a finding needs file:line, a major one is
   assert.match(added.stdout, /^finding 2: no file:line\./m);
   assert.match(added.stdout, /^recorded 1 new findings, rejected 1 \(source review\)$/m);
   assert.match(added.stdout, /^ {2}FD-001 major src\/Reports\/vat\.txt:1 AC-001\.2 /m);
+  const notReported = forgectl(['review-check', 'round'], top);
+  assert.strictEqual(notReported.status, 1);
+  assert.match(notReported.stderr, /round 1 is open, lens all had rejected items/);
+  fs.writeFileSync(answer, JSON.stringify({ lens: 'all', practices, findings: [Object.assign({ title: 'A negative line is not refused', file: 'src/Reports/vat.txt', line: 1 }, claim)] }));
+  assert.match(ok(forgectl(['review-check', 'add', answer], top), 'repaired add').stdout, /^finding 1: same as FD-001 \(still open\)\. Not recorded again\.$/m);
 
   const closed = forgectl(['review-check', 'close', 'FD-001', '--rejected', 'not a problem'], top);
   assert.strictEqual(closed.status, 1, closed.stdout);
@@ -935,7 +940,7 @@ test('walk 22: tier S to the end with the toy product: a green final verify, REA
   repo.git(['add', docs]);
   repo.git(['commit', '-q', '-m', 'docs: test guide and verify record']);
   const ready = ok(forgectl(['done'], top), 'done');
-  assert.match(ready.stdout, /^READY: (\d+) of \1 items proven for the current code, \d+ not verified\. Next: forgectl propose finish/m);
+  assert.match(ready.stdout, /^READY: \d+ of \d+ items proven for the current code, \d+ not verified\. Next: forgectl propose finish/m);
   const early = forgectl(['pr', '--body'], top);
   assert.strictEqual(early.status, 1, early.stdout);
   assert.match(early.stderr, /^pr: the gate finish is not approved\./m);

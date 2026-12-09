@@ -186,7 +186,12 @@ test('broken registry: blocking events deny, other events exit 0', () => {
   const broken = harness.armedRepo();
   try {
     fs.writeFileSync(path.join(broken.top, '.git', 'forge', 'registry.json'), '{ "v": 1, ');
-    for (const event of ['pre-write', 'pre-shell']) gateError(run(event, inputFor(event, broken.top)), 'the registry cannot be read', event);
+    for (const event of ['pre-write', 'pre-shell']) {
+      const result = run(event, inputFor(event, broken.top));
+      assert.strictEqual(result.status, 2, event);
+      assert.ok(result.stderr.startsWith('forge gate internal error: the registry cannot be read: '), event + ': ' + result.stderr);
+      assert.ok(result.stderr.includes('Run exactly: forgectl doctor --repair (forge lets this one command through).'), event);
+    }
     silent(run('stop', inputFor('stop', broken.top)), 'stop');
     silent(run('session-start', inputFor('session-start', broken.top)), 'session-start');
   } finally {

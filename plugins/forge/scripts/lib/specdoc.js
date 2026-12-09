@@ -9,8 +9,9 @@ const MARKERS = {
   domain: '<!-- forge:doc domain v1 -->',
 };
 const D_HEAD = /^- (D-\d{3}) (\S+) (\S+) (\d{4}-\d{2}-\d{2}) (\S+)$/;
-const AN_HEAD = /^- ([AN]-\d{3}) (\S+) (\d{4}-\d{2}-\d{2}) (\S+)$/;
-const BR_HEAD = /^- (BR-\d{3})(?: \[([^\]]*)\])? (.+)$/;
+const AN_HEAD = /^- ([AN]-\d{3}) (\S+) (\d{4}-\d{2}-\d{2}) (\S+)(?:\s+(\S.*))?$/s;
+const BR_HEAD = /^- (BR-\d{3})(?: \[([^\]]*)\])? (.+)$/s;
+const TOP_ITEM = /^(?:[-*+]|\d+[.)])(?:\s|$)/;
 
 function linesOf(text) {
   return hash.normalize(typeof text === 'string' ? text : '').split('\n');
@@ -70,9 +71,9 @@ function readReqs(lines) {
   let req = null;
   for (const line of lines) {
     let m;
-    if ((m = /^### (R-\d{3})(?: (.*))?$/.exec(line))) {
+    if ((m = /^### (R-\d{3})(?: (.*))?$/s.exec(line))) {
       const title = (m[2] || '').trim();
-      req = { id: m[1], title, withdrawn: /^\(withdrawn\)/.test(title), source: null, visible: null, signals: null, acs: [] };
+      req = { id: m[1], title, withdrawn: /^\(withdrawn\)/.test(title), source: null, visible: null, signals: null, acs: [], bad: [] };
       reqs.push(req);
     } else if (/^#{1,3} /.test(line)) {
       req = null;
@@ -86,8 +87,10 @@ function readReqs(lines) {
       req.signals = m[1].trim();
     } else if ((m = /^- (AC-\d{3}\.\d+) \(withdrawn\)/.exec(line))) {
       req.acs.push({ id: m[1], tags: [], text: '', withdrawn: true });
-    } else if ((m = /^- (AC-\d{3}\.\d+)(?: \[([^\]]*)\])?: (.+)$/.exec(line))) {
+    } else if ((m = /^- (AC-\d{3}\.\d+)(?: \[([^\]]*)\])?: (.+)$/s.exec(line))) {
       req.acs.push({ id: m[1], tags: m[2] ? listOf(m[2], ',') : [], text: m[3].trim(), withdrawn: false });
+    } else if (/^- AC-/.test(line)) {
+      req.bad.push(line);
     }
   }
   return reqs;
@@ -153,7 +156,7 @@ function readRules(lines) {
 }
 
 function newStates(fields) {
-  return Object.assign({ id: null, field: null, initial: null, states: [], events: [], head: null, rows: [], form: 'comment' }, fields);
+  return Object.assign({ id: null, field: null, initial: null, states: [], events: [], head: null, rows: [], ids: [], form: 'comment' }, fields);
 }
 
 function readStateNames(st, text) {
@@ -169,6 +172,8 @@ function readStateRow(st, row) {
     st.head = row;
     return;
   }
+  const idAt = st.head.indexOf('id');
+  if (idAt !== -1 && /^BR-\d{3}\.\d+$/.test(row[idAt] || '')) st.ids.push(row[idAt]);
   if (st.form !== 'heading') {
     st.rows.push(row);
     return;
@@ -282,8 +287,8 @@ function parseSpec(text) {
     abuseHead: abuse.head,
     personal: personal.personal,
     personalNone: personal.none,
-    assumptions: readNotes(get('Assumptions'), /^- (A-\d{3}): (.+)$/),
-    open: readNotes(get('Not yet specified'), /^- (N-\d{3}): (.+)$/).map((item) => Object.assign(item, {
+    assumptions: readNotes(get('Assumptions'), /^- (A-\d{3}): (.+)$/s),
+    open: readNotes(get('Not yet specified'), /^- (N-\d{3}): (.+)$/s).map((item) => Object.assign(item, {
       owner: (/owner: ([^.]+)\./.exec(item.text) || [])[1] || null,
       due: (/due: ([\w-]+)/.exec(item.text) || [])[1] || null,
     })),
@@ -338,6 +343,7 @@ function parseDecisions(text) {
     } else if ((m = AN_HEAD.exec(line))) {
       item = newItem({ id: m[1], kind: m[1][0], state: m[2], date: m[3], origin: m[4] });
       out.items.push(item);
+      if (m[5]) readItemLine(item, m[5].trim());
     } else if (item && /^ {2,}\S/.test(line)) {
       readItemLine(item, line.trim());
     } else if (line.startsWith('- ')) {
@@ -363,9 +369,15 @@ function parseDomain(text) {
   let section = null;
   let area = null;
   let rule = null;
+  let fence = false;
   linesOf(text).forEach((line, index) => {
     let m;
-    if ((m = /^## (.+)$/.exec(line))) {
+    if (/^```/.test(line)) {
+      fence = !fence;
+      rule = null;
+    } else if (fence) {
+      return;
+    } else if ((m = /^## (.+)$/.exec(line))) {
       section = m[1].trim();
       rule = null;
     } else if ((m = /^### Area: (.+)$/.exec(line))) {
@@ -374,7 +386,7 @@ function parseDomain(text) {
     } else if ((m = BR_HEAD.exec(line))) {
       rule = { id: m[1], tags: m[2] ? listOf(m[2], ',') : [], text: m[3].trim(), line: index + 1, block: [line.trimEnd()], status: null, statusRef: null, area };
       out.rules.push(rule);
-    } else if (rule && /^ {2,}\S/.test(line)) {
+    } else if (rule && line.trim() !== '' && !/^#/.test(line) && !TOP_ITEM.test(line) && !isComment(line)) {
       rule.block.push(line.trimEnd());
       readStatus(rule, line);
     } else {

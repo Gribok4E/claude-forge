@@ -32,6 +32,7 @@ test('finalreport: the summary of a ready feature has the shape of a gate summar
   assert.deepStrictEqual(s.extra, [
     `Final verify: green for tree ${w.tree.slice(0, 7)}`,
     'Review: round 1 of 3, READY; open 0 blocker, 0 major, 0 minor; 0 findings',
+    'Reviewed by: no reviewer run is recorded',
     'Attack: no attack pass recorded',
     'Cleanup: clean',
     'Base: main, behind 0',
@@ -52,7 +53,7 @@ test('finalreport: the verdict is "no" without fresh evidence, with a leftover, 
   left.state.leftovers.push({ id: 'c-1', kind: 'dir', ref: '/tmp/x', reason: 'can be removed' });
   const second = report.summary(left.ctx);
   assert.strictEqual(second.what[0], 'Ready for a pull request: no');
-  assert.strictEqual(second.extra[3], 'Cleanup: 1 leftover (first: dir /tmp/x: can be removed)');
+  assert.strictEqual(second.extra[4], 'Cleanup: 1 leftover (first: dir /tmp/x: can be removed)');
 
   const open = world();
   open.state.doneOpen.push({ id: 'ac-tests', text: 'x' });

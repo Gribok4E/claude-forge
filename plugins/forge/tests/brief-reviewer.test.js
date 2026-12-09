@@ -18,7 +18,7 @@ const SECTIONS = ['task', 'inputs', 'limits', 'output'];
 
 function setup(t, options) {
   const opts = Object.assign({ tier: 'M', depth: 'standard', files: 2 }, options);
-  const repo = makeRepo({ files: { 'src/Refund.cs': CODE, 'tests/OldTests.cs': 'old\n', 'docs/feat/spec.md': SPEC, 'docs/feat/design.md': '# Design\n', 'docs/feat/decisions.md': '## D-001\n', 'docs/domain.md': '- BR-099\n' } });
+  const repo = makeRepo({ files: { 'src/Refund.cs': CODE, 'tests/OldTests.cs': 'old\n', 'docs/feat/spec.md': SPEC, 'docs/feat/design.md': '# Design\n', 'docs/feat/decisions.md': '## D-001\n\nAccepted: ' + Array.from({ length: 30 }, (x, n) => 'FD-' + String(n + 1).padStart(3, '0')).join(' ') + '\n', 'docs/domain.md': '- BR-099\n' } });
   const env = envFor(repo, { HOME: path.join(repo.root, 'home'), CLAUDE_CONFIG_DIR: path.join(repo.root, 'home', '.claude') });
   repo.git(['checkout', '-q', '-b', 'feature/x']);
   const ctx = armFixture(repo, { tier: opts.tier, depth: opts.depth, ctx: { env } });

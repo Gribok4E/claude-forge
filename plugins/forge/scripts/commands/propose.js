@@ -106,6 +106,16 @@ function hashDocs(top, docs) {
   return { hashes, missing };
 }
 
+/**
+ * Short id of a proposal: 6 hex characters of the hash of its document hashes and its arguments.
+ * <remarks>The user types it with the approval. A changed document or argument gives another id, so an approval cannot pass to a proposal the user did not see.</remarks>
+ */
+function proposalId(hashes, args) {
+  const keys = Object.keys(hashes || {}).sort();
+  const text = JSON.stringify([keys.map((key) => [key, String(hashes[key])]), (Array.isArray(args) ? args : []).map(String)]);
+  return require('node:crypto').createHash('sha256').update(text).digest('hex').slice(0, 6);
+}
+
 /** Short form of a hash: sha256:9f2c..41. */
 function short(value) {
   const hex = String(value).replace(/^sha256:/, '');
@@ -572,7 +582,7 @@ function printSummary(ctx, gate, info) {
   lines.push('Sources not checked: ' + texts[0], 'Weakened: ' + texts[1], 'Not verified: ' + texts[2], 'Veto list (O3): ' + texts[3]);
   if (texts.some((text) => text.endsWith(CUT_MARK))) lines.push('Full lists: ' + (writeLog(ctx, gate.name + '-lists', full, info.stamp) || '(not written)'));
   if (ctx.feature && unlocksCode(ctx, gate)) lines.push('Changed outside docs: ' + outsideLine(ctx));
-  lines.push(`To approve, the user types alone on one line:  /forge:approve ${gate.name}`);
+  lines.push(`To approve, the user types alone on one line:  /forge:approve ${gate.name} ${proposalId(info.hashes, gate.kind === 'adopt' ? ctx.gateArgs : [])}`);
   if (info.n >= 4) lines.push(REJECTED_NOTE);
   ctx.out.lines(lines);
   return lines;
@@ -664,6 +674,6 @@ module.exports = {
   runWith,
   lib: {
     parseGate, gatesOf, membership, loadGate, keyOf, pathOfKey, documentsOf, hashDocs, short, copyInto, filesOf,
-    presentedDir, approvedDir, adoptProposals, earlier, diffLines, changedOutside, optionalLib, MANIFEST, REJECTED_NOTE,
+    presentedDir, approvedDir, adoptProposals, earlier, diffLines, changedOutside, optionalLib, openWeakened, proposalId, MANIFEST, REJECTED_NOTE,
   },
 };

@@ -218,12 +218,15 @@ function fold(ctx) {
   for (const event of eventsOf(ctx, ['finding.added', 'finding.judged', 'finding.closed'])) {
     const d = event.data;
     if (event.type === 'finding.added') {
-      byId.set(d.id, Object.assign({}, d, { seq: event.seq, verdict: null, judged: null, end: null, closed: null }));
+      byId.set(d.id, Object.assign({}, d, { seq: event.seq, verdict: null, judged: null, verdicts: [], end: null, closed: null }));
       continue;
     }
     const finding = byId.get(d.id);
     if (!finding) continue;
-    if (event.type === 'finding.judged') Object.assign(finding, { verdict: d.verdict, judged: d });
+    if (event.type === 'finding.judged') {
+      finding.verdicts.push(d.verdict);
+      Object.assign(finding, { verdict: d.verdict, judged: d });
+    }
     else Object.assign(finding, { end: d.end, closed: d });
   }
   return Array.from(byId.values());
@@ -257,10 +260,25 @@ function resultFilesIn(dir, depth) {
   return out;
 }
 
+/** The name without a trailing argument list: "Adds(a: 1, b: 2)" -> "Adds". A name without one stays as it is. */
+function withoutArgs(name) {
+  const text = String(name).trim();
+  if (!text.endsWith(')')) return text;
+  let depth = 0;
+  for (let i = text.length - 1; i >= 0; i -= 1) {
+    if (text[i] === ')') depth += 1;
+    else if (text[i] === '(' && (depth -= 1) === 0) return i > 0 ? text.slice(0, i).trim() : text;
+  }
+  return text;
+}
+
 function namesOf(test) {
-  const name = String(test.name || '');
-  const className = test.className ? String(test.className) : '';
-  return className ? [name, `${className} :: ${name}`, `${className}.${name}`] : [name];
+  const out = new Set();
+  for (const name of [String(test.name || ''), withoutArgs(test.name || '')]) {
+    out.add(name);
+    if (test.className) out.add(`${test.className} :: ${name}`).add(`${test.className}.${name}`);
+  }
+  return Array.from(out);
 }
 
 /**
@@ -334,6 +352,28 @@ function nextId(all) {
   return 'FD-' + String(top + 1).padStart(3, '0');
 }
 
+function evidenceKey(text) {
+  return String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * True when two findings with the same fingerprint name the same place.
+ * <remarks>The fingerprint has no line. Two lines of one file are two findings, unless the evidence is the same text.</remarks>
+ */
+function samePlace(a, b) {
+  const la = Number.isInteger(a.line) ? a.line : null;
+  const lb = Number.isInteger(b.line) ? b.line : null;
+  if (la === null || lb === null || la === lb) return true;
+  const ea = evidenceKey(a.evidence);
+  return ea !== '' && ea === evidenceKey(b.evidence);
+}
+
+/** The recorded finding that a new finding repeats (same fingerprint, same place), or null. */
+function match(ctx, finding, all) {
+  const print = fingerprint(finding);
+  return (all || fold(ctx)).filter((item) => item.fingerprint === print && item.end !== 'duplicate' && samePlace(item, finding)).pop() || null;
+}
+
 /** Record one finding: { id, duplicateOf }. options: { source, round, scope, milestone, fix, n, loose }. Throws EINVALID with .messages for a bad finding. */
 function add(ctx, finding, options) {
   needFeature(ctx);
@@ -346,7 +386,7 @@ function add(ctx, finding, options) {
   const print = fingerprint(finding);
   return withLockSync(path.join(ctx.feature.dir, 'findings.lock'), () => {
     const all = fold(ctx);
-    const same = all.filter((item) => item.fingerprint === print && item.end !== 'duplicate').pop() || null;
+    const same = match(ctx, finding, all);
     if (same && !same.end) return { id: same.id, duplicateOf: same.id, known: true };
     const id = nextId(all);
     ctx.append('finding.added', {
@@ -366,11 +406,20 @@ function add(ctx, finding, options) {
       failing: cut(finding.failing, CUT.failing),
       fingerprint: print,
       tree: ctx.live.tree(),
+      head: headOf(ctx),
     });
     if (!same) return { id, duplicateOf: null };
     ctx.append('finding.closed', { id, end: 'duplicate', duplicateOf: same.id });
     return { id, duplicateOf: same.id, end: same.end };
   }, { timeoutMs: 5000, staleMs: 30000 });
+}
+
+function headOf(ctx) {
+  try {
+    return gitlib.headSha(ctx.repo.top);
+  } catch (err) {
+    return null;
+  }
 }
 
 function find(ctx, id) {
@@ -383,8 +432,12 @@ function find(ctx, id) {
 /** Record the verdict of a verifier. Throws ENOFINDING, EBADVERDICT. */
 function verdict(ctx, input) {
   const v = input || {};
-  find(ctx, v.id);
+  const finding = find(ctx, v.id);
   if (!VERDICTS.includes(v.verdict)) throw fail('EBADVERDICT', `${v.id}: verdict must be confirmed, refuted or unclear.`);
+  const earlier = finding.verdicts.find((item) => item === 'confirmed' || item === 'unclear');
+  if (v.verdict === 'refuted' && earlier) {
+    throw fail('EBADVERDICT', `${v.id}: it was judged ${earlier} before. A later "refuted" does not count: only the user closes it now (--accepted <D-nnn>).`);
+  }
   const note = typeof v.note === 'string' ? v.note : '';
   if (v.verdict === 'confirmed') {
     const byTest = v.proof === 'test' && typeof v.test === 'string' && v.test.trim() !== '';
@@ -394,7 +447,21 @@ function verdict(ctx, input) {
     }
   }
   if (v.verdict === 'refuted' && !PLACE.test(note)) throw fail('EBADVERDICT', `${v.id}: refuted needs a file:line in "note".`);
+  if (v.verdict === 'refuted' && !placeExists(ctx, note)) {
+    throw fail('EBADVERDICT', `${v.id}: refuted needs a file:line in "note" that exists at HEAD.`);
+  }
   ctx.append('finding.judged', clean({ id: v.id, verdict: v.verdict, proof: v.proof, test: v.test, note: cut(note, CUT.note), by: v.by || 'verifier' }));
+}
+
+/** True when one file:line of the text names a line of a file at HEAD. */
+function placeExists(ctx, text) {
+  for (const m of String(text).matchAll(/([^\s:"'`()]+):(\d+)/g)) {
+    const file = m[1].replace(/[.,;]+$/, '');
+    const count = lineCount(ctx, file);
+    const line = Number(m[2]);
+    if (count !== null && line > 0 && line <= count) return true;
+  }
+  return false;
 }
 
 /** True when D-nnn is a decision the user answered. Uses specdoc.decisions of area 03; without it, the id must stand in decisions.md. */
@@ -414,6 +481,34 @@ function decisionAnswered(ctx, id) {
   }
 }
 
+/** The text of the entry of D-nnn in decisions.md or spec.md (tier S): its head line and the lines below it. Null when not found. */
+function decisionText(ctx, id) {
+  if (!ctx.feature || !ctx.feature.docsAbs || typeof id !== 'string') return null;
+  const head = new RegExp('^(?:-|#+)\\s+' + id + '\\b');
+  for (const name of ['decisions.md', 'spec.md']) {
+    let lines;
+    try {
+      lines = fs.readFileSync(path.join(ctx.feature.docsAbs, name), 'utf8').split(/\r?\n/);
+    } catch (err) {
+      continue;
+    }
+    const start = lines.findIndex((line) => head.test(line));
+    if (start === -1) continue;
+    const out = [lines[start]];
+    for (const line of lines.slice(start + 1)) {
+      if (/^(?:-|#+)\s/.test(line)) break;
+      out.push(line);
+    }
+    return out.join('\n');
+  }
+  return null;
+}
+
+function namesFinding(ctx, decision, id) {
+  const text = decisionText(ctx, decision);
+  return text !== null && new RegExp('\\b' + id + '\\b').test(text);
+}
+
 function onBranch(ctx, sha) {
   if (typeof sha !== 'string' || !/^[0-9a-f]{4,40}$/i.test(sha)) return false;
   try {
@@ -423,13 +518,39 @@ function onBranch(ctx, sha) {
   }
 }
 
+/** The fault of a fix commit, or null. The commit must come after the HEAD at which the finding was added and must change files. */
+function fixCommitFault(ctx, finding, sha) {
+  const id = finding.id;
+  if (!onBranch(ctx, sha)) return `${id}: commit ${sha || '(none)'} is not on this branch.`;
+  if (typeof finding.head !== 'string' || finding.head === '') return null;
+  const full = gitlib.git(ctx.repo.top, ['rev-parse', '--verify', '--quiet', sha + '^{commit}']);
+  const commit = full.code === 0 ? full.stdout.trim() : sha;
+  const after = commit !== finding.head && gitlib.isAncestor(ctx.repo.top, finding.head, commit);
+  const changed = after && gitlib.git(ctx.repo.top, ['diff', '--quiet', finding.head, commit]).code !== 0;
+  if (!changed) return `${id}: commit ${sha} is not a fix: it must come after ${finding.head.slice(0, 7)} (the HEAD when ${id} was added) and change code.`;
+  return null;
+}
+
+function duplicateFault(ctx, finding, c) {
+  const id = finding.id;
+  const target = fold(ctx).find((item) => item.id === c.duplicateOf);
+  if (c.duplicateOf === id || !target) return `${id}: ${c.duplicateOf || 'FD-nnn'} is not another finding of this feature.`;
+  if (finding.severity === 'minor') return null;
+  const shared = refsOf(finding).some((ref) => refsOf(target).includes(ref));
+  const same = target.fingerprint === finding.fingerprint || (target.file === finding.file && shared);
+  const alive = !target.end || target.end === 'fixed';
+  const weight = (SEVERITIES.indexOf(target.severity) === -1 ? 9 : SEVERITIES.indexOf(target.severity)) <= SEVERITIES.indexOf(finding.severity);
+  if (same && alive && weight) return null;
+  return `${id}: a ${finding.severity} finding is a duplicate only of an open or fixed finding with the same file, a shared ID and the same or a higher severity. ${c.duplicateOf} is not. Else only the user closes it (--accepted <D-nnn>).`;
+}
+
 function closeFault(ctx, finding, c) {
   const id = finding.id;
   const heavy = finding.severity !== 'minor';
   if (!ENDS.includes(c.end)) return `${id}: end must be fixed, refuted, accepted, deferred or duplicate.`;
   if (finding.end && finding.end !== 'fixed') return `${id} is already closed (${finding.end}).`;
   if (c.end === 'refuted') {
-    if (heavy && finding.verdict !== 'refuted') {
+    if (heavy && (finding.verdict !== 'refuted' || (finding.verdicts || []).some((item) => item !== 'refuted'))) {
       return `${id}: a ${finding.severity} finding is closed as rejected only after a verifier refuted it, or with --accepted <D-nnn>.`;
     }
     if (typeof c.reason !== 'string' || c.reason.trim() === '') return `${id}: give the reason of the rejection.`;
@@ -437,11 +558,13 @@ function closeFault(ctx, finding, c) {
   if ((c.end === 'accepted' || c.end === 'deferred') && !decisionAnswered(ctx, c.decision)) {
     return `${c.decision || 'D-nnn'} is not an answered decision in decisions.md.`;
   }
-  if (c.end === 'duplicate' && (c.duplicateOf === id || !fold(ctx).some((item) => item.id === c.duplicateOf))) {
-    return `${id}: ${c.duplicateOf || 'FD-nnn'} is not another finding of this feature.`;
+  if ((c.end === 'accepted' || c.end === 'deferred') && !namesFinding(ctx, c.decision, id)) {
+    return `${c.decision}: its entry does not name ${id}. The user decides about each finding: write ${id} into the entry of that decision, then close again.`;
   }
+  if (c.end === 'duplicate') return duplicateFault(ctx, finding, c);
   if (c.end !== 'fixed') return null;
-  if (!onBranch(ctx, c.commit)) return `${id}: commit ${c.commit || '(none)'} is not on this branch.`;
+  const commitFault = fixCommitFault(ctx, finding, c.commit);
+  if (commitFault) return commitFault;
   const hasTest = typeof c.test === 'string' && c.test.trim() !== '';
   const hasNoTest = typeof c.noTest === 'string' && c.noTest.trim() !== '';
   if (heavy && !hasTest && !hasNoTest) {
@@ -521,17 +644,20 @@ function roundState(ctx, options) {
   const round = last ? last.data.round : 0;
   const extended = last ? eventsOf(ctx, 'review.extended').filter((event) => event.seq > series[0].seq).length : 0;
   const max = maxRounds({ tier: control.tier, depth: control.depth, scope }) + extended;
-  const reported = new Set(last ? eventsOf(ctx, 'review.reported')
-    .filter((event) => event.seq > last.seq && event.data.round === round && event.data.scope === scope)
-    .map((event) => event.data.lens) : []);
+  const newest = new Map();
+  for (const event of last ? eventsOf(ctx, 'review.reported') : []) {
+    if (event.seq > last.seq && event.data.round === round && event.data.scope === scope) newest.set(event.data.lens, event.data);
+  }
+  const reported = new Set(Array.from(newest.entries()).filter(([, d]) => !(d.rejected > 0)).map(([lens]) => lens));
   const lensesMissing = last ? (last.data.lenses || []).filter((lens) => !reported.has(lens)) : [];
+  const lensesRejected = lensesMissing.filter((lens) => newest.has(lens));
   const inScope = list(ctx).filter((finding) => scope !== 'milestone' || (finding.scope === 'milestone' && nearMilestone(finding.milestone, milestone)));
   const openCount = tally(inScope.filter((finding) => finding.open));
   const fresh = tally(inScope.filter((finding) => finding.end !== 'duplicate' && finding.round === round && sameSeries(finding, scope, milestone, fix)));
   const evidence = store.evidenceState(ctx, scope === 'milestone' ? { milestone } : { final: true });
   const heavy = openCount.blocker + openCount.major;
   const verify = scope === 'milestone' ? `forgectl verify --milestone M${milestone}` : 'forgectl verify --final';
-  const state = { round, max, open: openCount, fresh, lensesMissing, evidence, decision: 'CONTINUE', next: null, scope, milestone, fix };
+  const state = { round, max, open: openCount, fresh, lensesMissing, lensesRejected, evidence, decision: 'CONTINUE', next: null, scope, milestone, fix };
   const before = eventsOf(ctx, 'review.checked')
     .filter((event) => event.data.round === round - 1 && sameSeries(event.data, scope, milestone, fix)).pop() || null;
   const valid = tally(inScope.filter((finding) => !['duplicate', 'refuted'].includes(finding.end) && finding.round === round && sameSeries(finding, scope, milestone, fix)));
@@ -559,11 +685,14 @@ function recordRound(ctx, state) {
 function extend(ctx, decision) {
   needFeature(ctx);
   if (!decisionAnswered(ctx, decision)) throw fail('EDECISION', `${decision || 'D-nnn'} is not an answered decision in decisions.md.`);
+  if (eventsOf(ctx, 'review.extended').some((event) => event.data.decision === decision)) {
+    throw fail('EDECISION', `${decision} already granted one more round. Each extra round needs a new answer of the user (a new D-nnn).`);
+  }
   ctx.append('review.extended', { decision });
 }
 
 module.exports = {
-  validate, validatePractices, add, verdict, close, list, open, practices, roundState, fingerprint, maxRounds, testSeen,
+  validate, validatePractices, add, match, verdict, close, list, open, practices, roundState, fingerprint, maxRounds, testSeen, withoutArgs,
   report, recordRound, extend, decisionAnswered, practiceIds, deps,
   SEVERITIES, SOURCES, VERDICTS, ENDS,
 };

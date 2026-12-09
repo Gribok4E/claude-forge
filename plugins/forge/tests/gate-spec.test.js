@@ -455,7 +455,7 @@ test('propose spec with the real module: the proposal is saved with the rule cod
   assert.match(first.lines[0], /^PROPOSAL spec {2}feature fin-1234-invoice-export {2}tier M {2}\(proposal 1 for this gate\)$/);
   assert.ok(first.lines.includes('Veto list (O3): D-008 Rollout'));
   assert.ok(first.lines.includes('Weakened: none'));
-  assert.strictEqual(first.lines[first.lines.length - 1], 'To approve, the user types alone on one line:  /forge:approve spec');
+  assert.match(first.lines[first.lines.length - 1], /^To approve, the user types alone on one line: {2}\/forge:approve spec [0-9a-f]{6}$/);
   const event = store.lastEvent(first.ctx, 'gate.proposed');
   assert.deepStrictEqual(Object.keys(event.data.hashes), [SPEC, RULES_KEY]);
   assert.deepStrictEqual(event.data.lintSet, gate.lints(fresh(w)).map((lint) => lint.name));

@@ -229,7 +229,7 @@ test('R7: a damaged record refuses every command but status, next, note, doctor,
   touchAlive(repo);
   const r = forgectl(repo.top, ['echo', 'hi']);
   assert.strictEqual(r.code, 1);
-  assert.match(r.err, /^forgectl: the record of "inv-export" is damaged \(.+\)\. Code stays locked\. Run: forgectl propose adopt [a-z-]+\. Then the user types: \/forge:approve adopt\n$/);
+  assert.match(r.err, /^forgectl: the record of "inv-export" is damaged \(.+\)\. Code stays locked\. docs\/[a-z-]+\/spec\.md must exist and be committed\. Then run: forgectl propose adopt [a-z-]+( --base <branch> --tier <S\|M\|L> --depth <standard\|deep>)?\. Then the user types: \/forge:approve adopt\n$/);
   assert.strictEqual(r.out, '');
   const status = forgectl(repo.top, ['status']);
   assert.strictEqual(status.code, 1);
@@ -264,7 +264,7 @@ test('R7: a registry record without a ledger is damaged, not free', () => {
   touchAlive(repo);
   const r = forgectl(repo.top, ['echo', 'hi']);
   assert.strictEqual(r.code, 1);
-  assert.match(r.err, /^forgectl: the record of "lost" is damaged \(.+\)\. Code stays locked\. Run: forgectl propose adopt [a-z-]+\. Then the user types: \/forge:approve adopt\n$/);
+  assert.match(r.err, /^forgectl: the record of "lost" is damaged \(.+\)\. Code stays locked\. docs\/[a-z-]+\/spec\.md must exist and be committed\. Then run: forgectl propose adopt [a-z-]+( --base <branch> --tier <S\|M\|L> --depth <standard\|deep>)?\. Then the user types: \/forge:approve adopt\n$/);
 });
 
 test('R8: an uncaught error prints one line and puts the stack into a log file', () => {

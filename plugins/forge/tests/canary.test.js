@@ -135,6 +135,8 @@ function approveProfile(w, rows) {
   const copy = path.join(w.ctx.feature.paths.approved, 'design', 'docs', 'feat', 'design.md');
   fs.mkdirSync(path.dirname(copy), { recursive: true });
   fs.writeFileSync(copy, table);
+  require('./helpers/store').approveFixture(w.ctx, 'design', { 'docs/feat/design.md': require('../scripts/lib/hash').docHash(table) });
+  w.ctx.reload();
 }
 
 test('canary: a check that the approved profile does not gate gets no canary and is listed as not verified', async () => {

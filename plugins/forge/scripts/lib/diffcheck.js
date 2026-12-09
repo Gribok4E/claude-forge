@@ -9,7 +9,7 @@ const conventions = require('./conventions');
 const secretscan = require('./secretscan');
 const store = require('./store');
 const { git, statusPorcelain } = require('./git');
-const { ALWAYS_EXCLUDED } = require('./treeid');
+const { ALWAYS_EXCLUDED, codeInDocs } = require('./treeid');
 
 const SCOPES = ['task', 'milestone', 'final', 'staged', 'worktree'];
 const FAST_KINDS = ['secret', 'conflict-marker', 'build-output', 'forge-input-file'];
@@ -105,11 +105,24 @@ function inDocs(file, docsRel) {
   return Boolean(docsRel) && (file === docsRel || file.startsWith(docsRel + '/'));
 }
 
+function isAgentPath(file) {
+  return ALWAYS_EXCLUDED.some((rel) => file === rel || file.startsWith(rel + '/'));
+}
+
+/**
+ * True when a changed path is code for the checks.
+ * @remarks A source file under the docs folder is code: only documents and the UI kit there are left out.
+ */
+function isCodePath(file, docsRel) {
+  if (isAgentPath(file)) return false;
+  return !inDocs(file, docsRel) || codeInDocs(file.slice(docsRel.length + 1));
+}
+
 function needClean(ctx) {
   const docsRel = ctx.feature.docsRel;
   const dirty = statusPorcelain(ctx.repo.top).filter((entry) => {
     const file = entry.path.replace(/\\/g, '/').replace(/\/+$/, '');
-    return !inDocs(file, docsRel) && !ALWAYS_EXCLUDED.some((rel) => file === rel || file.startsWith(rel + '/'));
+    return isCodePath(file, docsRel);
   });
   if (dirty.length > 0) {
     throw fail('EDIRTY', `diffcheck: uncommitted changes outside ${docsRel}/: commit the task first, or use --task T-nnn.`);
@@ -166,7 +179,7 @@ function collect(top, range, docsRel, withUntracked) {
   }
   const code = (item) => {
     const file = item.file === undefined ? item.path : item.file;
-    return !inDocs(file, docsRel) && !ALWAYS_EXCLUDED.some((rel) => file === rel || file.startsWith(rel + '/'));
+    return isCodePath(file, docsRel);
   };
   return { files, added, removed, plain, noSpace, binary, codeFiles: files.filter(code), codeAdded: added.filter(code), codeRemoved: removed.filter(code) };
 }
@@ -198,10 +211,15 @@ function deletedTests(w, out) {
   }
 }
 
+function isDecl(w, item) {
+  const text = item.text.slice(0, MAX_LINE);
+  return (w.isTest(item.file) && w.data.testDecl.test(text)) || (w.inlineDecl !== null && w.inlineDecl.test(text));
+}
+
 function countDecl(lines, w) {
   const map = new Map();
   for (const item of lines) {
-    if (w.isTest(item.file) && w.data.testDecl.test(item.text.slice(0, MAX_LINE))) map.set(item.file, (map.get(item.file) || 0) + 1);
+    if (isDecl(w, item)) map.set(item.file, (map.get(item.file) || 0) + 1);
   }
   return map;
 }
@@ -216,27 +234,78 @@ function removedTests(w, out) {
   }
 }
 
+/** True when a rule of rules/quality.json applies to a file: "tests": true limits it to test files, "glob" to matching files. */
+function ruleFits(w, rule, file) {
+  if (rule.tests === true && !w.isTest(file)) return false;
+  return typeof rule.glob !== 'string' || diff.anyGlob([rule.glob])(file);
+}
+
+function mark(w, out, kind, rule, item, text) {
+  if (ruleFits(w, rule, item.file)) weak(out, { kind, rule: rule.id, file: item.file, line: item.line }, text);
+}
+
 function markers(w, out) {
   for (const item of w.codeAdded) {
     const text = item.text.slice(0, MAX_LINE);
-    for (const rule of w.data.skips) if (rule.re.test(text)) weak(out, { kind: 'test-skipped', rule: rule.id, file: item.file, line: item.line }, text);
-    for (const rule of w.data.suppressions) if (rule.re.test(text)) weak(out, { kind: 'suppression', rule: rule.id, file: item.file, line: item.line }, text);
+    for (const rule of w.data.skips) if (rule.re.test(text)) mark(w, out, 'test-skipped', rule, item, text);
+    for (const rule of w.data.suppressions) if (rule.re.test(text)) mark(w, out, 'suppression', rule, item, text);
+  }
+  const addedText = new Map();
+  for (const item of w.codeAdded) addedText.set(item.file, (addedText.get(item.file) || '') + '\n' + item.text.slice(0, MAX_LINE));
+  for (const item of w.codeRemoved) {
+    const text = item.text.slice(0, MAX_LINE);
+    for (const rule of w.removedChecks) {
+      if (rule.re.test(text) && !rule.re.test(addedText.get(item.file) || '')) weak(out, { kind: 'suppression', rule: rule.id, file: item.file }, text);
+    }
   }
 }
 
+/**
+ * A protected file that changed, was deleted or renamed. An added file counts when it can override a config of a parent folder
+ * (a nested .editorconfig, .eslintrc or Directory.Build.props): its glob is "**\/<name>" and the file is not at the repo root.
+ */
 function protectedFiles(w, out) {
   for (const file of w.codeFiles) {
-    if (file.status === 'A') continue;
+    if (file.status === 'A') {
+      if (file.path.includes('/') && w.isNestedConfig(file.path)) weak(out, { kind: 'protected-changed', file: file.path, note: 'new nested config' });
+      continue;
+    }
     const name = w.isProtected(file.path) ? file.path : file.from && w.isProtected(file.from) ? file.from : null;
     if (name) weak(out, { kind: 'protected-changed', file: name });
   }
 }
 
+const IMPORT_LINE = /^\s*(?:$|import\b|using\s|from\s+\S+\s+import\b|(?:const|let|var)\s+[^=]+=\s*require\s*\(|require\s*\(|#include\b|\/\/|\/\*|\*|#(?!\[))/;
+
+/** True when the added lines of an existing test file hold a block that is no new test: no test declaration and not only imports or comments. */
+function strayInsert(w, lines) {
+  const sorted = (lines || []).slice().sort((a, b) => a.line - b.line);
+  let block = [];
+  const stray = (list) => list.length > 0 && !list.some((item) => isDecl(w, item)) && !list.every((item) => IMPORT_LINE.test(item.text.slice(0, MAX_LINE)));
+  for (const item of sorted) {
+    if (block.length > 0 && item.line !== block[block.length - 1].line + 1) {
+      if (stray(block)) return true;
+      block = [];
+    }
+    block.push(item);
+  }
+  return stray(block);
+}
+
+/**
+ * An existing test file that changed: a removed line, a rename, or added lines outside a new test
+ * (a mock, an early return, a retry or a timeout before the old assertions).
+ */
 function editedTests(w, out) {
   const touched = new Set(w.codeRemoved.map((item) => item.file));
+  const added = new Map();
+  for (const item of w.codeAdded) added.set(item.file, (added.get(item.file) || []).concat(item));
   for (const file of w.codeFiles) {
     const old = file.status === 'R' ? file.from : file.path;
-    if ((file.status === 'M' || file.status === 'R') && w.isTest(old) && touched.has(old)) weak(out, { kind: 'test-edited', file: old });
+    if ((file.status !== 'M' && file.status !== 'R') || !w.isTest(old)) continue;
+    if (touched.has(old)) weak(out, { kind: 'test-edited', file: old });
+    else if (file.status === 'R' && w.isTest(file.path)) weak(out, { kind: 'test-edited', file: old, note: 'renamed to ' + file.path });
+    else if (strayInsert(w, added.get(file.path))) weak(out, { kind: 'test-edited', file: old, note: 'lines added outside a new test' });
   }
 }
 
@@ -329,9 +398,35 @@ function outOfScope(w, out) {
     return;
   }
   for (const file of w.codeFiles) {
-    const names = [file.path].concat(file.from ? [file.from] : []);
-    if (names.some((name) => inCard(name))) continue;
-    out.red.push({ kind: 'out-of-scope', file: file.path, task: card.id });
+    if (inCard(file.path) && (!file.from || inCard(file.from))) continue;
+    out.red.push({ kind: 'out-of-scope', file: file.from && !inCard(file.from) ? file.from : file.path, task: card.id });
+  }
+}
+
+/**
+ * Milestone and final scope: a code file that no task card names in its "files" globs is red, as is a committed file under .claude/worktrees.
+ * @remarks Code committed with no open task, or before the first task of a milestone, is found here. Protected files, attack tests and build output
+ * are left to their own checks. Skipped when a card has no "files" line.
+ */
+function outsideCards(w, out) {
+  for (const file of w.files) {
+    if (isAgentPath(file.path) && file.status !== 'D') out.red.push({ kind: 'out-of-scope', file: file.path, task: '(agent worktree)' });
+  }
+  const list = w.allCards;
+  if (!Array.isArray(list) || list.length === 0 || list.some((card) => !Array.isArray(card.files) || card.files.length === 0)) return;
+  let inCards = null;
+  try {
+    inCards = diff.anyGlob([].concat(...list.map((card) => card.files)));
+  } catch (err) {
+    return;
+  }
+  for (const file of w.codeFiles) {
+    for (const name of [file.path].concat(file.from ? [file.from] : [])) {
+      if (!inCards(name) && !w.isProtected(name) && !w.isAttack(name) && !w.isBuild(name)) {
+        out.red.push({ kind: 'out-of-scope', file: name, task: '(no card)' });
+        break;
+      }
+    }
   }
 }
 
@@ -460,7 +555,7 @@ function approvedText(ctx, gate, name) {
 }
 
 function documents(ctx, scope, task) {
-  const none = { design: null, contract: null, card: null, protectedGlobs: [] };
+  const none = { design: null, contract: null, card: null, allCards: null, protectedGlobs: [] };
   if (!ctx.feature || scope === 'staged' || scope === 'worktree') return none;
   const small = ctx.feature.control.tier === 'S';
   const plandoc = require('./plandoc');
@@ -480,10 +575,19 @@ function documents(ctx, scope, task) {
     }
     if (!card) throw fail('ENOTASK', `diffcheck: unknown task ${task} in ${small ? `spec.md or ${plandoc.FIXES}` : 'plan.md'}.`);
   }
+  let allCards = null;
+  if (scope === 'milestone' || scope === 'final') {
+    try {
+      allCards = require('./taskloop').cards(ctx);
+    } catch (err) {
+      allCards = null;
+    }
+  }
   return {
     design: small ? approvedText(ctx, 'spec', 'spec.md') : approvedText(ctx, 'design', 'design.md'),
     contract,
     card,
+    allCards,
     protectedGlobs: contract ? contract.protected : [],
   };
 }
@@ -524,6 +628,9 @@ function worldOf(ctx, scope, task, range, options) {
     isMigration: diff.anyGlob(data.migrations),
     isAttack: diff.anyGlob(data.attackGlobs),
     isProtected: safeGlobs(data.protectedDefaults.concat(docs.protectedGlobs)),
+    isNestedConfig: safeGlobs(data.protectedDefaults.filter((glob) => glob.startsWith('**/') && !glob.slice(3).includes('/'))),
+    removedChecks: (data.removedChecks || []).map((rule) => Object.assign({}, rule, { re: rule.re instanceof RegExp ? rule.re : new RegExp(rule.re) })),
+    inlineDecl: typeof data.inlineTestDecl === 'string' ? new RegExp(data.inlineTestDecl) : null,
     manifests: data.manifests.map((item) => Object.assign({}, item, { match: diff.anyGlob([item.glob]) })),
     personal: enabledPersonal(ctx, data),
     warningLog: options.warningLog === undefined ? null : options.warningLog,
@@ -582,6 +689,7 @@ function check(w, out) {
   if (w.scope === 'task') outOfScope(w, out);
   if (w.warningLog !== null) out.red.push(...newWarnings(w.warningLog, w.codeAdded, w.warningBaseline, w.data.warningPatterns));
   if (w.scope !== 'milestone' && w.scope !== 'final') return;
+  outsideCards(w, out);
   editedTests(w, out);
   commitMessages(w, out);
   ciLine(w, out);

@@ -21,11 +21,45 @@ function featureFile(controlRoot, feature) {
   return path.join(repoDir(controlRoot), feature + '.jsonl');
 }
 
+function isLink(p) {
+  try {
+    return fs.lstatSync(p).isSymbolicLink();
+  } catch (err) {
+    return false;
+  }
+}
+
+/**
+ * The first symbolic link among the given folders, or null.
+ * <remarks>The sandbox denies the literal path; a link there sends writes to a folder it does not deny.</remarks>
+ */
+function linkOf(folders) {
+  return folders.find(isLink) || null;
+}
+
+/** The folders of the repo store that must not be links: the control folder and its protected folder. */
+function repoFolders(controlRoot) {
+  return [controlRoot, repoDir(controlRoot)];
+}
+
+function refuseLink(link) {
+  if (link) throw Object.assign(new Error(`forge: ${link} is a symbolic link. The protected store is not used.`), { code: 'ELINK' });
+}
+
+function endsClean(fd) {
+  const size = fs.fstatSync(fd).size;
+  if (size === 0) return true;
+  const last = Buffer.alloc(1);
+  fs.readSync(fd, last, 0, 1, size - 1);
+  return last[0] === 0x0a;
+}
+
 function appendLines(file, rows) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const fd = fs.openSync(file, 'a', 0o600);
+  const fd = fs.openSync(file, 'a+', 0o600);
   try {
-    fs.writeSync(fd, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+    const lead = endsClean(fd) ? '' : '\n';
+    fs.writeSync(fd, lead + rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
@@ -53,9 +87,10 @@ function readLines(file) {
   return rows;
 }
 
-/** Write the seals of typed-only ledger events: [{ seq, type, prefix, event }]. Throws when the folder is not writable (a sandboxed Bash call). */
+/** Write the seals of typed-only ledger events: [{ seq, type, prefix, event }]. Throws when the folder is not writable (a sandboxed Bash call) or is a symbolic link (ELINK). */
 function seal(controlRoot, feature, records) {
   if (records.length === 0) return;
+  refuseLink(linkOf(repoFolders(controlRoot)));
   appendLines(featureFile(controlRoot, feature), records.map((r) => ({ v: 1, seq: r.seq, type: r.type, prefix: r.prefix, event: r.event })));
 }
 
@@ -71,6 +106,7 @@ function size(controlRoot, feature) {
 /** The seals of a feature by ledger seq: seq -> [seal], oldest first. A ledger that was set aside and made again keeps its old seals. */
 function seals(controlRoot, feature) {
   const bySeq = new Map();
+  if (linkOf(repoFolders(controlRoot))) return bySeq;
   for (const row of readLines(featureFile(controlRoot, feature))) {
     const ok = row.v === 1 && Number.isInteger(row.seq) && typeof row.type === 'string' && typeof row.prefix === 'string'
       && row.event !== null && typeof row.event === 'object' && row.event.seq === row.seq && row.event.type === row.type;
@@ -104,13 +140,16 @@ function unsealed(featureDir, read) {
  */
 function recordLesson(personal, entry) {
   const list = (Array.isArray(entry) ? entry : [entry]).map((row) => Object.assign({ v: 1 }, row));
-  if (list.length > 0) appendLines(path.join(personalDir(personal), LESSONS), list);
+  if (list.length === 0) return;
+  refuseLink(linkOf([personalDir(personal)]));
+  appendLines(path.join(personalDir(personal), LESSONS), list);
 }
 
 /** Typed lessons decisions, oldest first: [{ sub, ids, session, t }]. */
 function lessonDecisions(personal) {
+  if (linkOf([personalDir(personal)])) return [];
   return readLines(path.join(personalDir(personal), LESSONS))
     .filter((row) => row.v === 1 && typeof row.sub === 'string' && Array.isArray(row.ids));
 }
 
-module.exports = { repoDir, personalDir, featureFile, seal, size, seals, verifier, unsealed, recordLesson, lessonDecisions, REPO_DIR, PERSONAL_DIR };
+module.exports = { repoDir, personalDir, featureFile, repoFolders, linkOf, seal, size, seals, verifier, unsealed, recordLesson, lessonDecisions, REPO_DIR, PERSONAL_DIR };

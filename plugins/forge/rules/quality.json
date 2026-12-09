@@ -10,10 +10,15 @@
     "**/*Test.cs",
     "**/*.Tests/**",
     "**/*.Test/**",
+    "**/*Tests/**",
+    "**/spec/**",
+    "**/*_spec.rb",
+    "**/tests.py",
     "**/e2e/**",
     "**/test_*.py",
     "**/*_test.py",
-    "**/*_test.go"
+    "**/*_test.go",
+    "**/*_test.rs"
   ],
   "codeGlobs": [
     "**/*.{cs,fs,vb,ts,tsx,js,jsx,mjs,cjs,py,go,java,kt,rb,rs,php,swift,sql}"
@@ -28,15 +33,15 @@
     },
     {
       "id": "cs-suppress-message",
-      "re": "\\[\\s*(?:assembly:\\s*)?SuppressMessage\\b"
+      "re": "\\[\\s*(?:assembly:\\s*)?(?:[\\w.]+\\.)?(?:Unconditional)?SuppressMessage(?:Attribute)?\\b"
     },
     {
       "id": "msbuild-nowarn",
-      "re": "<NoWarn>|<TreatWarningsAsErrors>\\s*false|<WarningLevel>\\s*0"
+      "re": "<NoWarn>|<TreatWarningsAsErrors>\\s*false|<WarningLevel>\\s*0|<WarningsNotAsErrors>|<(?:RunAnalyzers|RunAnalyzersDuringBuild|EnableNETAnalyzers|CodeAnalysisTreatWarningsAsErrors|EnforceCodeStyleInBuild)>\\s*false|<Nullable>\\s*disable|<AnalysisLevel>\\s*none|<AnalysisMode>\\s*None\\b"
     },
     {
       "id": "editorconfig-severity-off",
-      "re": "^\\s*dotnet_diagnostic\\.[A-Za-z0-9]+\\.severity\\s*=\\s*(?:none|silent|suggestion)\\b"
+      "re": "^\\s*dotnet_(?:analyzer_)?diagnostic(?:\\.[\\w-]+)?\\.severity\\s*=\\s*(?:none|silent|suggestion)\\b"
     },
     {
       "id": "eslint-disable",
@@ -47,8 +52,33 @@
       "re": "@ts-(?:ignore|nocheck|expect-error)\\b"
     },
     {
+      "id": "cs-nullable-disable",
+      "re": "^\\s*#nullable\\s+disable\\b"
+    },
+    {
+      "id": "eslint-inline-config",
+      "re": "/\\*\\s*eslint\\s+[\\w/@-]+\\s*:\\s*[\"']?(?:off|0)\\b"
+    },
+    {
+      "id": "py-noqa",
+      "re": "#\\s*noqa\\b"
+    },
+    {
+      "id": "py-pylint-disable",
+      "re": "#\\s*pylint:\\s*disable"
+    },
+    {
+      "id": "py-type-ignore",
+      "re": "#\\s*type:\\s*ignore\\b"
+    },
+    {
+      "id": "test-script-always-ok",
+      "re": "\\|\\|\\s*(?:true\\b|exit\\s+0\\b|:(?![\\w:]))",
+      "glob": "**/package.json"
+    },
+    {
       "id": "coverage-exclude",
-      "re": "\\[ExcludeFromCodeCoverage\\b|istanbul ignore|c8 ignore|v8 ignore"
+      "re": "\\[ExcludeFromCodeCoverage\\b|istanbul ignore|c8 ignore|v8 ignore|pragma:\\s*no\\s*cover\\b"
     },
     {
       "id": "allow-secret",
@@ -78,14 +108,43 @@
     },
     {
       "id": "pytest-skip",
-      "re": "@pytest\\.mark\\.(?:skip|xfail)\\b|@unittest\\.skip"
+      "re": "\\bpytest\\.mark\\.(?:skip|skipif|xfail)\\b|\\bpytestmark\\s*=|\\bpytest\\.skip\\s*\\(|@unittest\\.skip(?:If|Unless)?\\b|\\bcollect_ignore(?:_glob)?\\b"
+    },
+    {
+      "id": "node-test-option",
+      "re": "\\b(?:expectFailure|skip|todo)\\s*:\\s*(?:true\\b|[\"'`])",
+      "tests": true
+    },
+    {
+      "id": "rust-ignore",
+      "re": "^\\s*#\\[ignore\\b"
+    },
+    {
+      "id": "cs-if-false",
+      "re": "^\\s*#if\\s+(?:false|0)\\b"
+    },
+    {
+      "id": "cs-abstract-test-class",
+      "re": "\\babstract\\s+(?:partial\\s+)?class\\s+\\w*Tests?\\b",
+      "tests": true
     },
     {
       "id": "pass-with-no-tests",
       "re": "--passWithNoTests\\b"
     }
   ],
+  "removedChecks": [
+    {
+      "id": "warnings-as-errors-removed",
+      "re": "<TreatWarningsAsErrors>\\s*true"
+    },
+    {
+      "id": "nullable-enable-removed",
+      "re": "<Nullable>\\s*enable"
+    }
+  ],
   "testDecl": "\\[\\s*(?:Fact|Theory|Test|TestMethod|TestCase)\\b|^\\s*(?:it|test)(?:\\.\\w+)?\\s*\\(|\\bdef\\s+test_\\w+|^\\s*func\\s+Test\\w+",
+  "inlineTestDecl": "^\\s*#\\[(?:tokio::)?test\\]",
   "conflict": "^(?:<{7} |>{7} |\\|{7} |={7}$)",
   "buildOutput": [
     "**/bin/Debug/**",
@@ -124,9 +183,17 @@
     "global.json",
     "**/eslint.config.*",
     "**/.eslintrc*",
+    "**/.eslintignore",
     "**/.prettierrc*",
     "**/tsconfig*.json",
     "**/stryker-config.json",
+    "**/jest.config.*",
+    "**/vitest.config.*",
+    "**/playwright.config.*",
+    "pytest.ini",
+    "tox.ini",
+    ".coveragerc",
+    "conftest.py",
     ".gitleaks.toml",
     ".github/workflows/**",
     "azure-pipelines.yml",

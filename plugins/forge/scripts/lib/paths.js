@@ -8,7 +8,8 @@ const gitdir = require('./gitdir');
 const FEATURE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const RESERVED = new Set(['tickets', 'logs', 'cache', 'tmp', 'alive', 'registry', 'adopt', 'locks', 'approvals']);
 const DOC_EXT = new Set(['.md', '.json', '.http', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.pdf']);
-const UI_EXT = new Set(['.html', '.css', '.woff2']);
+const UI_EXT = new Set(['.html', '.css', '.woff2', '.txt']);
+const UI_SCRIPT = /(^|\/)ui\/(mock|kit\/runtime)\/[^/]+\.js$/;
 
 function slash(p) {
   return p.replace(/\\/g, '/');
@@ -151,12 +152,13 @@ function validFeatureName(name) {
   return typeof name === 'string' && FEATURE_NAME.test(name) && !RESERVED.has(name);
 }
 
-/** Path class of a repo-relative path under the docs folder: 'doc', 'ui' or 'other'. */
+/** Path class of a repo-relative path under the docs folder: 'doc', 'ui' or 'other'. Scripts are 'ui' only in ui/mock/ and ui/kit/runtime/. */
 function docType(rel) {
   const clean = slash(String(rel)).toLowerCase();
   const ext = path.posix.extname(clean);
   if (DOC_EXT.has(ext)) return 'doc';
   if (UI_EXT.has(ext) && ('/' + clean).includes('/ui/')) return 'ui';
+  if (ext === '.js' && UI_SCRIPT.test(clean)) return 'ui';
   return 'other';
 }
 

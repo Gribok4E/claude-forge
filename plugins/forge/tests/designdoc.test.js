@@ -169,6 +169,8 @@ test('designdoc: D7 every approved screen is in a row of DS-04', () => {
   const target = path.join(w.ctx.feature.paths.approved, 'ui-flows', 'docs', 'inv-export', 'ui', 'screens.md');
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.copyFileSync(path.join(w.repo.top, 'docs', 'inv-export', 'ui', 'screens.md'), target);
+  require('./helpers/store').approveFixture(w.ctx, 'ui-flows', ['docs/inv-export/ui/screens.md']);
+  w.ctx.reload();
   assert.deepStrictEqual(lint(), ['SC-001 of the approved screen list is in no row of DS-04', 'SC-002 of the approved screen list is in no row of DS-04']);
   w.edit('design', '| GET /export | http | docs/api.yaml | - |', '| GET /export | http | docs/api.yaml | SC-001, SC-002 |');
   assert.deepStrictEqual(lint(), []);

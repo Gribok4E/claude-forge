@@ -105,11 +105,12 @@ test('lint all: the four parts, one cites.checked event, red when one part is re
   const run = runCommand(w, 'lint', ['all']);
   assert.strictEqual(run.code, 0, run.lines.join('\n'));
   assert.deepStrictEqual(run.lines, [
-    'lint all: OK  spec ok, trace ok, budget ok, cite ok',
+    'lint all: OK  spec ok, trace ok, budget ok, cite ok, rules ok',
     `lint spec: OK  ${SHAPE}`,
     'trace: OK  (defined 53 IDs, 52 references)',
     'budget: OK',
     'cite: OK  4 rules: 2 verified, 2 unverified, 0 conflict',
+    'rules: OK',
   ]);
   const events = store.events(run.ctx, { type: 'cites.checked' });
   assert.strictEqual(events.length, 1);
@@ -119,7 +120,7 @@ test('lint all: the four parts, one cites.checked event, red when one part is re
   w.edit('spec', 'source: D-006', 'source: D-099');
   const red = runCommand(w, 'lint', ['all']);
   assert.strictEqual(red.code, 1);
-  assert.match(red.lines[0], /^lint all: FAIL {2}spec ok, trace FAIL, budget ok, cite ok$/);
+  assert.match(red.lines[0], /^lint all: FAIL {2}spec ok, trace FAIL, budget ok, cite ok, rules ok$/);
   assert.ok(red.lines.some((line) => /^T\d\d .*D-099/.test(line)), red.lines.join('\n'));
 });
 
@@ -128,7 +129,7 @@ test('lint all: an open conflict of a cite is red', () => {
   w.edit('decisions', '  resolved: user 2026-12-05 (over: code src/Reports/ReportBuilder.cs:3)\n', '');
   const run = runCommand(w, 'lint', ['all']);
   assert.strictEqual(run.code, 1);
-  assert.match(run.lines[0], /cite FAIL$/);
+  assert.match(run.lines[0], /cite FAIL, rules ok$/);
   assert.ok(run.lines.some((line) => /^D-002 conflict: .* Ask the user\.$/.test(line)), run.lines.join('\n'));
   w.edit('decisions', 'basis: src/Reports/ReportBuilder.cs:3; check: verified', 'basis: src/Reports/ReportBuilder.cs:3; check: conflict');
   const honest = runCommand(w, 'lint', ['all']);

@@ -62,6 +62,7 @@ Cases:
 <!-- forge:end -->
 - A new test needs a stub to build: the stub is code, not a test file. It must be inside the `files` of the card.
 <!-- forge:if repo=existing -->
-- Existing repo: tests that failed at the baseline do not count. With a baseline of level `none` (the user chose "no tests") every task is an enabling task, and every summary starts with `No automated tests in this repo.`
+- Existing repo: tests that failed at the baseline do not count. After the gate is approved, a new `forgectl baseline run` cannot excuse a test that passed at the approved baseline: it is listed as "not excused". Fix it, or the user types `/forge:change`.
+- No tests in the repo: only after the user chose "no tests", run `forgectl baseline run --none`. It records level `none`, and it is red when the verify block runs any test. With level `none` every task is an enabling task, and every summary starts with `No automated tests in this repo.`
 <!-- forge:end -->
 - Parallel builders (`forgectl guide parallel`): the main session runs `forgectl brief builder --task <T>` for each builder. The builder reads the `brief:` file and runs step 4 in its own worktree. Nothing else changes.

@@ -11,7 +11,7 @@ const plandoc = require('../lib/plandoc');
 const proc = require('../lib/proc');
 const worker = require('../lib/baseline-worker');
 
-const USAGE = 'forgectl baseline env | forgectl baseline run [--wait <seconds>] | forgectl baseline show';
+const USAGE = 'forgectl baseline env | forgectl baseline run [--wait <seconds>] [--none] | forgectl baseline show';
 const WORKER = path.join(__dirname, '..', 'lib', 'baseline-worker.js');
 const DEFAULT_WAIT_S = 420;
 const MAX_WAIT_S = 540;
@@ -110,8 +110,11 @@ function recordLines(ctx, record) {
   if ((record.failed || []).length > 0) lines.push(`failed at baseline: ${shortList(record.failed)}`);
   if ((record.skipped || []).length > 0) lines.push(`skipped at baseline: ${record.skipped.length} (see log)`);
   if ((record.flaky || []).length > 0) lines.push(`flaky at baseline: ${shortList(record.flaky)}`);
+  if ((record.notExcused || []).length > 0) lines.push(`not excused (they passed at the baseline of the approved gate): ${shortList(record.notExcused)}. Fix them, or the user types /forge:change.`);
   if ((record.mutates || []).length > 0) lines.push(`changed tracked files: ${shortList(record.mutates)}`);
-  const cannot = (record.cannotRun || []).length > 0 ? ` (cannot run here: ${record.cannotRun.join(', ')})` : record.level === 'partial' ? ' (the baseline key runs a smaller command)' : '';
+  const cannot = (record.cannotRun || []).length > 0 ? ` (cannot run here: ${record.cannotRun.join(', ')})`
+    : record.level === 'partial' ? ' (the baseline key runs a smaller command)'
+      : record.level === 'none' ? ' (the user chose "no tests")' : '';
   lines.push(`level: ${record.level}${cannot}`);
   if (record.warnings > 0) lines.push(`warnings: ${record.warnings} (see log)`);
   if (record.status !== 'ok') lines.push(`The baseline is red: ${record.reason}. Fix the verify block and run it again.`);
@@ -146,7 +149,7 @@ function printRecord(ctx, record) {
 function show(ctx, argv) {
   if (argv.length > 0) throw refusal(2, 'baseline: usage: forgectl baseline show');
   const job = worker.readJob(ctx);
-  if (job && worker.pidAlive(job.pid)) {
+  if (job && worker.jobAlive(job)) {
     ctx.out.line(`baseline: still running (started ${job.startedAt}, phase ${job.phase}). Run forgectl baseline show again later.`);
     return 0;
   }
@@ -168,13 +171,38 @@ function show(ctx, argv) {
 
 // #region Run
 
-function parseWait(argv) {
-  if (argv.length === 0) return DEFAULT_WAIT_S;
-  const seconds = Number(argv[1]);
-  if (argv.length !== 2 || argv[0] !== '--wait' || !/^\d{1,3}$/.test(String(argv[1])) || seconds > MAX_WAIT_S) {
-    throw refusal(2, `baseline: usage: forgectl baseline run [--wait <seconds>] (0 to ${MAX_WAIT_S})`);
-  }
-  return seconds;
+/** The flags of baseline run: { waitS, none }. */
+function parseRun(argv) {
+  const none = argv.filter((word) => word === '--none').length;
+  const rest = argv.filter((word) => word !== '--none');
+  const bad = () => refusal(2, `baseline: usage: forgectl baseline run [--wait <seconds>] (0 to ${MAX_WAIT_S}) [--none]`);
+  if (none > 1) throw bad();
+  if (rest.length === 0) return { waitS: DEFAULT_WAIT_S, none: none === 1 };
+  const seconds = Number(rest[1]);
+  if (rest.length !== 2 || rest[0] !== '--wait' || !/^\d{1,3}$/.test(String(rest[1])) || seconds > MAX_WAIT_S) throw bad();
+  return { waitS: seconds, none: none === 1 };
+}
+
+/** The gate whose approval freezes the known lists: spec for tier S, else plan. True while it is approved and no change is open. */
+function isFrozen(ctx) {
+  const control = ctx.feature.control;
+  const gate = control.tier === 'S' ? 'spec' : 'plan';
+  const record = control.gates && control.gates[gate];
+  return Boolean(record && record.approved) && !control.change;
+}
+
+/**
+ * The commit to measure: the merge base of the feature branch and the base branch, so a sync moves the baseline forward.
+ * @remarks It falls back to control.base.sha when the base branch is unknown, or the merge base is not a descendant of base.sha.
+ */
+function measuredBase(ctx) {
+  const control = ctx.feature.control;
+  const intake = control.base.sha;
+  const ref = control.base.ref;
+  if (!ref) return intake;
+  const merged = gitlib.mergeBase(ctx.repo.top, control.branch || 'HEAD', ref) || gitlib.mergeBase(ctx.repo.top, 'HEAD', ref);
+  if (!merged || merged === intake || !gitlib.isAncestor(ctx.repo.top, intake, merged)) return intake;
+  return merged;
 }
 
 function baseHasManifest(ctx, baseSha) {
@@ -184,7 +212,7 @@ function baseHasManifest(ctx, baseSha) {
 }
 
 function storeEmpty(ctx, baseSha) {
-  const stored = baseline.write(ctx, baseline.emptyRecord(baseSha));
+  const stored = baseline.write(ctx, Object.assign(baseline.emptyRecord(baseSha), { intakeSha: ctx.feature.control.base.sha }));
   ctx.append('baseline.recorded', baseline.eventData(stored));
   ctx.out.line('baseline: empty (new product, nothing to run)');
   return 0;
@@ -215,13 +243,14 @@ function verifyPlan(ctx) {
   return { verify: parsed.verify, block: plandoc.verifyBlock(text) };
 }
 
-function planOf(ctx, guard) {
+function planOf(ctx, guard, opts) {
   const control = ctx.feature.control;
   const { verify, block } = verifyPlan(ctx);
   const own = verify.baseline.length > 0;
   const commands = own ? verify.baseline : verify.milestone;
   return {
-    baseSha: control.base.sha, baseBranch: control.base.ref || null, commands, cwd: verify.cwd || null, env: verify.env, runEnv: guard.runEnv || {},
+    baseSha: opts.baseSha, intakeSha: control.base.sha, baseBranch: control.base.ref || null, commands, taskCommands: verify.task ? [verify.task] : [],
+    none: opts.none, frozen: isFrozen(ctx), cwd: verify.cwd || null, env: verify.env, runEnv: guard.runEnv || {},
     results: verify.results, localSetup: verify['local-setup'], timeoutSec: verify.timeout ? Number(verify.timeout) : null,
     verifyHash: baseline.verifyHash(block), partial: own && commands.join('\n') !== verify.milestone.join('\n'), cannotRun: [],
   };
@@ -270,24 +299,24 @@ async function waitForJob(ctx, child, waitMs) {
 }
 
 async function run(ctx, argv) {
-  const waitS = parseWait(argv);
+  const { waitS, none } = parseRun(argv);
   const control = ctx.feature.control;
-  const baseSha = control.base && control.base.sha;
-  if (!baseSha) throw refusal(1, 'Baseline refused: the feature has no base commit.');
+  if (!(control.base && control.base.sha)) throw refusal(1, 'Baseline refused: the feature has no base commit.');
+  const baseSha = measuredBase(ctx);
   const old = worker.readJob(ctx);
-  if (old && worker.pidAlive(old.pid)) throw refusal(1, `Baseline is already running (started ${old.startedAt}). Run forgectl baseline show.`);
+  if (old && worker.jobAlive(old)) throw refusal(1, `Baseline is already running (started ${old.startedAt}). Run forgectl baseline show.`);
   if (control.repoType === 'new' && !baseHasManifest(ctx, baseSha)) {
     if (old) clearDeadJob(ctx, old);
     return storeEmpty(ctx, baseSha);
   }
   const guard = targetsGuard(ctx);
   if (!guard.ok) throw refusal(1, `${TARGETS_REFUSAL} ${oneLine(guard.reason || '')}`.trim());
-  const plan = planOf(ctx, guard);
+  const plan = planOf(ctx, guard, { baseSha, none });
   if (old) clearDeadJob(ctx, old);
   const log = worker.logFile(ctx);
   fs.mkdirSync(path.dirname(log), { recursive: true, mode: 0o700 });
   fs.writeFileSync(log, `baseline run at ${baseSha}\n`);
-  worker.writeJob(ctx, { pid: process.pid, startedAt: ctx.now().toISOString(), worktree: worker.worktreePath(ctx, baseSha), phase: 'starting', plan });
+  worker.writeJob(ctx, { pid: process.pid, pidAt: new Date().toISOString(), startedAt: ctx.now().toISOString(), worktree: worker.worktreePath(ctx, baseSha), phase: 'starting', plan });
   ctx.append('baseline.started', { baseSha, commands: plan.commands });
   const child = startWorker(ctx);
   const state = await waitForJob(ctx, child, waitS * 1000);
