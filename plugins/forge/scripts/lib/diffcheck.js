@@ -677,17 +677,28 @@ function weakenedOpen(ctx) {
   const why = reasons(ctx);
   return itemsOf(ctx, latestRuns(ctx, lastApprovalSeq(ctx))).map((item) => ({
     key: item.key, kind: item.kind, rule: item.rule || '', file: item.file, line: item.line || 0, reason: why.get(item.key) || '',
-  }));
+  })).concat(faultItems(ctx).map((item) => ({ key: item.key, kind: item.kind, rule: item.rule, file: item.file, line: 0, reason: item.reason })));
 }
 
-/** Store the reason of one weakened item of the last runs: explain(ctx, key, text) -> { seq }. Throws EKEY, ETEXT. */
+/** The survived faults of the last sabotage run of the open milestone, as weakened items of kind fault-survived. */
+function faultItems(ctx) {
+  if (!ctx.feature) return [];
+  try {
+    return require('./sabotage').survivors(ctx).map((f) => ({ key: f.id, store: f.key, kind: 'fault-survived', rule: f.kind || '', file: f.file || '-', line: 0, reason: f.reason }));
+  } catch (err) {
+    return [];
+  }
+}
+
+/** Store the reason of one weakened item of the last runs, or of a survived fault (key = fault id): explain(ctx, key, text) -> { seq }. Throws EKEY, ETEXT. */
 function explain(ctx, key, text) {
   const reason = String(text || '').replace(/\s+/g, ' ').trim();
-  const known = KEY.test(String(key)) && itemsOf(ctx, latestRuns(ctx, 0)).some((item) => item.key === key);
+  const fault = faultItems(ctx).find((item) => item.key === String(key));
+  const known = fault || (KEY.test(String(key)) && itemsOf(ctx, latestRuns(ctx, 0)).some((item) => item.key === key));
   if (!known) throw fail('EKEY', `diffcheck reason: no weakened item with the key ${key} in the last run.`);
   if (reason === '' || reason.length > 300) throw fail('ETEXT', 'diffcheck reason: give a reason of 1 to 300 characters.', 2);
   if (secretscan.scanText(reason).length > 0) throw fail('ETEXT', 'diffcheck reason: the text looks like a secret. Write the reason without it.', 2);
-  return ctx.append('weakened.explained', { key, text: reason });
+  return ctx.append('weakened.explained', fault ? { key: fault.store, text: reason, kind: 'fault-survived' } : { key, text: reason });
 }
 
 function where(item) {

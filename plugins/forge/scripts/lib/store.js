@@ -14,6 +14,7 @@ const alive = require('./alive');
 const config = require('./config');
 const cache = require('./cache');
 const protectedStore = require('./protected');
+const protectedFeature = require('./protected-feature');
 const { createCtx } = require('./ctx');
 
 const MAX_EVENT_CHARS = 4000;
@@ -81,6 +82,14 @@ function sealWritten(ctx, feature, written) {
     .filter((event) => written.prefixes[event.seq] !== undefined)
     .map((event) => ({ seq: event.seq, type: event.type, prefix: written.prefixes[event.seq], event }));
   protectedStore.seal(ctx.controlRoot, feature, records);
+  return records.length > 0;
+}
+
+function noteFeature(controlRoot, feature, record) {
+  if (!record || record.kind === 'quick' || record.kind === 'program') return;
+  protectedFeature.tryNote(controlRoot, {
+    feature, branch: record.branch, state: record.state, home: record.home, identity: protectedFeature.identityOf(controlRoot, feature, record),
+  });
 }
 
 function appendTo(ctx, feature, events, options) {
@@ -90,8 +99,10 @@ function appendTo(ctx, feature, events, options) {
     fsync: events.some((event) => eventList.needsFsync(event.type)),
     timeoutMs: waitMs,
     then: (written) => {
-      sealWritten(ctx, feature, written);
-      return refresh(ctx, feature, featurePaths);
+      const sealed = sealWritten(ctx, feature, written);
+      const record = refresh(ctx, feature, featurePaths);
+      if (sealed) noteFeature(ctx.controlRoot, feature, record);
+      return record;
     },
   });
   if (ctx.feature && ctx.feature.name === feature) {
@@ -154,6 +165,7 @@ function create(ctx, type, data) {
   try {
     if (replace) setAside(featurePaths, ctx.now());
     const result = appendTo(ctx, d.feature, events);
+    noteFeature(ctx.controlRoot, d.feature, result.control);
     ctx.reload();
     return { seq: result.seq, feature: d.feature };
   } catch (err) {
@@ -232,6 +244,7 @@ function computed(ctx) {
 function lockState(ctx) {
   if (ctx.lookup && ctx.lookup.ambiguous) return { code: 'locked', why: 'ambiguous', gate: null, doc: null };
   if (ctx.lookup && ctx.lookup.error) return { code: 'locked', why: 'damaged', gate: null, doc: null };
+  if (ctx.lookup && ctx.lookup.missing) return { code: 'locked', why: 'missing', gate: null, doc: null };
   if (!ctx.feature) return state.lock(null, {});
   return state.lock(ctx.feature.control, ctx.live.hashes());
 }
@@ -249,7 +262,11 @@ function evidenceState(ctx, scope) {
   return tree !== null && record.tree === tree ? 'fresh' : 'stale';
 }
 
-/** The hook fast path: is the checkout of a path armed, and its lock. Throws on any internal error. */
+/**
+ * The hook fast path: is the checkout of a path armed, and its lock. Throws on any internal error.
+ * <remarks>It records the branch of an armed feature in the protected store. A feature whose folder is gone stays locked: lock.why 'missing', control null.
+ * A ledger that differs from the protected identity of the feature, or a protected armed feature that the ledger no longer arms here, is locked: lock.why 'damaged'.</remarks>
+ */
 function gateView(startPath) {
   const repo = gitdir.findRepo(startPath);
   if (!repo) return { armed: false };
@@ -263,7 +280,20 @@ function gateView(startPath) {
   };
   if (found.ambiguous) return view;
   view.featureDir = path.join(controlRoot, found.feature);
+  if (found.missing) {
+    view.lock = { code: 'locked', why: 'missing', gate: null, doc: null };
+    return view;
+  }
+  if (found.forged) {
+    view.lock = { code: 'locked', why: 'damaged', gate: null, doc: null };
+    return view;
+  }
   view.control = control.load(view.featureDir, { fresh: true });
+  if (protectedFeature.disagrees(controlRoot, found.feature, view.control)) {
+    view.lock = { code: 'locked', why: 'damaged', gate: null, doc: null };
+    return view;
+  }
+  if (view.control.state === 'armed') noteFeature(controlRoot, found.feature, view.control);
   view.docsRel = view.control.docsPath || null;
   view.domainRel = view.control.domainPath || null;
   view.lock = state.lock(view.control, live.hashesFor(repo.top, view.control));

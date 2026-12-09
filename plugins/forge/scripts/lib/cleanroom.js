@@ -44,8 +44,18 @@ function clearOld(top, dir) {
 }
 
 /**
- * A throwaway checkout of one commit: open(ctx, sha, { purpose }) -> { dir, sha, tree, close() }.
- * It is a detached git worktree in the temp folder of the repo, written to created.jsonl first. tree is its code tree id (the docs folder of the feature is left out, as in ctx.live.tree).
+ * Make a detached checkout of commit in dir with a shared clone: { code, stderr }.
+ * <remarks>It writes nothing under the .git folder of top, so it works when the sandbox denies .git/worktrees.</remarks>
+ */
+function cloneAt(top, dir, commit) {
+  const cloned = git.localClone(top, dir, { shared: true, timeoutMs: GIT_TIMEOUT_MS });
+  if (cloned.code !== 0) return cloned;
+  return git.git(dir, ['-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--detach', commit], { timeoutMs: GIT_TIMEOUT_MS });
+}
+
+/**
+ * A throwaway checkout of one commit: open(ctx, sha, { purpose, clone }) -> { dir, sha, tree, close() }.
+ * It is a detached git worktree in the temp folder of the repo, written to created.jsonl first. With clone: true it is a shared clone instead. tree is its code tree id (the docs folder of the feature is left out, as in ctx.live.tree).
  * close() removes it and may be called twice. Throws EREFUSED when the folder is a locked worktree, ESHA for an unknown commit.
  */
 function open(ctx, sha, options) {
@@ -59,11 +69,12 @@ function open(ctx, sha, options) {
   clearOld(top, dir);
   const entry = created.add(ctx, { kind: 'worktree', path: dir, scope: 'run', meta: { purpose, sha: commit } });
   fs.mkdirSync(path.dirname(dir), { recursive: true });
-  const added = git.git(top, ['worktree', 'add', '--detach', dir, commit], { timeoutMs: GIT_TIMEOUT_MS });
+  const clone = Boolean(options && options.clone);
+  const added = clone ? cloneAt(top, dir, commit) : git.git(top, ['worktree', 'add', '--detach', dir, commit], { timeoutMs: GIT_TIMEOUT_MS });
   if (added.code !== 0) {
     removeWorktree(top, dir);
     created.markRemoved(ctx, entry.id, { how: 'failed' });
-    throw fail('EGIT', `git worktree add failed: ${added.stderr.trim().split(/\r?\n/).pop()}`);
+    throw fail('EGIT', `${clone ? 'git clone' : 'git worktree add'} failed: ${added.stderr.trim().split(/\r?\n/).pop()}`);
   }
   const docsRel = ctx.feature && ctx.feature.docsRel ? ctx.feature.docsRel : null;
   let closed = false;
@@ -82,4 +93,4 @@ function open(ctx, sha, options) {
   }
 }
 
-module.exports = { open };
+module.exports = { open, cloneAt };

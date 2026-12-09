@@ -201,6 +201,21 @@ test('control-folder: fail on a damaged ledger, a missing ledger and a broken re
   withRepo((repo) => {
     const ctx = armFixture(repo);
     fs.rmSync(ctx.feature.dir, { recursive: true, force: true });
+    let r = check('control-folder').run(ctx);
+    assert.strictEqual(r.status, 'fail');
+    assert.strictEqual(r.line, `feature "feat": the feature folder is missing, but the protected store holds it as armed on branch "${ctx.branch}". Code writes there stay locked`);
+    assert.strictEqual(r.fix, `restore the folder ${ctx.feature.dir} from a backup, or the user types: /forge:approve adopt`);
+    fs.writeFileSync(path.join(ctx.controlRoot, 'registry.json'), '{"v":1,"branches":{}}');
+    r = check('control-folder').run(ctx);
+    assert.strictEqual(r.status, 'fail');
+    assert.match(r.line, /^feature "feat": the feature folder is missing, but the protected store/);
+    fs.rmSync(path.join(ctx.controlRoot, 'approvals', '_features.jsonl'));
+    assert.strictEqual(check('control-folder').run(ctx).status, 'ok');
+  });
+  withRepo((repo) => {
+    const ctx = armFixture(repo);
+    fs.rmSync(path.join(ctx.controlRoot, 'approvals', '_features.jsonl'));
+    fs.rmSync(ctx.feature.dir, { recursive: true, force: true });
     const r = check('control-folder').run(ctx);
     assert.strictEqual(r.status, 'fail');
     assert.strictEqual(r.line, 'feature "feat": the ledger is missing or empty');
@@ -215,7 +230,7 @@ test('control-folder: fail on a damaged ledger, a missing ledger and a broken re
   });
 });
 
-test('control-folder: warn on a stale lock, a temp file, a branch that is gone and an approval that was not typed', () => {
+test('control-folder: warn on a stale lock, a temp file and a branch that is gone; an unsealed approval is left to the sandbox check', () => {
   withRepo((repo) => {
     const ctx = armFixture(repo);
     fs.mkdirSync(ctx.feature.paths.lock);
@@ -244,9 +259,10 @@ test('control-folder: warn on a stale lock, a temp file, a branch that is gone a
   withRepo((repo) => {
     const ctx = armFixture(repo);
     fs.copyFileSync(path.join(FIXTURES, 'ledger-forged-approval.jsonl'), ctx.feature.paths.ledger);
-    const r = check('control-folder').run(ctx);
-    assert.strictEqual(r.status, 'warn');
-    assert.strictEqual(r.line, 'feature "feat": ledger event 4 (gate.approved) was not written by a typed command; forge ignores it');
+    assert.strictEqual(check('control-folder').run(ctx).status, 'ok');
+    const found = check('sandbox').forgeries(ctx.controlRoot);
+    assert.strictEqual(found[0], 'feature "feat": ledger event 4 (gate.approved)');
+    assert.ok(found.slice(1).every((line) => /^feature "feat": the ledger \w+ differs from the protected record$/.test(line)), JSON.stringify(found));
   });
 });
 

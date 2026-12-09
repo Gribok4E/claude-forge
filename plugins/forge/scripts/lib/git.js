@@ -31,14 +31,18 @@ function git(top, args, options = {}) {
   return { code: r.code, stdout: r.stdout, stderr: r.stderr };
 }
 
-/** Clone a local repository into a new folder, with every protocol but "file" refused: localClone(from, to, { timeoutMs }) -> { code, stdout, stderr }. */
+/**
+ * Clone a local repository into a new folder, with every protocol but "file" refused: localClone(from, to, { timeoutMs, shared }) -> { code, stdout, stderr }.
+ * With shared: a clone without a checkout that borrows the objects of the source; it writes nothing into the source.
+ */
 function localClone(from, to, options = {}) {
   if (typeof from !== 'string' || typeof to !== 'string' || from === '' || to === '') throw fail('ECLONE', 'localClone needs a source and a target folder');
   const source = path.resolve(from);
   const target = path.resolve(to);
   if (!fs.existsSync(source) || !fs.statSync(source).isDirectory()) throw fail('ECLONE', 'the clone source is not a local folder');
   if (fs.existsSync(target) && fs.readdirSync(target).length > 0) throw fail('ECLONE', 'the clone target exists and is not empty');
-  const args = ['-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always', 'clone', '--quiet', '--no-hardlinks', '--', source, target];
+  const how = options.shared ? ['--shared', '--no-checkout'] : ['--no-hardlinks'];
+  const args = ['-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always', 'clone', '--quiet', ...how, '--', source, target];
   const r = run('git', args, {
     timeoutMs: options.timeoutMs || 120000,
     env: { GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'file' },

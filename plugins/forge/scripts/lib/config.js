@@ -39,15 +39,35 @@ function fileOf(personal) {
   return path.join(personal, 'config.json');
 }
 
-/** Config with defaults plus the parse error: { config, error }. A broken file gives the defaults. */
+/** The file that holds selfApprove: config.json in the protected personal folder, which Bash of the model cannot write. */
+function approvedFileOf(personal) {
+  return path.join(require('./protected').personalDir(personal), 'config.json');
+}
+
+function approvedSwitch(personal) {
+  try {
+    const raw = readJson(approvedFileOf(personal));
+    return isObject(raw) && raw.selfApprove === true;
+  } catch (err) {
+    return false;
+  }
+}
+
+/**
+ * Config with defaults plus the parse error: { config, error }. A broken file gives the defaults.
+ * <remarks>selfApprove is read only from the protected personal folder. A selfApprove key in config.json is ignored.</remarks>
+ */
 function loadInfo(personal) {
+  let info;
   try {
     const raw = readJson(fileOf(personal));
-    if (raw !== null && !isObject(raw)) return { config: withDefaults(null), error: 'config.json is not a JSON object' };
-    return { config: withDefaults(raw), error: null };
+    if (raw !== null && !isObject(raw)) info = { config: withDefaults(null), error: 'config.json is not a JSON object' };
+    else info = { config: withDefaults(raw), error: null };
   } catch (err) {
-    return { config: withDefaults(null), error: err.message };
+    info = { config: withDefaults(null), error: err.message };
   }
+  info.config.selfApprove = approvedSwitch(personal);
+  return info;
 }
 
 /** Personal config.json with defaults. */
@@ -90,13 +110,21 @@ function checkValue(top, sub, value) {
   if (top === 'answers' && (typeof value !== 'string' || value.length > 200)) throw fail('EVALUE', 'an answer is a string of at most 200 characters');
 }
 
-/** Set a config value under a lock. selfApprove and roles need a typed command (ETYPED). Unknown keys of the file are kept. */
+/** Set a config value under a lock. selfApprove and roles need a typed command (ETYPED). selfApprove goes to the protected personal folder. Unknown keys of the file are kept. */
 function set(ctx, key, value) {
   const { top, sub } = splitKey(key);
   if (LOOSENING.has(top) && ctx.origin !== 'typed' && ctx.origin !== 'test') {
     throw fail('ETYPED', `config "${top}" can be set only by a command the user types`);
   }
   checkValue(top, sub, value);
+  if (top === 'selfApprove') {
+    const approved = approvedFileOf(ctx.personal);
+    return withLockSync(path.join(ctx.personal, 'locks', 'config.lock'), () => {
+      writeJsonAtomic(approved, { v: 1, selfApprove: value });
+      if (ctx.config) ctx.config.selfApprove = value;
+      return value;
+    }, { timeoutMs: 5000, staleMs: 30000 });
+  }
   const file = fileOf(ctx.personal);
   return withLockSync(path.join(ctx.personal, 'locks', 'config.lock'), () => {
     const raw = readJson(file);
@@ -105,7 +133,7 @@ function set(ctx, key, value) {
     if (sub === undefined) next[top] = value;
     else next[top] = Object.assign({}, isObject(next[top]) ? next[top] : {}, { [sub]: value });
     writeJsonAtomic(file, next);
-    if (ctx.config) ctx.config = withDefaults(next);
+    if (ctx.config) ctx.config = Object.assign(withDefaults(next), { selfApprove: approvedSwitch(ctx.personal) });
     return value;
   }, { timeoutMs: 5000, staleMs: 30000 });
 }

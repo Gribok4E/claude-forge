@@ -118,6 +118,8 @@ function flakyOf(first, second) {
 function redReason(input, total, failed) {
   const exits = Array.isArray(input.exits) ? input.exits : [];
   if (Array.isArray(input.mutates) && input.mutates.length > 0) return 'command changes tracked files: use its check form';
+  const crash = exits.find((code) => code !== 0 && code !== 124);
+  if (total === 0 && crash !== undefined) return `the command crashed (exit ${crash}) and no tests ran`;
   if (total === 0) return 'no tests ran';
   if (exits.some((code) => code !== 0) && failed.length === 0) return 'command failed without a test result';
   return null;

@@ -80,14 +80,16 @@ function withFeature(ctx, text) {
 function withoutFeature(ctx, text, input, kept, quick) {
   const no = lib.refusalOf(ctx, 'start', text, NEW_CHECKS);
   if (no) return lib.stopWith(ctx, no);
-  lib.saveDraft(ctx, 'start', text, input && input.session);
+  const saved = lib.saveDraft(ctx, 'start', text, input && input.session);
   const repoKind = headOf(ctx) ? 'existing' : 'new';
   ctx.out.line(`Feature: none on branch ${ctx.branch || '(detached HEAD)'}. Repo: ${repoKind}.`);
   if (quick) ctx.out.line(`Quick change ${quick.name} is on this branch. \`forgectl intake arm\` replaces its record.`);
   if (kept) ctx.out.line(`Not moved: the user typed an idea, so this is a new feature. To move ${kept.feature} here, the user types /forge:start with no text.`);
   ctx.out.line(lib.machine(ctx).line);
   ctx.out.lines(lib.textLines(text));
-  ctx.out.line('First step: run `forgectl guide intake`. The idea is saved: `forgectl intake arm` reads it.');
+  ctx.out.line(saved
+    ? 'First step: run `forgectl guide intake`. The idea is saved: `forgectl intake arm` reads it.'
+    : 'First step: run `forgectl guide intake`. The idea is not saved: take it from the message of the user.');
   return 0;
 }
 

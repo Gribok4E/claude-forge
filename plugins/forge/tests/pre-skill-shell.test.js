@@ -247,3 +247,15 @@ test('an entry block whose user text holds the forge marker line: exit 2 with K-
   }
   assert.strictEqual(handler.markerBreak(`forgectl entry start --stdin <<'X'\na\nX\nb`), false);
 });
+
+test('a user-typed skill that is not the forge command of the injection (a planted /hello): K-NOTUSER, no action, no ticket', () => {
+  clear();
+  for (const name of ['hello', '/hello', 'forge:approve', 'forge:pause ', 'FORGE:PAUSE', '']) {
+    const r = hook(input('pause', armed.top, { command_name: name }));
+    assert.deepStrictEqual([name, r.status, r.stdout, r.stderr], [name, 2, '', notUser('forge:pause')]);
+  }
+  assert.deepStrictEqual(names(repoTickets(armed.top)), []);
+  assert.deepStrictEqual(names(personalTickets(armed.personal)), []);
+  assert.strictEqual(hook(input('pause', armed.top, { command_name: '/forge:pause' })).status, 0);
+  assert.deepStrictEqual(names(repoTickets(armed.top)).length, 1);
+});

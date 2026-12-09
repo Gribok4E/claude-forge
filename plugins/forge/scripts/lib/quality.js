@@ -166,6 +166,7 @@ function recipe(pluginRoot, name) {
 /**
  * The recipe name of a feature record: recipeName(control, pluginRoot) -> string.
  * @remarks Order: extra.recipe, then extra.stack when it is a name, then the first stack tag that a recipe lists in "stackTags", then "generic".
+ * A recipe with "needsAnyTag" counts only when the stack has one of those tags.
  */
 function recipeName(control, pluginRoot) {
   const extra = (control && control.extra) || {};
@@ -182,14 +183,15 @@ function recipeName(control, pluginRoot) {
   }
   const claims = names.map((name) => {
     try {
-      const list = readJson(path.join(root, name, 'quality.json')).stackTags;
-      return { name, tags: Array.isArray(list) ? list : [] };
+      const data = readJson(path.join(root, name, 'quality.json'));
+      return { name, tags: Array.isArray(data.stackTags) ? data.stackTags : [], needs: Array.isArray(data.needsAnyTag) ? data.needsAnyTag : [] };
     } catch (err) {
-      return { name, tags: [] };
+      return { name, tags: [], needs: [] };
     }
   });
+  const fits = (item) => item.needs.length === 0 || item.needs.some((tag) => tags.includes(tag));
   for (const tag of tags) {
-    const hit = claims.find((item) => item.tags.includes(tag));
+    const hit = claims.find((item) => item.tags.includes(tag) && fits(item));
     if (hit) return hit.name;
   }
   return 'generic';

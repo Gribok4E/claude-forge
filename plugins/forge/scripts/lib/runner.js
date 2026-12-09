@@ -42,9 +42,19 @@ function errorOf(r, timeoutMs) {
   return null;
 }
 
+/** Create the fixed start folder of every "results" glob under cwd, so a test reporter can write its file there. */
+function makeResultFolders(contract, cwd) {
+  const verify = (contract && contract.verify) || contract || {};
+  for (const line of Array.isArray(verify.results) ? verify.results : []) {
+    const rule = parseResultsLine(line);
+    const fixed = rule ? staticPrefix(rule.glob) : [];
+    if (fixed.length > 0) fs.mkdirSync(path.join(cwd, ...fixed), { recursive: true });
+  }
+}
+
 /**
- * Run one verify line without a shell: runLine(argv, { cwd, env, resultsDir, logFile, scope, task, timeoutMs })
- * -> { exit, signal, timedOut, seconds, startedMs, error }. Never throws. exit 124 = timeout, 127 = could not start.
+ * Run one verify line without a shell: runLine(argv, { cwd, env, resultsDir, logFile, scope, task, timeoutMs, contract })
+ * -> { exit, signal, timedOut, seconds, startedMs, error }. With contract, the start folders of its "results" globs are made first. Never throws. exit 124 = timeout, 127 = could not start.
  */
 async function runLine(argv, options) {
   const opts = options || {};
@@ -54,6 +64,7 @@ async function runLine(argv, options) {
     const cwd = opts.cwd || process.cwd();
     const timeoutMs = opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS;
     if (opts.resultsDir) fs.mkdirSync(opts.resultsDir, { recursive: true });
+    makeResultFolders(opts.contract, cwd);
     if (opts.logFile) {
       fs.mkdirSync(path.dirname(opts.logFile), { recursive: true });
       fs.appendFileSync(opts.logFile, `$ ${argv.join(' ')}\n`);
@@ -225,4 +236,4 @@ function ignoreResults(repo, verify) {
 
 // #endregion
 
-module.exports = { runLine, verbOf, collectResults, globToRegExp, ignoreResults, DEFAULT_TIMEOUT_MS };
+module.exports = { runLine, makeResultFolders, verbOf, collectResults, globToRegExp, ignoreResults, DEFAULT_TIMEOUT_MS };

@@ -41,10 +41,11 @@ async function lintResults(ctx) {
 
 test('gate-milestone: documents are the test guide and the request files', () => {
   const toy = make();
-  assert.deepStrictEqual(gate.documents(gateCtx(toy)), [{ path: 'docs/toy/test-guide.md' }]);
+  const guide = { path: 'docs/toy/test-guide.md', key: 'docs/toy/test-guide.md#guide-part:M1' };
+  assert.deepStrictEqual(gate.documents(gateCtx(toy)), [guide]);
   toy.write('docs/toy/http/m1.http', '### M1 step 1: read\n# expect: 200\nGET {{baseUrl}}/value\n');
   toy.write('docs/toy/http/notes.txt', 'x\n');
-  assert.deepStrictEqual(gate.documents(gateCtx(toy)), [{ path: 'docs/toy/test-guide.md' }, { path: 'docs/toy/http/m1.http' }]);
+  assert.deepStrictEqual(gate.documents(gateCtx(toy)), [guide, { path: 'docs/toy/http/m1.http' }]);
 });
 
 test('gate-milestone: lints are red without a green verify, a held test record and a guide; green with them', async () => {
@@ -174,7 +175,7 @@ test('gate-milestone: the summary and a real proposal', async () => {
   assert.ok(proposed.lines.some((line) => line.includes('/forge:approve m1')), proposed.lines.join('\n'));
   assert.ok(proposed.lines.length <= 40);
   const event = store.lastEvent(ctxFor(toy.repo), 'gate.proposed', (item) => item.data.gate === 'm1');
-  assert.deepStrictEqual(Object.keys(event.data.hashes), ['docs/toy/test-guide.md']);
+  assert.deepStrictEqual(Object.keys(event.data.hashes), ['docs/toy/test-guide.md#guide-part:M1']);
   assert.strictEqual(ctxFor(toy.repo).state().awaited, 'm1');
 
   toy.write('src/value.txt', 'changed\n');
@@ -235,4 +236,19 @@ test('gate-milestone: a cold start event is no proof when the record of the code
   assert.deepStrictEqual(gate.standardsCheck(ctx, 1, { stage: 2, modules: { donelist, canary: null, coldstart: null } }), { ok: true, lines: [] });
   const real = require('../scripts/lib/coldstart').coldstartVerdict(ctx, ctx.live.tree());
   assert.deepStrictEqual(real, { ok: false, reason: 'no cold start record for this code' }, 'the shape of the real module');
+});
+
+test('gate-milestone: the approval hashes only the part M<N> of the test guide; a later part or "## Final" does not change it', () => {
+  const live = require('../scripts/lib/live');
+  const toy = make();
+  const key = 'docs/toy/test-guide.md#guide-part:M1';
+  toy.write('docs/toy/test-guide.md', '# Manual test guide: toy\n\n## M1: first\n\n### Steps\n\n1. one\n');
+  const before = live.hashKey(toy.repo.top, key);
+  assert.match(before, /^sha256:[0-9a-f]{64}$/);
+  toy.write('docs/toy/test-guide.md', '# Manual test guide: toy\n\n## M1: first\n\n### Steps\n\n1. one\n\n## M2: second\n\n1. two\n\n## Final\n\nall\n');
+  assert.strictEqual(live.hashKey(toy.repo.top, key), before);
+  toy.write('docs/toy/test-guide.md', '# Manual test guide: toy\n\n## M1: first\n\n### Steps\n\n1. one, changed\n');
+  assert.notStrictEqual(live.hashKey(toy.repo.top, key), before);
+  assert.strictEqual(live.hashKey(toy.repo.top, 'docs/toy/test-guide.md#guide-part:M3'), null);
+  assert.strictEqual(live.hashKey(toy.repo.top, 'docs/toy/test-guide.md#guide-part:../x'), null);
 });

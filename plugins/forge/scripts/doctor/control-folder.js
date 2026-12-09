@@ -5,7 +5,7 @@ const paths = require('../lib/paths');
 const registry = require('../lib/registry');
 const ledger = require('../lib/ledger');
 const live = require('../lib/live');
-const { isTypedOnly } = require('../lib/events');
+const protectedFeature = require('../lib/protected-feature');
 
 const STALE_LOCK_MS = 30000;
 const SYNC_FOLDERS = /(^|\/)(onedrive[^/]*|dropbox|google drive|googledrive|icloud drive|mobile documents|icloud~[^/]*)(\/|$)/i;
@@ -50,7 +50,14 @@ function leftovers(root, features, nowMs) {
   return found;
 }
 
-function ledgerFindings(root, feature, out) {
+function lostLine(item) {
+  return [
+    `feature "${item.feature}": the feature folder is missing, but the protected store holds it as armed on branch "${item.branch}". Code writes there stay locked`,
+    `restore the folder ${path.join(item.root, item.feature)} from a backup, or ${ADOPT}`,
+  ];
+}
+
+function ledgerFindings(root, feature, out, lost) {
   const file = paths.featurePaths(root, feature).ledger;
   let read;
   try {
@@ -60,17 +67,10 @@ function ledgerFindings(root, feature, out) {
     return;
   }
   if (read.missing || read.events.length === 0) {
-    out.fail.push([`feature "${feature}": the ledger is missing or empty`, ADOPT]);
+    out.fail.push(lost.has(feature) ? lostLine(lost.get(feature)) : [`feature "${feature}": the ledger is missing or empty`, ADOPT]);
     return;
   }
   if (read.damage) out.fail.push([`feature "${feature}": the ledger is damaged at line ${read.damage.line} (${read.damage.why})`, ADOPT]);
-  const forged = read.events.find((event) => isTypedOnly(event.type) && event.by !== 'typed');
-  if (forged) {
-    out.warn.push([
-      `feature "${feature}": ledger event ${forged.seq} (${forged.type}) was not written by a typed command; forge ignores it`,
-      'nothing to do for the lock. Ask who wrote the line; the real way is /forge:approve <gate>',
-    ]);
-  }
 }
 
 function branchGone(repo, branch) {
@@ -107,7 +107,9 @@ function run(ctx) {
   }
   const branches = Object.keys(reg.branches).sort();
   const features = [...new Set(branches.map((branch) => reg.branches[branch].feature))].sort();
-  for (const feature of features) ledgerFindings(root, feature, out);
+  const lost = new Map(protectedFeature.lost(root).map((item) => [item.feature, Object.assign({ root }, item)]));
+  for (const feature of features) ledgerFindings(root, feature, out, lost);
+  for (const item of lost.values()) if (!features.includes(item.feature)) out.fail.push(lostLine(item));
   for (const text of leftovers(root, features, Date.now())) out.warn.push([text, CLEAN]);
   for (const branch of branches) {
     if (branchGone(ctx.repo, branch)) {

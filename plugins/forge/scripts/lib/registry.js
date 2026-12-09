@@ -290,16 +290,40 @@ function armedFromLedgers(controlRoot, branch, skip) {
 
 /**
  * Is this checkout armed, and for which feature: { armed, ambiguous, feature, kind, state, via, branch, record, recordBranch }.
- * <remarks>registry.json is not protected. The state and kind come from the fresh fold of the ledger and the seals. A branch with no armed row is checked against the ledgers too.</remarks>
+ * <remarks>registry.json is not protected. The state and kind come from the fresh fold of the ledger and the seals. A branch with no armed row is checked against the ledgers too. A feature whose folder is gone but that the protected store holds as armed gives missing: true.</remarks>
  */
 function lookup(repo) {
   if (!repo) return none(null);
   const controlRoot = gitdir.controlRoot(repo);
   const registry = read(controlRoot);
   let branch = effectiveBranch(repo);
+  const guarded = fs.existsSync(path.join(controlRoot, 'approvals'));
+  if (!guarded && Object.keys(registry.branches).length === 0 && featureDirs(controlRoot).length === 0) return none(branch);
+  if (branch === '.invalid') branch = gitBranch(repo);
+  const result = lookupIn(controlRoot, registry, repo, branch);
+  return guarded ? withForged(controlRoot, repo, branch, withLost(controlRoot, repo, branch, result)) : result;
+}
+
+/**
+ * A feature the protected store holds as armed on this branch, whose ledger no longer arms it here (other branch, kind, state), stays locked:
+ * via 'protected', forged: true.
+ * <remarks>A typed pause or finish updates the protected row at once, so only an unsealed change of the ledger or the registry gets here.</remarks>
+ */
+function withForged(controlRoot, repo, branch, result) {
+  if (result.armed) return result;
+  const agent = Boolean(repo.linked) && typeof branch === 'string' && branch.startsWith('worktree-agent-');
+  const rows = require('./protected-feature').armedOn(controlRoot, branch, agent);
+  if (rows.length === 0) return result;
+  const fake = { v: 1, branches: {} };
+  rows.forEach((item, i) => setRow(fake, i === 0 ? item.branch : `${item.branch}#${i}`, { feature: item.feature, kind: 'feature', state: 'armed', home: item.home }));
+  const out = oneOf(fake, Object.keys(fake.branches), 'protected', branch);
+  if (!out.ambiguous) out.forged = true;
+  return out;
+}
+
+function lookupIn(controlRoot, registry, repo, branch) {
   const empty = Object.keys(registry.branches).length === 0;
   if (empty && featureDirs(controlRoot).length === 0) return none(branch);
-  if (branch === '.invalid') branch = gitBranch(repo);
   const wide = (repo.linked && typeof branch === 'string' && branch.startsWith('worktree-agent-')) || (branch === null && repo.head.detached);
   const result = wide ? resolve(withLedgerStates(controlRoot, registry), repo, branch) : empty ? none(branch) : resolve(registry, repo, branch);
   if (result.record) {
@@ -312,6 +336,19 @@ function lookup(repo) {
   const fake = { v: 1, branches: {} };
   rows.forEach((item, i) => setRow(fake, i === 0 ? branch : `${branch}#${i}`, item));
   return oneOf(fake, Object.keys(fake.branches), 'ledger', branch);
+}
+
+/** A feature the protected store holds as armed on this branch, whose ledger is gone, keeps the branch locked: via 'protected', missing: true. */
+function withLost(controlRoot, repo, branch, result) {
+  const agent = Boolean(repo.linked) && typeof branch === 'string' && branch.startsWith('worktree-agent-');
+  const rows = require('./protected-feature').lostOn(controlRoot, branch, agent);
+  if (rows.length === 0 || (result.armed && !rows.some((item) => item.feature === result.feature))) return result;
+  const fake = { v: 1, branches: {} };
+  rows.forEach((item, i) => setRow(fake, i === 0 ? item.branch : `${item.branch}#${i}`, { feature: item.feature, kind: 'feature', state: 'armed', home: item.home }));
+  const names = Object.keys(fake.branches);
+  const out = oneOf(fake, names, 'protected', branch);
+  if (!out.ambiguous) out.missing = true;
+  return out;
 }
 
 module.exports = { read, write, rebuild, lookup, effectiveBranch, mainBranchOf, row, setRow };

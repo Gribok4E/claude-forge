@@ -235,15 +235,57 @@ test('a cut last line of the ledger is repaired by the next append', () => {
   assert.strictEqual(ledger.read(ctx.feature.paths.ledger).tail, false);
 });
 
-test('a lost ledger with a registry record is locked and damaged', () => {
+test('a lost ledger with a registry record is locked: damaged, or missing when the protected store holds the feature', () => {
   const repo = newRepo();
   const ctx = openSmall(repo);
   fs.rmSync(ctx.feature.dir, { recursive: true });
   const view = store.gateView(repo.top);
-  assert.deepStrictEqual([view.armed, view.lock.code, view.lock.why], [true, 'locked', 'damaged']);
+  assert.deepStrictEqual([view.armed, view.lock.code, view.lock.why, view.control], [true, 'locked', 'missing', null]);
   const next = helper.ctxFor(repo);
-  assert.strictEqual(store.lockState(next).why, 'damaged');
+  assert.strictEqual(store.lockState(next).why, 'missing');
   assert.strictEqual(next.state().phase, 'damaged');
+  fs.rmSync(path.join(ctx.controlRoot, 'approvals', '_features.jsonl'));
+  assert.deepStrictEqual(store.gateView(repo.top).lock.why, 'damaged');
+  assert.strictEqual(store.lockState(helper.ctxFor(repo)).why, 'damaged');
+});
+
+test('a feature folder and its registry row removed: the protected record keeps the branch locked', () => {
+  const repo = newRepo();
+  const ctx = openSmall(repo);
+  const rows = fs.readFileSync(path.join(ctx.controlRoot, 'approvals', '_features.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepStrictEqual(rows.map((r) => [r.feature, r.branch, r.state]), [[ctx.feature.name, ctx.branch, 'armed']]);
+  fs.rmSync(ctx.feature.dir, { recursive: true });
+  fs.writeFileSync(path.join(ctx.controlRoot, 'registry.json'), '{"v":1,"branches":{}}');
+  const found = store.lookup(require('../scripts/lib/gitdir').findRepo(repo.top));
+  assert.deepStrictEqual([found.armed, found.feature, found.via, found.missing], [true, ctx.feature.name, 'protected', true]);
+  const view = store.gateView(repo.top);
+  assert.deepStrictEqual([view.armed, view.feature, view.lock.code, view.lock.why], [true, ctx.feature.name, 'locked', 'missing']);
+});
+
+test('the hook view records an armed feature in the protected store; a sealed pause records paused', () => {
+  const repo = newRepo();
+  const ctx = openSmall(repo);
+  const pf = require('../scripts/lib/protected-feature');
+  fs.rmSync(path.join(ctx.controlRoot, 'approvals', '_features.jsonl'));
+  assert.strictEqual(pf.latest(ctx.controlRoot).size, 0);
+  store.gateView(repo.top);
+  assert.strictEqual(pf.latest(ctx.controlRoot).get(ctx.feature.name).state, 'armed');
+  store.setState(helper.ctxFor(repo), 'paused', {});
+  assert.strictEqual(pf.latest(ctx.controlRoot).get(ctx.feature.name).state, 'paused');
+  fs.rmSync(ctx.feature.dir, { recursive: true });
+  assert.deepStrictEqual(pf.lost(ctx.controlRoot), []);
+});
+
+test('the protected record follows the sealed state: a done feature whose folder is removed locks nothing', () => {
+  const repo = newRepo();
+  const ctx = openSmall(repo);
+  const pf = require('../scripts/lib/protected-feature');
+  assert.strictEqual(pf.note(ctx.controlRoot, { feature: ctx.feature.name, branch: ctx.branch, state: 'armed' }), false);
+  assert.strictEqual(pf.note(ctx.controlRoot, { feature: ctx.feature.name, branch: ctx.branch, state: 'done' }), true);
+  fs.rmSync(ctx.feature.dir, { recursive: true });
+  fs.writeFileSync(path.join(ctx.controlRoot, 'registry.json'), '{"v":1,"branches":{}}');
+  assert.deepStrictEqual(store.gateView(repo.top), { armed: false });
+  assert.deepStrictEqual(pf.lost(ctx.controlRoot), []);
 });
 
 test('events and lastEvent: type, since, where, last', () => {

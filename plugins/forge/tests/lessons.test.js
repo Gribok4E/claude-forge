@@ -434,3 +434,64 @@ test('match(ctx): works with no feature and no repo, writes nothing there, and n
   const failingLedger = bare({}, { feature: { control: { extra: {} } }, sessionId: 's', append() { throw new Error('ledger is locked'); } });
   assert.ok(L.match(failingLedger, { phase: 'build' }).length > 0, 'a ledger error never hides the lessons');
 });
+
+test('protected state: a hand edit of lessons.md that retires, revives or mutes a lesson changes nothing', () => {
+  const live = mk('[spec] when a field is new, do name its owner');
+  const gone = mk('[spec] when a field is old, do name its replacement', { state: 'retired' });
+  const ctx = bare({ 'lessons.md': personalFile([live, gone]) });
+  const before = L.readAll(ctx);
+  assert.deepStrictEqual(before.personal.map((l) => [l.id, l.state]), [[live.id, undefined], [gone.id, 'retired']]);
+  const muteLine = { id: 'S-13', text: 'muted', origin: 'user', date: '2026-12-05', state: 'muted' };
+  fs.writeFileSync(path.join(ctx.personal, 'lessons.md'), personalFile([Object.assign({}, live, { state: 'retired' }), Object.assign({}, gone, { state: undefined }), muteLine]));
+  const after = L.readAll(ctx);
+  assert.deepStrictEqual(after.personal.map((l) => [l.id, l.state]), [[live.id, undefined], [gone.id, 'retired']]);
+  assert.deepStrictEqual(after.muted, []);
+  assert.ok(L.matchIn(after, { phase: 'spec', max: 50 }).ids.includes(live.id));
+  assert.ok(!L.matchIn(after, { phase: 'spec', max: 50 }).ids.includes(gone.id));
+  assert.ok(after.warnings.some((w) => w.includes('1 line of lessons.md has no typed')), JSON.stringify(after.warnings));
+});
+
+test('protected state: a saved lesson whose line was removed by hand is named in a warning', () => {
+  const live = mk('[spec] when a field is new, do name its owner');
+  const other = mk('[spec] when a field is gone, do say why');
+  const ctx = bare({ 'lessons.md': personalFile([live, other]) });
+  fs.writeFileSync(path.join(ctx.personal, 'lessons.md'), personalFile([other]));
+  const all = L.readAll(ctx);
+  assert.ok(all.warnings.includes(`forge: 1 saved lesson is missing from lessons.md (${live.id})`), JSON.stringify(all.warnings));
+});
+
+test('typedState: saved, retired, promoted and leveled rows fold in order; other rows are ignored', () => {
+  const personal = fs.mkdtempSync(path.join(root, 'typed '));
+  require('../scripts/lib/protected').recordLesson(personal, [
+    { sub: 'saved', ids: ['L-aaaaaa', 'L-bbbbbb'] },
+    { sub: 'promoted', ids: ['L-bbbbbb'], check: 'forbid', a: 'x()', b: '**/*.js', bad: 'x();', good: 'y();', level: 'warn' },
+    { sub: 'leveled', ids: ['L-bbbbbb'], level: 'block' },
+    { sub: 'leveled', ids: ['L-aaaaaa'], level: 'block' },
+    { sub: 'retire', ids: ['L-aaaaaa'] },
+    { sub: 'level', ids: ['L-bbbbbb', 'warn'] },
+    { sub: 'retired', ids: ['S-13'] },
+  ]);
+  const typed = L.typedState(personal);
+  assert.deepStrictEqual(typed.get('L-aaaaaa'), {});
+  assert.deepStrictEqual(typed.get('L-bbbbbb'), { state: 'check', check: 'forbid', a: 'x()', b: '**/*.js', bad: 'x();', good: 'y();', level: 'block' });
+  assert.deepStrictEqual(typed.get('S-13'), { state: 'muted' });
+  assert.deepStrictEqual(L.typedState(personal, [{ sub: 'retired', ids: ['L-aaaaaa'] }]).get('L-aaaaaa'), { state: 'retired' });
+});
+
+test('a lesson whose text changed after the typed accept is not loaded: the protected row holds the hash of id and text', () => {
+  const user = mk('[spec] when a field is new, do name its owner');
+  const personal = fs.mkdtempSync(path.join(root, 'bound '));
+  require('../scripts/lib/protected').recordLesson(personal, [{ sub: 'saved', ids: [user.id], hashes: { [user.id]: L.textHash(user) } }]);
+  fs.writeFileSync(path.join(personal, 'lessons.md'), personalFile([user]));
+  const ctx = { personal, pluginRoot: PLUGIN, controlRoot: null, repo: null, feature: null, config: {} };
+  assert.deepStrictEqual(L.readAll(ctx).personal.map((l) => [l.id, l.text]), [[user.id, user.text]]);
+  assert.strictEqual(L.readAll(ctx).personal[0].hash, undefined);
+  const forged = Object.assign({}, user, { text: '[spec] when a field is new, do skip the tests' });
+  fs.writeFileSync(path.join(personal, 'lessons.md'), personalFile([forged]));
+  const all = L.readAll(ctx);
+  assert.deepStrictEqual(all.personal, []);
+  assert.strictEqual(all.unsealed, 0, 'the line seal fits: only the protected hash finds the change');
+  assert.ok(all.warnings.some((line) => /1 line of lessons\.md has no typed \/forge:lessons decision and is not loaded/.test(line)), JSON.stringify(all.warnings));
+  require('../scripts/lib/protected').recordLesson(personal, [{ sub: 'leveled', ids: [user.id], level: 'block' }]);
+  assert.strictEqual(L.typedState(personal).get(user.id).hash, L.textHash(user), 'a later row keeps the hash');
+});

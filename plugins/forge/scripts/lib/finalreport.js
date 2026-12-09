@@ -197,6 +197,7 @@ function weakenedTexts(ctx, all) {
   const diffcheck = lib(ctx, 'diffcheck');
   const open = diffcheck && typeof diffcheck.weakenedOpen === 'function' ? quiet(() => diffcheck.weakenedOpen(ctx), []) : [];
   for (const item of Array.isArray(open) ? open : []) out.push(oneLine(typeof item === 'string' ? item : `${item.key || ''} ${item.text || item.reason || ''}`, 200));
+  for (const line of quiet(() => require('./gateparts').qualityOff(ctx), [])) out.push(line);
   const targets = lib(ctx, 'targets');
   const accepted = targets && typeof targets.guard === 'function' ? quiet(() => targets.guard(ctx, 'integration').accepted, []) : [];
   for (const name of Array.isArray(accepted) ? accepted : []) out.push(`data target ${name} is not local (accepted by the user)`);

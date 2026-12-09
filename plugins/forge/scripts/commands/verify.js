@@ -442,7 +442,7 @@ async function runScope(ctx, scope, wanted, deps) {
 
     let codeTop = top;
     if (scope === 'final') {
-      room = cleanroom.open(ctx, 'HEAD', { purpose: 'final' });
+      room = cleanroom.open(ctx, 'HEAD', { purpose: 'final', clone: true });
       codeTop = room.dir;
     }
     const env = {

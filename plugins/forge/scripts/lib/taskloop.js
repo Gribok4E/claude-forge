@@ -490,7 +490,7 @@ async function runTaskLine(ctx, contract, options) {
   const resultsDir = run.resultsDir(STEP);
   const r = await runner.runLine(parsed.tokens, {
     cwd, env: envOf(guard, verify), resultsDir, logFile: run.logFile, scope: 'task', task: opts.task || '',
-    timeoutMs: verify.timeout ? Number(verify.timeout) * 1000 : undefined,
+    timeoutMs: verify.timeout ? Number(verify.timeout) * 1000 : undefined, contract,
   });
   const files = run.keep(STEP, runner.collectResults(contract, { cwd, resultsDir, sinceMs: r.startedMs }));
   const set = verdict.readRun(files, { pluginRoot: ctx.pluginRoot });

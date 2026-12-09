@@ -32,7 +32,9 @@ function checkReady(ctx) {
   if (!finish || !finish.approved) {
     throw refusal(1, 'pr: the gate finish is not approved. Run forgectl propose finish; then the user types /forge:approve finish.');
   }
-  if (store.evidenceState(ctx, { final: true }) !== 'fresh') {
+  const final = store.evidenceState(ctx, { final: true });
+  if (final === 'none') throw refusal(1, 'pr: no final evidence on this machine. Run forgectl verify --final.');
+  if (final !== 'fresh') {
     throw refusal(1, 'pr: the code changed after the final verify. The user types /forge:fix, or run forgectl verify --final.');
   }
   const dirty = uncommitted(ctx);

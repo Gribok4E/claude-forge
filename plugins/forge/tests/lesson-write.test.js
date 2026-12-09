@@ -393,3 +393,43 @@ test('typed record: when the protected folder cannot be written (sandbox), accep
   assert.deepStrictEqual(L.readAll(ctx).personal, []);
   assert.ok(!exists(ctx, 'lessons.md') || !read(ctx, 'lessons.md').includes('item 2'));
 });
+
+test('typed record: promote, level and replace write their rows; a hand edit of lessons.md cannot retire a lesson or lower a level', () => {
+  const ctx = bare({ pluginRoot: pluginWithChecks() });
+  const [id, other] = seedLessons(ctx, 2);
+  const decisions = () => require('../scripts/lib/protected').lessonDecisions(ctx.personal).slice(1).map((row) => [row.sub, row.ids, row.level || null]);
+  const check = { kind: 'check', from: id, check: 'forbid', a: 'Thread.Sleep(', b: '**/*Tests*/**/*.cs', bad: 'Thread.Sleep(500);', good: 'await Task.Delay(500, ct);', text: 'no fixed sleep in a test' };
+  assert.strictEqual(W.accept(ctx, [String(W.queue(ctx, check).n)]).saved.length, 1);
+  assert.deepStrictEqual(W.setLevel(ctx, id, 'block').ok, true);
+  const swap = W.queue(ctx, lesson(3, { replaces: other }));
+  const fresh = W.accept(ctx, [String(swap.n)]).saved[0].id;
+  assert.deepStrictEqual(decisions(), [['promoted', [id], 'warn'], ['leveled', [id], 'block'], ['saved', [fresh], null], ['retired', [other], null]]);
+
+  const file = path.join(ctx.personal, 'lessons.md');
+  const lines = read(ctx, 'lessons.md').split('\n').map((line) => {
+    const obj = L.parseLine(line);
+    if (!obj || !obj.seal) return line;
+    if (obj.id === id) return L.formatLine(Object.assign({}, obj, { level: 'warn', seal: undefined }));
+    if (obj.id === fresh) return L.formatLine(Object.assign({}, obj, { state: 'retired', seal: undefined }));
+    if (obj.id === other) return L.formatLine(Object.assign({}, obj, { state: undefined, seal: undefined }));
+    return line;
+  });
+  fs.writeFileSync(file, lines.join('\n'));
+  const all = L.readAll(ctx);
+  const state = (x) => all.personal.find((item) => item.id === x);
+  assert.deepStrictEqual([state(id).state, state(id).level, state(fresh).state, state(other).state], ['check', 'block', undefined, 'retired']);
+  assert.strictEqual(all.unsealed, 0, 'the edit was sealed again by hand');
+  assert.deepStrictEqual(W.setLevel(ctx, other, 'warn').errors, [`lessons: ${other} is not a check`]);
+  assert.deepStrictEqual(W.setLevel(ctx, id, 'warn').ok, true);
+  assert.strictEqual(L.readAll(ctx).personal.find((item) => item.id === id).level, 'warn');
+});
+
+test('typed record: lessons accepted earlier in the same call count for the cap of 30', () => {
+  const ctx = bare();
+  seedLessons(ctx, 29);
+  const a = W.queue(ctx, lesson(4));
+  const b = W.queue(ctx, lesson(5));
+  const out = W.accept(ctx, [String(a.n), String(b.n)]);
+  assert.deepStrictEqual([out.saved.length, out.refused.map((item) => item.msg)], [1, [W.TEXT.cap]]);
+  assert.strictEqual(L.readAll(ctx).personal.filter((item) => !item.state).length, 30);
+});

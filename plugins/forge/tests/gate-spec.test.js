@@ -526,3 +526,23 @@ test('scenario s-rounding: check, arm, one document, lint, propose through the r
   assert.deepStrictEqual(Object.keys(event.data.hashes), [`docs/${slug}/spec.md`, 'docs/domain.md#rules:BR-015']);
   assert.ok(!event.data.lintSet.includes('committed') && event.data.lintSet.includes('P3'));
 });
+
+test('extras.ui: an intake shape with UI starts the UI track at spec approval, even before forgectl ui init', () => {
+  const w = checked(world());
+  const ctx = fresh(w);
+  const init = require('../scripts/lib/ui-init');
+  ctx.feature.control.extra = { shape: { ui: 'new' } };
+  const mode = init.decideMode(ctx).mode;
+  assert.strictEqual(gate.canApprove(ctx).extras.ui, !/^(none|S)/.test(mode), mode);
+  w.repo.write(SPEC, w.repo.read(SPEC) + '\n- AC-90: the user sees the screen SC-001 with a new form and a button to save.\n');
+  const withScreen = fresh(w);
+  withScreen.feature.control.extra = { shape: { ui: 'new' } };
+  assert.match(init.decideMode(withScreen).mode, /^M/);
+  const can = gate.canApprove(withScreen);
+  assert.strictEqual(can.extras.ui, true);
+  assert.ok(can.extras.gates.includes('ui-kit') && can.extras.gates.includes('ui-flows'), can.extras.gates.join(', '));
+  withScreen.feature.control.extra = { shape: { ui: 'none' } };
+  assert.strictEqual(gate.canApprove(withScreen).extras.ui, false);
+  withScreen.feature.control.extra = { shape: { ui: 'new' }, ui: { mode: 'none' } };
+  assert.strictEqual(gate.canApprove(withScreen).extras.ui, false, 'the mode of ui init wins');
+});

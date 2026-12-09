@@ -5,6 +5,10 @@
     "javascript",
     "node"
   ],
+  "needsAnyTag": [
+    "typescript",
+    "node"
+  ],
   "hotFiles": [
     "tools/dev.mjs",
     "tools/dev.config.json",

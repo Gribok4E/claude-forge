@@ -425,7 +425,7 @@ test('lessons: the older library shape (report, accept, retire) works, also outs
   } };
   const run = async (words) => {
     const argv = ['lessons', '--session', SESSION, ...words];
-    const ticket = { session_id: SESSION, prompt_id: 'p-out-' + words.join('-') };
+    const ticket = { session_id: SESSION, prompt_id: 'p-out-' + words.join('-'), command_name: 'forge:lessons' };
     await typed.act(argv, { env, cwd: outside, personal, ticket, loadLib: (name) => libs[name] || null });
     const box = world.collector();
     const code = await typed.main(argv, { env, cwd: outside, stream: box.stream });
@@ -580,4 +580,12 @@ test('walk: locked -> deny -> propose -> typed approve -> code passes -> edit th
   assert.match(p.typedJs(args).stdout, /^FORGE OK approve spec {2}feature feat\n/);
   assert.strictEqual(p.write('src/app.cs').status, 0);
   assert.strictEqual(approvals(w).length, 2);
+});
+
+test('typed.perform refuses a ticket whose command_name is not the forge command of argv', async () => {
+  const argv = ['pause', '--session', SESSION];
+  for (const ticket of [{}, { command_name: 'hello' }, { command_name: 'forge:approve' }]) {
+    const r = await typed.perform(argv, { ticket, env: {}, cwd: os.tmpdir() });
+    assert.strictEqual(r.text, 'FORGE REFUSED T01: this command counts only when the user types it alone on one line. Nothing changed.\n');
+  }
 });

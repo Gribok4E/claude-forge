@@ -135,7 +135,7 @@ module.exports = {
       what: [`design.md: prose ${stats.prose}/${PROSE_LIMIT}, ${count(stats.sections, 'section')}, ${stats.na} n/a${inherits}`],
       extra: [`costly decisions (your answers): ${costly.join('; ') || 'none'}`, toolsLine(tools), dataLine(text)],
       sourcesNotChecked: parts.sourcesNotChecked(ctx),
-      weakened: parts.acceptedTargets(ctx),
+      weakened: parts.qualityOff(ctx).concat(parts.acceptedTargets(ctx)),
       notVerified: tools.filter((row) => row.here === false).map((row) => `${row.name} is not on this machine (${row.needed})`).concat(cannotRun(text)),
       veto: designdoc.vetoList(text).map((row) => `${row.d || '?'} ${row.detail} = ${row.chosen} (undo: ${row.undo || '?'})`),
     };

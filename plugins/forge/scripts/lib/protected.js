@@ -98,9 +98,13 @@ function unsealed(featureDir, read) {
   return read.events.filter((event) => isTypedOnly(event.type) && !verify(event)).map((event) => ({ seq: event.seq, type: event.type }));
 }
 
-/** Record a typed lessons decision in the personal protected folder: { sub, ids, session, t }. */
+/**
+ * Record typed lessons decisions in the personal protected folder: one entry { sub, ids, t, ... } or a list, in one write.
+ * <remarks>The readers of the lessons take the state and the level of a lesson only from the rows saved, retired, promoted and leveled.</remarks>
+ */
 function recordLesson(personal, entry) {
-  appendLines(path.join(personalDir(personal), LESSONS), [Object.assign({ v: 1 }, entry)]);
+  const list = (Array.isArray(entry) ? entry : [entry]).map((row) => Object.assign({ v: 1 }, row));
+  if (list.length > 0) appendLines(path.join(personalDir(personal), LESSONS), list);
 }
 
 /** Typed lessons decisions, oldest first: [{ sub, ids, session, t }]. */

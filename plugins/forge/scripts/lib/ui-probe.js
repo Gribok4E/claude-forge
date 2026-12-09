@@ -211,7 +211,7 @@ async function openSession(cdp) {
     return result.result ? result.result.value : undefined;
   }
 
-  async function settle(waiting) {
+  function settle(waiting) {
     waiting.catch(() => {});
     return waiting;
   }

@@ -343,3 +343,23 @@ test('real verify: the step lessons of forgectl verify runs the real checks; blo
   const recorded = store.events(ctx, { type: 'verify.recorded' });
   assert.deepStrictEqual(recorded.map((event) => [event.data.verdict, event.data.step || null]), [['red', 'lessons'], ['green', null]]);
 });
+
+test('protected level: a hand edit of lessons.md that lowers the level, drops the check or changes the pattern changes nothing', (t) => {
+  const block = with_(SLEEP, { level: 'block' });
+  const { repo, ctx } = fixture([block]);
+  t.after(() => repo.cleanup());
+  repo.write('tests/WorkerTests.cs', 'Thread.Sleep(500);\n');
+  repo.commit('work');
+  const file = path.join(ctx.personal, 'lessons.md');
+  const edits = [
+    with_(block, { level: 'warn' }),
+    with_(block, { state: 'retired' }),
+    with_(block, { state: undefined, check: undefined, a: undefined, b: undefined, level: undefined, bad: undefined, good: undefined }),
+    with_(block, { a: 'Never.Seen(', bad: 'Never.Seen(1);' }),
+  ];
+  for (const edit of edits) {
+    fs.writeFileSync(file, L.HEADERS.lessons + L.formatLine(edit) + '\n');
+    const result = C.run(ctx, {});
+    assert.deepStrictEqual([result.blocked, result.hits.map((hit) => [hit.id, hit.level])], [true, [['L-3fa2c1', 'block']]], JSON.stringify(edit));
+  }
+});

@@ -20,6 +20,9 @@ const flowWorld = require('./fixtures/10-frontend-track/flow-world');
 const walk05 = require('./fixtures/05c-verify-gate-done/walk');
 const { makeFinishWorld } = require('./fixtures/07-finish-review-git-cleanup/finish-world');
 const findings = require('../scripts/lib/findings');
+const bg = require('../scripts/lib/bg');
+const paths = require('../scripts/lib/paths');
+const product = require('./fixtures/walk-product/product');
 
 const PLUGIN = path.resolve(__dirname, '..');
 const SESSION = 'walk-session-0011';
@@ -62,6 +65,7 @@ const LATER = [
   ['UI gates of a feature with screens', 'scripts/gates/ui-kit.js', 'stage 3'],
   ['wave of parallel builders', 'scripts/commands/wave.js', 'stage 4'],
   ['program record of tier L and its items', 'scripts/gates/product.js', 'stage 4'],
+  ['milestone gate m1 of a tier M library and a finish card', 'scripts/gates/milestone.js', 'stage 1, wave G'],
 ];
 const WALKED = new Set();
 
@@ -172,6 +176,37 @@ function types(repo = armed) {
 
 function treeOf(repo) {
   return repo.git(['status', '--porcelain']);
+}
+
+/** Wait until no background job of the feature runs, so the temp repo can be removed. */
+function waitJobs(repo, ms = 120000) {
+  const end = Date.now() + ms;
+  const running = () => bg.listJobs(helper.ctxFor(repo, { env })).filter((job) => job.state === 'running').map((job) => job.job);
+  while (running().length > 0) {
+    if (Date.now() > end) assert.fail('background jobs still run: ' + running().join(', '));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+  }
+}
+
+/** Remove a temp repo and the temp root of forge for it (logs of commands that ran before the feature existed). */
+function dropRepo(repo) {
+  const temp = paths.tempRoot(helper.ctxFor(repo).repo);
+  repo.cleanup();
+  fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
+
+/** One review round of the real CLI with an empty answer of forge:reviewer and of forge:attacker: the output of review-check round. */
+function cleanReview(repo, top, scope) {
+  const pack = ok(forgectl(['review-check', 'pack', ...scope], top), 'review pack');
+  const answer = /-> write the answer to (.+)$/m.exec(pack.stdout)[1].trim();
+  const practices = findings.practiceIds(helper.ctxFor(repo, { env })).map((id) => ({ id, status: 'na', reason: 'not touched' }));
+  fs.mkdirSync(path.dirname(answer), { recursive: true });
+  fs.writeFileSync(answer, JSON.stringify({ lens: 'all', practices, findings: [] }));
+  assert.match(ok(forgectl(['review-check', 'add', answer], top), 'review add').stdout, /^recorded 0 new findings, rejected 0 \(source review\)$/m);
+  const attack = path.join(path.dirname(answer), 'attack.json');
+  fs.writeFileSync(attack, JSON.stringify({ findings: [] }));
+  assert.match(ok(forgectl(['review-check', 'add', attack, '--source', 'attack'], top), 'attack add').stdout, /^attack pass recorded: .*: green for this code$/m);
+  return ok(forgectl(['review-check', 'round'], top), 'review round');
 }
 
 test.before(() => {
@@ -856,7 +891,190 @@ test('walk 21: the finish gate with the real done list: open items stop the prop
   WALKED.add('finish gate and the report');
 });
 
-test('walk 22: steps of the full walk that wait for a later build wave', (t) => {
+test('walk 22: tier S to the end with the toy product: a green final verify, READY, the finish approval, the pull request text, clean, then a fix and a green final verify again', (t) => {
+  const repo = product.makeProduct();
+  t.after(() => dropRepo(repo));
+  env = childEnv(repo);
+  const top = repo.top;
+  const finals = () => store.events(helper.ctxFor(repo, { env })).filter((event) => event.type === 'verify.recorded' && event.data.scope === 'final');
+
+  const check = ok(forgectl(['intake', 'check', '--shape', product.SHAPE, '--title', product.TITLE], top), 'intake check');
+  const slug = /^next\s.*--slug (\S+) /m.exec(check.stdout)[1];
+  ok(forgectl(['intake', 'arm', '--slug', slug, '--title', product.TITLE, '--tier', 'S', '--depth', 'standard', '--shape', product.SHAPE], top), 'intake arm');
+  const docs = `docs/${slug}`;
+  repo.write(`${docs}/spec.md`, product.SPEC);
+  checkerRuns(repo);
+  ok(forgectl(['propose', 'spec'], top), 'propose spec');
+  userApproves(top, 'spec', 'p-user-spec-toy');
+  repo.git(['add', docs]);
+  repo.git(['commit', '-q', '-m', 'docs: spec']);
+
+  ok(forgectl(['task', 'start', 'T-001'], top), 'task start');
+  repo.write('tests/vat.check.js', product.TESTS);
+  assert.match(ok(forgectl(['task', 'red', 'T-001'], top), 'task red').stdout, /^failing: 2 new, 0 known/m);
+  repo.write('src/vat.js', product.CODE);
+  ok(forgectl(['task', 'green', 'T-001'], top), 'task green');
+  repo.git(['add', 'src', 'tests']);
+  repo.git(['commit', '-q', '-m', 'T-001 round per line']);
+  ok(forgectl(['baseline', 'run'], top), 'baseline run');
+
+  const final = ok(forgectl(['verify', '--final'], top), 'verify --final');
+  assert.match(final.stdout, /^RESULT: green\.$/m);
+  assert.match(final.stdout, /^ *\d+ verify +ok +7 tests, 0 failed/m, 'the final line of the plan ran the unit and the e2e tests');
+  assert.match(final.stdout, /^ *\d+ trace +ok +ACs: 5 automated green, 0 manual, 0 not verifiable here, 0 without proof/m);
+  const tree = /tree ([0-9a-f]{7})/.exec(final.stdout)[1];
+  assert.match(cleanReview(repo, top, ['--scope', 'branch']).stdout, /^decision: READY$/m);
+  assert.match(ok(forgectl(['targets'], top), 'targets').stdout, /All targets are local/);
+  const leftover = forgectl(['done'], top);
+  assert.strictEqual(leftover.status, 1, leftover.stdout);
+  assert.match(leftover.stdout, /^NOT DONE: 1 of \d+ items open/m);
+  assert.match(leftover.stdout, /^\s+30 workspace-clean\s+1 leftover\(s\) of forge \(dir /m, 'the temp folder of the review is a leftover');
+  assert.match(ok(forgectl(['clean'], top), 'clean').stdout, /^removed 1: 1 temp folder$/m);
+  assert.match(ok(forgectl(['clean', '--check'], top), 'clean --check').stdout, /^check: clean /m);
+  repo.write(`${docs}/test-guide.md`, product.guideS(tree));
+  repo.git(['add', docs]);
+  repo.git(['commit', '-q', '-m', 'docs: test guide and verify record']);
+  const ready = ok(forgectl(['done'], top), 'done');
+  assert.match(ready.stdout, /^READY: (\d+) of \1 items proven for the current code, \d+ not verified\. Next: forgectl propose finish/m);
+  const early = forgectl(['pr', '--body'], top);
+  assert.strictEqual(early.status, 1, early.stdout);
+  assert.match(early.stderr, /^pr: the gate finish is not approved\./m);
+
+  const proposed = ok(forgectl(['propose', 'finish'], top), 'propose finish');
+  assert.match(proposed.stdout, new RegExp(`^PROPOSAL finish {2}feature ${slug} {2}tier S `, 'm'));
+  assert.match(proposed.stdout, new RegExp(`^Final verify: green for tree ${tree}$`, 'm'));
+  assert.match(proposed.stdout, /^Review: round 1 of \d, READY; open 0 blocker, 0 major, 0 minor; 0 findings$/m);
+  assert.ok(proposed.stdout.split(/\r?\n/).length <= 41, 'a proposal has at most 40 lines');
+  denied(hook('pre-skill-shell', skillInput(top, 'claude', 'p-model-finish', 'finish')), 'the approve skill called by the model');
+  assert.match(userApproves(top, 'finish', 'p-user-finish-toy').stdout, /The feature is done/);
+  assert.match(ok(forgectl(['done'], top), 'done after the approval').stdout, /^DONE: the finish gate is approved and the evidence is for the current code/m);
+  assert.match(ok(forgectl(['status'], top), 'status').stdout, /^gates: spec ok \| finish ok$/m);
+
+  const dirty = forgectl(['pr', '--body'], top);
+  assert.strictEqual(dirty.status, 1, dirty.stdout);
+  assert.match(dirty.stderr, new RegExp(`^pr: 1 file is not committed \\(first: ${docs}/verify\\.md\\)`, 'm'), 'the approval wrote verify.md again');
+  repo.git(['add', `${docs}/verify.md`]);
+  repo.git(['commit', '-q', '-m', 'docs: verify record']);
+  const body = ok(forgectl(['pr', '--body'], top), 'pr --body');
+  assert.match(body.stdout, /^## Requirements and tests$/m);
+  for (const id of ['AC-001.1', 'AC-001.2', 'BR-015.1', 'BR-015.2', 'BR-015.3']) assert.match(body.stdout, new RegExp(`^\\| ${id.replace('.', '\\.')} \\| .*${id.replace('.', '\\.')} `, 'm'), id);
+  assert.match(body.stdout, /^## Not verified$/m);
+  assert.match(body.stdout, /^- The CI run: forge does not push\.$/m);
+  const pr = forgectl(['pr'], top);
+  assert.strictEqual(pr.status, 1, pr.stdout);
+  assert.match(pr.stderr, /^pr: no remote\./m, 'forge prints a push command only with a remote and never pushes');
+  assert.deepStrictEqual(repo.git(['log', '--format=%s']).split('\n'), ['docs: verify record', 'docs: test guide and verify record', 'T-001 round per line', 'docs: spec', 'launcher'], 'forge made no commit');
+  assert.match(ok(forgectl(['clean'], top), 'clean after the approval').stdout, /^clean: feature .*, phase done$/m);
+  assert.match(ok(forgectl(['clean', '--check'], top), 'clean --check after the approval').stdout, /^check: clean /m);
+
+  const fix = ok(forgectl(['fix', 'open', 'ci', '--ref', 'build 12'], top), 'fix open');
+  assert.match(fix.stdout, /^fix F1 opened: ci \(ref "build 12"\)$/m);
+  assert.match(fix.stdout, /reopened: the fix ends with a new \/forge:approve finish/);
+  assert.match(ok(forgectl(['status'], top), 'status after fix open').stdout, /^gates: spec ok \| finish -$/m);
+  const blocked = forgectl(['pr', '--body'], top);
+  assert.strictEqual(blocked.status, 1, blocked.stdout);
+  assert.match(blocked.stderr, /^pr: fix F1 is open\./m);
+  const before = finals().length;
+  const again = ok(forgectl(['verify', '--final'], top), 'verify --final after fix open');
+  assert.match(again.stdout, new RegExp(`tree ${tree} `), 'the fix has no code change yet');
+  assert.match(again.stdout, /^RESULT: green\.$/m);
+  assert.strictEqual(finals().length, before + 1, 'a new final run is recorded');
+  assert.strictEqual(finals()[finals().length - 1].data.ok, true);
+  assert.match(ok(forgectl(['done'], top), 'done in the fix').stdout, /^READY: /m);
+  WALKED.add('a green final verify, the finish approval and the pull request text');
+});
+
+test('walk 23: a tier M library: the real task loop with held tests, a green M1 verify, the done items of a milestone, propose m1 and the typed approval, then a finish card starts', (t) => {
+  const repo = product.makeProduct();
+  t.after(() => dropRepo(repo));
+  repo.git(['switch', '-q', '-c', 'feature/vat-lines']);
+  env = childEnv(repo);
+  const top = repo.top;
+  const dir = 'docs/vat-lines';
+  const ctx = helper.ctxFor(repo, { env });
+  store.arm(ctx, {
+    feature: 'vat-lines', branch: ctx.branch, kind: 'feature', program: null, tier: 'M', depth: 'standard', repoType: 'existing',
+    docsPath: dir, domainPath: 'docs/domain.md', base: { ref: null, sha: live.head(ctx.repo) },
+    dirtyAtIntake: [], idea: 'walk library of tier M', ticket: null, extra: { productKind: 'library' },
+  });
+  ctx.reload();
+  for (const name of Object.keys(product.DOCS_M)) repo.write(`${dir}/${name}`, product.DOCS_M[name]);
+  repo.commit('docs: vat-lines');
+  for (const gate of ['spec', 'design', 'plan']) {
+    const rel = `${dir}/${gate}.md`;
+    const copy = path.join(ctx.feature.paths.approved, gate, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.copyFileSync(path.join(top, ...rel.split('/')), copy);
+    helper.approveFixture(ctx, gate, [gate === 'plan' ? rel + '#contract' : rel], gate === 'plan' ? { milestones: 1 } : undefined);
+  }
+  assert.match(ok(forgectl(['status'], top), 'status').stdout, /^gates: spec ok \| design ok \| plan ok \| m1 - \| finish -$/m);
+
+  assert.match(ok(forgectl(['rules', 'export'], top), 'rules export').stdout, /^rules export: 1 file, 3 cases/m);
+  repo.git(['add', 'tests/rules']);
+  repo.git(['commit', '-q', '-m', 'rules: export BR-015']);
+  ok(forgectl(['baseline', 'run'], top), 'baseline run');
+  const noHeld = forgectl(['task', 'start', 'T-001'], top);
+  assert.strictEqual(noHeld.status, 1, noHeld.stdout);
+  assert.match(noHeld.stdout + noHeld.stderr, /M1 has no held acceptance tests/);
+  const author = path.join(repo.root, 'author');
+  repo.git(['worktree', 'add', '--detach', '-q', author, 'HEAD']);
+  fs.writeFileSync(path.join(author, 'tests', 'vat.check.js'), product.TESTS);
+  assert.match(ok(forgectl(['task', 'hold', 'M1', '--from', fs.realpathSync(author)], top), 'task hold').stdout, /^M1 held: 1 test files/m);
+  assert.match(ok(forgectl(['task', 'start', 'T-001'], top), 'task start').stdout, /^held tests copied and frozen: tests\/vat\.check\.js$/m);
+  assert.match(ok(forgectl(['task', 'red', 'T-001'], top), 'task red').stdout, /^failing: 2 new, 0 known/m);
+  repo.write('src/vat.js', product.CODE);
+  ok(forgectl(['task', 'green', 'T-001'], top), 'task green');
+  repo.git(['add', 'src', 'tests']);
+  repo.git(['commit', '-q', '-m', 'T-001 round per line']);
+
+  const m1 = ok(forgectl(['verify', '--milestone', 'M1'], top), 'verify --milestone M1');
+  assert.match(m1.stdout, /^RESULT: green\.$/m);
+  assert.match(m1.stdout, /^ *\d+ observe +ok$/m, 'a library has no stack to observe');
+  assert.match(m1.stdout, /^ *\d+ rules-export +ok$/m);
+  const early = forgectl(['propose', 'm1'], top);
+  assert.strictEqual(early.status, 1, early.stdout);
+  assert.match(early.stdout, /^REFUSED P05: missing document: docs\/vat-lines\/test-guide\.md \(part guide-part:M1\)$/m);
+  repo.write(`${dir}/test-guide.md`, product.GUIDE_M1);
+  repo.git(['add', dir]);
+  repo.git(['commit', '-q', '-m', 'docs: test guide M1']);
+  const open = forgectl(['propose', 'm1'], top);
+  assert.strictEqual(open.status, 1, open.stdout);
+  for (const key of ['coverage-and-faults', 'cold-start', 'review']) assert.match(open.stdout, new RegExp(`^ {2}${key}: open `, 'm'), key);
+
+  ok(forgectl(['rules', 'lint'], top), 'rules lint');
+  ok(forgectl(['signals', 'lint'], top), 'signals lint');
+  ok(forgectl(['targets'], top), 'targets');
+  const cold = ok(forgectl(['coldstart'], top), 'coldstart');
+  assert.match(cold.stdout, /^coldstart green /m);
+  assert.doesNotMatch(cold.stdout, /\bup\b/, 'a library is not started as a service');
+  assert.match(ok(forgectl(['sabotage', 'plan'], top), 'sabotage plan').stdout, /^sabotage plan M1: 2 logic faults/m);
+  repo.write(`${dir}/.forge-in/faults.json`, JSON.stringify(product.FAULTS));
+  const sabotage = ok(forgectl(['sabotage', 'run', '--from', `${dir}/.forge-in/faults.json`], top), 'sabotage run');
+  assert.match(sabotage.stdout, /^sabotage M1: control green .* 2 faults: 2 killed: PASS$/m);
+  assert.match(cleanReview(repo, top, ['--scope', 'milestone', '--milestone', 'M1']).stdout, /^decision: READY$/m);
+  ok(forgectl(['clean'], top), 'clean');
+  assert.strictEqual(treeOf(repo), '', 'the checks wrote no file into the repository');
+
+  const proposed = ok(forgectl(['propose', 'm1'], top), 'propose m1');
+  assert.match(proposed.stdout, /^PROPOSAL m1 {2}feature vat-lines {2}tier M /m);
+  assert.match(proposed.stdout, /^What it is: M1: VAT is rounded per line$/m);
+  assert.match(proposed.stdout, /^open findings: none$/m);
+  assert.ok(proposed.stdout.split(/\r?\n/).length <= 41, 'a proposal has at most 40 lines');
+  denied(hook('pre-skill-shell', skillInput(top, 'claude', 'p-model-m1', 'm1')), 'the approve skill called by the model');
+  userApproves(top, 'm1', 'p-user-m1');
+  assert.match(ok(forgectl(['status'], top), 'status after m1').stdout, /^gates: spec ok \| design ok \| plan ok \| m1 ok \| finish -$/m);
+
+  repo.write(`${dir}/plan.md`, repo.read(`${dir}/plan.md`) + product.FINISH_CARD);
+  const status = ok(forgectl(['status'], top), 'status after a finish card');
+  assert.match(status.stdout, /^phase: finish \| code: open /m, 'a card after the tasks marker does not touch the approved contract');
+  const card = ok(forgectl(['task', 'start', 'T-002'], top), 'task start of a finish card');
+  assert.match(card.stdout, /^T-002 started /m);
+  assert.match(card.stdout, /^milestone: finish$/m);
+  waitJobs(repo);
+  WALKED.add('milestone gate m1 of a tier M library and a finish card');
+});
+
+test('walk 24: steps of the full walk that wait for a later build wave', (t) => {
   const waiting = LATER.filter((item) => !has(item[1]));
   const open = LATER.filter((item) => has(item[1]) && !WALKED.has(item[0]));
   for (const item of waiting) t.diagnostic(`not built yet (${item[2]}): ${item[0]}`);

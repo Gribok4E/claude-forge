@@ -1,4 +1,5 @@
 'use strict';
+const fs = require('node:fs');
 const path = require('node:path');
 const sandbox = require('../lib/protected-sandbox');
 const protectedStore = require('../lib/protected');
@@ -28,6 +29,18 @@ function forgeries(controlRoot) {
     }
     for (const item of protectedStore.unsealed(featurePaths.dir, read)) found.push(`feature "${feature}": ledger event ${item.seq} (${item.type})`);
   }
+  const pf = require('../lib/protected-feature');
+  for (const row of pf.latest(controlRoot).values()) {
+    if (row.state !== 'armed' || !row.identity) continue;
+    let c = null;
+    try {
+      c = require('../lib/control').load(path.join(controlRoot, row.feature), { fresh: true });
+    } catch (err) {
+      c = null;
+    }
+    const field = !c || c.branch !== row.branch ? 'branch' : pf.disagrees(controlRoot, row.feature, c);
+    if (field && fs.existsSync(path.join(controlRoot, row.feature, 'ledger.jsonl'))) found.push(`feature "${row.feature}": the ledger ${field} differs from the protected record`);
+  }
   return found;
 }
 
@@ -45,7 +58,14 @@ function judge(facts) {
     return {
       status: 'fail',
       line: `sandbox: ${facts.problems[0]}${more}. A Bash call of the model can forge an approval`,
-      fix: `add this block to ${where(facts)}, merged with what the file holds, then start a new session. Forge never writes a settings file. ${sandbox.block(facts.folders)}`,
+      fix: `add this block to ${where(facts)}, merged with what the file holds, then start a new session. Forge never writes a settings file. ${sandbox.block(facts.folders, facts.personal)}`,
+    };
+  }
+  if (facts.platform !== 'win32' && facts.personalWritable === false) {
+    return {
+      status: 'fail',
+      line: `sandbox: Bash cannot write the personal folder ${facts.personal}. Forge cannot save the typed text or the doctor result in a session`,
+      fix: `add this block to ${where(facts)}, merged with what the file holds, then start a new session. Forge never writes a settings file. ${sandbox.block(facts.folders, facts.personal)}`,
     };
   }
   if (forged.length > 0) {

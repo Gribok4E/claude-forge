@@ -127,6 +127,20 @@ function acceptedTargets(ctx) {
   }
 }
 
+/** Steps of the quality profile in design.md with mode none: lines for "Weakened". */
+function qualityOff(ctx) {
+  try {
+    const quality = require('./quality');
+    const text = fs.readFileSync(path.join(ctx.feature.docsAbs, 'design.md'), 'utf8');
+    return quality.parseProfile(text).rows
+      .map((row) => ({ row, mode: quality.modeOf(row.mode) }))
+      .filter((item) => item.mode.mode === 'none')
+      .map((item) => oneLine(`quality check ${item.row.check || '?'} is off: mode none (${item.mode.reason})`));
+  } catch (err) {
+    return [];
+  }
+}
+
 /** Sources of the last cite check that could not be read: lines for "Sources not checked". */
 function sourcesNotChecked(ctx) {
   try {
@@ -146,4 +160,4 @@ function ownState(ctx, gate) {
 
 // #endregion
 
-module.exports = { optionalLib, fromProblems, changeLint, uncommitted, committedLint, optionalLints, guardedLint, uiLints, acceptedTargets, sourcesNotChecked, ownState };
+module.exports = { optionalLib, fromProblems, changeLint, uncommitted, committedLint, optionalLints, guardedLint, uiLints, acceptedTargets, qualityOff, sourcesNotChecked, ownState };

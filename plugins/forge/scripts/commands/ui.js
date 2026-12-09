@@ -262,6 +262,11 @@ function runInit(ctx, argv) {
   if (args.extract && (!extracted || !(extracted.found > 0))) {
     ctx.out.line(`ui init: no kit found to extract (looked for CSS variables, Tailwind @theme, --bs-*, MudTheme). The mode stays ${mode} with origin "seed"; confirm the token table in the brief.`);
   }
+  if (tier !== 'S' && ctx.feature.control.ui !== true && /^(M|L|flows)/.test(mode)) {
+    ctx.out.line('The spec was approved without the UI track, so the gates ui-kit and ui-flows are not in this feature.');
+    ctx.out.line('next: the user types /forge:change "add the UI track", then approves the spec again');
+    return 0;
+  }
   ctx.out.line('next: forgectl next   (guide ui, step U1 brief)');
   return 0;
 }

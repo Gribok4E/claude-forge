@@ -327,6 +327,8 @@ test('sabotage command: plan, run, usage, and the fault file', async () => {
   assert.ok(fs.existsSync(path.join(w.repo.top, rel)), 'the fault file stays for --retry after a red run');
 
   w.repo.write(rel, JSON.stringify({ faults: [BOUND, TIER, SIGN, ZERO] }));
+  await assert.rejects(command.run(w.ctx, ['run', '--from', rel]), (err) => err.exit === 1 && /^sabotage: F8 survived the last run\. .*forgectl diffcheck reason F8 <why>/.test(err.message));
+  require('../scripts/lib/diffcheck').explain(w.ctx, 'F8', 'equivalent: 0 * 1 is 0');
   assert.strictEqual(await command.run(w.ctx, ['run', '--from', rel]), 0);
   assert.strictEqual(fs.existsSync(path.join(w.repo.top, rel)), false, 'the fault file is deleted after a pass');
   w.ctx.out.finish();
@@ -397,4 +399,22 @@ test('sabotage: the prepare command of the ts recipe follows the lock file; no l
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('sabotage: an equivalent survived fault is accepted with diffcheck reason: shown as weakened, the retry round passes without a new test', async () => {
+  const w = world();
+  const diffcheck = require('../scripts/lib/diffcheck');
+  const first = await sabotage.run(w.ctx, { faults: [BOUND, ZERO, SYNTAX, HANG], minTimeoutMs: 1500 });
+  assert.deepStrictEqual(first.faults.map((f) => [f.id, f.verdict]), [['F1', 'killed'], ['F2', 'survived'], ['F3', 'invalid'], ['F4', 'killed-timeout']]);
+  const open = diffcheck.weakenedOpen(w.ctx).filter((item) => item.kind === 'fault-survived');
+  assert.deepStrictEqual(open.map((item) => [item.key, item.file, item.reason]), [['F2', 'src/audit.js:3', '']]);
+  await rejects(sabotage.run(w.ctx, { faults: [BOUND, ZERO, TIER, SIGN] }), 'ESURVIVOR', /^sabotage: F2 survived the last run\./);
+  assert.throws(() => diffcheck.explain(w.ctx, 'F1', 'killed, not survived'), { code: 'EKEY' });
+  diffcheck.explain(w.ctx, 'F2', 'equivalent: no amount is exactly 0 here');
+  assert.strictEqual(store.lastEvent(w.ctx, 'weakened.explained').data.key, 'fault:M1:F2');
+  assert.deepStrictEqual(diffcheck.weakenedOpen(w.ctx).filter((item) => item.kind === 'fault-survived').map((item) => item.reason), ['equivalent: no amount is exactly 0 here']);
+  const again = await sabotage.run(w.ctx, { faults: [BOUND, ZERO, SYNTAX, TIER], retry: true, minTimeoutMs: 1500 });
+  assert.deepStrictEqual(again.faults.map((f) => [f.id, f.verdict]), [['F1', 'killed'], ['F2', 'survived'], ['F4', 'killed-timeout'], ['F5', 'killed']]);
+  assert.strictEqual(again.ok, true);
+  assert.strictEqual(store.lastEvent(w.ctx, 'sabotage.run').data.ok, true);
 });

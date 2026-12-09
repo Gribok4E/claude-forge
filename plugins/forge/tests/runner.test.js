@@ -229,3 +229,17 @@ test('runner: ignoreResults adds one anchored line per results glob, once', () =
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('runner: with a contract, the start folder of each "results" glob exists before the line runs', async () => {
+  const cwd = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'forge-runner-'));
+  try {
+    const contract = { verify: { results: ['test-results/junit/*.xml junit', '*.trx trx', '../out/*.xml junit'] } };
+    const script = "require('node:fs').writeFileSync('test-results/junit/a.xml', '<testsuites/>')";
+    const r = await runner.runLine([process.execPath, '-e', script], { cwd, contract });
+    assert.strictEqual(r.exit, 0);
+    assert.ok(fs.existsSync(path.join(cwd, 'test-results', 'junit', 'a.xml')));
+    assert.strictEqual(runner.collectResults(contract, { cwd, sinceMs: r.startedMs }).length, 1);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});

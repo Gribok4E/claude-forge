@@ -84,6 +84,7 @@ test('baseline: judge: zero tests is red; a mutating command is red; a failed co
   assert.deepStrictEqual([baseline.judge({ runs: [none, none], exits: [0, 0] }).status, baseline.judge({ runs: [none, none], exits: [0, 0] }).reason], ['red', 'no tests ran']);
   assert.deepStrictEqual(baseline.judge({ runs: [], exits: [0] }).reason, 'no tests ran');
   assert.deepStrictEqual(baseline.judge({ runs: [RUN, none], exits: [0, 0] }).reason, 'no tests ran', 'one empty run is enough');
+  assert.deepStrictEqual(baseline.judge({ runs: [none, none], exits: [7, 7] }).reason, 'the command crashed (exit 7) and no tests ran');
   const mutating = baseline.judge({ runs: [RUN, RUN], exits: [0, 0], mutates: ['src/b.cs', 'src/a.cs'] });
   assert.deepStrictEqual([mutating.status, mutating.reason, mutating.mutates], ['red', 'command changes tracked files: use its check form', ['src/a.cs', 'src/b.cs']]);
   const green = result([['OrderTests', 'Adds', 'passed']]);

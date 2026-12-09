@@ -134,3 +134,10 @@ test('ui-lint: the seed kit passes the kit rules', () => {
     f.cleanup();
   }
 });
+
+test('L21: kit/looks/axes.json, written by forgectl ui init, belongs in the UI folder; another file in looks does not', () => {
+  const L21 = require('../scripts/lib/ui-lint').CHECKS.L21;
+  const hits = L21({ all: ['kit/looks/axes.json', 'kit/looks/notes.json', 'kit/looks/calm.tokens.json'] });
+  assert.strictEqual(hits.length, 1);
+  assert.ok(JSON.stringify(hits[0]).includes('kit/looks/notes.json'));
+});

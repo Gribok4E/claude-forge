@@ -292,3 +292,11 @@ test('limits: task.started resets the failed runs, and a refused check is no fai
   assert.strictEqual(fold(committed).tasks['T-001'].state, 'done');
   assert.deepStrictEqual(run(committed, liveM()).limits, [], 'a committed task is no stop');
 });
+
+test('an adopted done feature with no final evidence on this machine: next is verify --final, not pr', () => {
+  const adopted = finished().filter((event) => !(event.type === 'verify.recorded' && event.data.scope === 'final'));
+  adopted[0] = armed({ extra: { adopted: true } });
+  const out = run(adopted, liveM());
+  assert.deepStrictEqual([out.phase, out.evidence, out.next], ['done', 'none', { who: 'claude', cmd: 'no final evidence on this machine: forgectl verify --final' }]);
+  assert.deepStrictEqual(run(finished().filter((event) => !(event.type === 'verify.recorded' && event.data.scope === 'final')), liveM()).next, AFTER_FINISH);
+});

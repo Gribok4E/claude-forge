@@ -34,7 +34,7 @@ function judge(facts) {
     return {
       status: 'fail',
       line: `self-approval is on, but another "forgectl" is in PATH: ${facts.foreign}. No forgectl call is approved by forge`,
-      fix: 'remove that program from PATH, or set "selfApprove" to false in config.json of the personal folder',
+      fix: 'remove that program from PATH, or set "selfApprove" to false in approved/config.json of the personal folder',
     };
   }
   return { status: 'ok', line: 'self-approval is on: a plain forgectl call runs with no prompt', fix: '' };

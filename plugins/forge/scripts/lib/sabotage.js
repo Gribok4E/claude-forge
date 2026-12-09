@@ -600,6 +600,29 @@ async function attackBlock(dir, faults, info, opts) {
 
 // #region Run
 
+/** The key of the reason for a survived fault: fault:<milestone>:<fault id>. */
+function faultKey(label, id) {
+  return `fault:${label}:${id}`;
+}
+
+/**
+ * The survived faults of the last run of the open milestone: [{ id, file, kind, why, reason }]. reason is '' until diffcheck reason stored one.
+ * @remarks A survivor with a reason is an equivalent fault that the user sees under "Weakened". It does not need a new test.
+ */
+function survivors(ctx) {
+  const label = milestoneLabel(ctx);
+  const last = label ? readJsonOrNull(evidenceFile(ctx, label)) : null;
+  if (!last || !Array.isArray(last.faults)) return [];
+  const why = new Map();
+  for (const event of store.events(ctx, { type: 'weakened.explained' })) if (event.data) why.set(event.data.key, event.data.text);
+  return last.faults.filter((f) => f.verdict === 'survived')
+    .map((f) => ({ id: f.id, file: f.at || f.file, kind: f.kind, why: f.why || '', reason: why.get(faultKey(label, f.id)) || '', key: faultKey(label, f.id) }));
+}
+
+function reasonedIds(ctx) {
+  return new Set(survivors(ctx).filter((f) => f.reason !== '').map((f) => f.id));
+}
+
 function tally(faults) {
   const n = (verdict) => faults.filter((f) => f.verdict === verdict).length;
   return { killed: n('killed'), killedTimeout: n('killed-timeout'), survived: n('survived'), invalid: n('invalid') };
@@ -608,8 +631,10 @@ function tally(faults) {
 function retrySet(ctx, label, faults) {
   const last = readJsonOrNull(evidenceFile(ctx, label));
   if (!last || !Array.isArray(last.faults)) throw fail('ERETRY', 'sabotage: --retry needs an earlier run of this milestone. Run without --retry.');
-  const open = last.faults.filter((f) => f.verdict === 'survived' || f.verdict === 'invalid');
-  const kept = last.faults.filter((f) => f.verdict === 'killed' || f.verdict === 'killed-timeout');
+  const reasoned = reasonedIds(ctx);
+  const accepted = (f) => f.verdict === 'survived' && reasoned.has(f.id);
+  const open = last.faults.filter((f) => (f.verdict === 'survived' || f.verdict === 'invalid') && !accepted(f));
+  const kept = last.faults.filter((f) => f.verdict === 'killed' || f.verdict === 'killed-timeout' || accepted(f));
   const keptIds = new Set(kept.map((f) => f.id));
   const invalidIds = new Set(last.faults.filter((f) => f.verdict === 'invalid').map((f) => f.id));
   const todo = faults.filter((f) => !keptIds.has(f.id) && !invalidIds.has(f.id));
@@ -650,6 +675,10 @@ async function run(ctx, options) {
   let kept = [];
   let needed = p.logic + p.guards.length;
   let planned = needed;
+  const unreasoned = survivors(ctx).filter((f) => f.reason === '').map((f) => f.id);
+  if (!opts.retry && unreasoned.length > 0) {
+    throw fail('ESURVIVOR', `sabotage: ${unreasoned.join(', ')} survived the last run. Add a test and run with --retry, or for an equivalent fault: forgectl diffcheck reason ${unreasoned[0]} <why>, then --retry. No run.`);
+  }
   if (opts.retry) {
     const set = retrySet(ctx, label, faults);
     ({ kept, needed, planned } = set);
@@ -679,11 +708,13 @@ async function run(ctx, options) {
 
   const all = kept.concat(done.value.faults);
   const t = tally(all);
+  const reasoned = reasonedIds(ctx);
+  const accepted = all.filter((f) => f.verdict === 'survived' && reasoned.has(f.id)).length;
   const result = {
     milestone: label, control: done.value.control, faults: all, mainUntouched: done.mainUntouched, worktreeRemoved: done.removed,
     planned, retry: Boolean(opts.retry), ok: false,
   };
-  result.ok = result.control.state === 'green' && done.mainUntouched && t.survived === 0 && t.killed + t.killedTimeout >= planned
+  result.ok = result.control.state === 'green' && done.mainUntouched && t.survived === accepted && t.killed + t.killedTimeout + accepted >= planned
     && all.every((f) => f.restored !== false);
   if (!done.mainUntouched) {
     ctx.append('sabotage.run', { milestone: label, tree: ctx.live.tree(), ok: false, control: result.control.state, planned, ...tally([]), mainUntouched: false, guards: [], retry: result.retry, file: null });
@@ -761,6 +792,6 @@ function mdSection(ctx) {
 
 module.exports = {
   plan, planLines, validate, run, resultLines, mdSection, balance,
-  withWorktree, runSuite, suiteInfo, recipe, prepareCommand, qualityRules, matcher, runEnv, evidenceFile,
+  withWorktree, runSuite, suiteInfo, recipe, prepareCommand, qualityRules, matcher, runEnv, evidenceFile, milestoneLabel, survivors, faultKey,
   KINDS, GUARD_KINDS, MAX_ATTACK,
 };

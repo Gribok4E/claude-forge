@@ -155,3 +155,28 @@ test('ui-probe: a real browser finds seeded overflow, console error, wrong state
   const shot = await probe.shoot(null, { cell: 'SC-001', width: 375, height: 300 }, path.join(dir, 'real.png'), { uiDir, browser });
   assert.ok(shot.ok && shot.bytes > 500);
 });
+
+test('openSession.open: a page that does not load in time is a normal rejection, never an unhandled one', async () => {
+  const { openSession } = require('../scripts/lib/ui-probe');
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  const cdp = {
+    on() {},
+    waitFor: (method) => new Promise((resolve, reject) => setTimeout(() => reject(new Error(`no ${method} in 10000 ms`)), 5)),
+    send: (method) => {
+      if (method === 'Target.createTarget') return Promise.resolve({ targetId: 't1' });
+      if (method === 'Target.attachToTarget') return Promise.resolve({ sessionId: 's1' });
+      if (method === 'Page.navigate') return new Promise((resolve) => setTimeout(() => resolve({}), 60));
+      return Promise.resolve({});
+    },
+  };
+  try {
+    const session = await openSession(cdp);
+    await assert.rejects(session.open('http://127.0.0.1:1/_cells/SC-001'), /no Page\.loadEventFired/);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepStrictEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});

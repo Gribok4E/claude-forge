@@ -158,6 +158,9 @@ test('lessons: decisions of the user are kept in the protected personal folder',
   protectedStore.recordLesson(root, { sub: 'accept', ids: ['14'], session: 's', t: 'x' });
   fs.appendFileSync(path.join(root, 'approved', 'lessons.jsonl'), '{"v":1,"sub":"accept"}\n');
   assert.deepStrictEqual(protectedStore.lessonDecisions(root).map((row) => [row.sub, row.ids]), [['accept', ['14']]]);
+  protectedStore.recordLesson(root, [{ sub: 'saved', ids: ['L-aaaaaa'] }, { sub: 'leveled', ids: ['L-aaaaaa'], level: 'block' }]);
+  protectedStore.recordLesson(root, []);
+  assert.deepStrictEqual(protectedStore.lessonDecisions(root).map((row) => [row.v, row.sub, row.level || null]), [[1, 'accept', null], [1, 'saved', null], [1, 'leveled', 'block']]);
 });
 
 test('registry.json is not trusted: a row set to "done", a removed row or a removed file keeps the code locked', () => {

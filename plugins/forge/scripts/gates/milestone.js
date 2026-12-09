@@ -244,7 +244,15 @@ function weakenedLines(ctx, n, record) {
   if (skipped.length > 0) out.push(`verify steps that did not run: ${skipped.join(', ')}`);
   const reworks = st.reworks[String(n)] || 0;
   if (reworks > 0) out.push(`rework rounds of M${n}: ${reworks}`);
-  return out.concat(parts.acceptedTargets(ctx));
+  const sabotage = parts.optionalLib(ctx, 'sabotage');
+  let faults = [];
+  try {
+    faults = sabotage && typeof sabotage.survivors === 'function' ? sabotage.survivors(ctx) : [];
+  } catch (err) {
+    faults = [];
+  }
+  for (const f of faults) out.push(`planted fault ${f.id} survived in ${f.file || '-'}: ${f.reason ? cut(f.reason, 90) : 'no reason yet (forgectl diffcheck reason ' + f.id + ' <why>)'}`);
+  return out.concat(parts.qualityOff(ctx), parts.acceptedTargets(ctx));
 }
 
 function noRedProof(ctx, n) {
@@ -274,10 +282,13 @@ function notVerifiedLines(ctx) {
 
 // #endregion
 
-/** Gate "m<N>": one milestone. It needs a green verify record for the current code tree, the done-list proofs and a test guide. */
+/**
+ * Gate "m<N>": one milestone. It needs a green verify record for the current code tree, the done-list proofs and a test guide.
+ * <remarks>The approval hashes only the part "## M<N>" of test-guide.md: a later part or "## Final" does not undo it.</remarks>
+ */
 module.exports = {
   documents(ctx) {
-    return [{ path: guideRel(ctx) }].concat(httpFiles(ctx).map((name) => ({ path: `${ctx.feature.docsRel}/http/${name}` })));
+    return [{ path: guideRel(ctx), key: `${guideRel(ctx)}#guide-part:M${numberOf(ctx)}` }].concat(httpFiles(ctx).map((name) => ({ path: `${ctx.feature.docsRel}/http/${name}` })));
   },
 
   lints(ctx) {

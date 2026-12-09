@@ -48,7 +48,7 @@ function resolveEntry(entry, base) {
 
 /** Merge as Claude Code does: a later file wins for a value, the lists of all files are joined. */
 function merge(found) {
-  const out = { enabled: undefined, failIfUnavailable: undefined, allowUnsandboxedCommands: undefined, denyWrite: [], broken: [] };
+  const out = { enabled: undefined, failIfUnavailable: undefined, allowUnsandboxedCommands: undefined, denyWrite: [], allowWrite: [], broken: [] };
   for (const item of found) {
     if (item.broken) out.broken.push(item.label);
     const box = item.data && item.data.sandbox !== null && typeof item.data.sandbox === 'object' ? item.data.sandbox : null;
@@ -56,8 +56,10 @@ function merge(found) {
     for (const key of ['enabled', 'failIfUnavailable', 'allowUnsandboxedCommands']) {
       if (box[key] !== undefined) out[key] = box[key];
     }
-    const list = box.filesystem && Array.isArray(box.filesystem.denyWrite) ? box.filesystem.denyWrite : [];
-    for (const entry of list) if (typeof entry === 'string' && entry !== '') out.denyWrite.push(resolveEntry(entry, item.base));
+    for (const key of ['denyWrite', 'allowWrite']) {
+      const list = box.filesystem && Array.isArray(box.filesystem[key]) ? box.filesystem[key] : [];
+      for (const entry of list) if (typeof entry === 'string' && entry !== '') out[key].push(resolveEntry(entry, item.base));
+    }
   }
   return out;
 }
@@ -70,9 +72,25 @@ function protectedFolders(repo, personal) {
   return list;
 }
 
-/** The settings block to add, as one JSON text. */
-function block(folders) {
-  return JSON.stringify({ sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, filesystem: { denyWrite: folders } } }, null, 2);
+/** The settings block to add, as one JSON text. With personal, Bash may write the personal folder (drafts, doctor cache) but not its approved folder. */
+function block(folders, personal) {
+  const filesystem = personal ? { allowWrite: [personal], denyWrite: folders } : { denyWrite: folders };
+  return JSON.stringify({ sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, filesystem } }, null, 2);
+}
+
+/** The folders a sandboxed Bash call may write without an allowWrite entry: the checkout and the temp folders. */
+function defaultWritable(top) {
+  return [top, os.tmpdir()].filter(Boolean);
+}
+
+/**
+ * True when a sandboxed Bash call can write the personal folder under the merged rules.
+ * <remarks>A denyWrite entry wins over an allowWrite entry, as in Claude Code.</remarks>
+ */
+function personalWritable(merged, personal, top) {
+  if (merged.enabled !== true) return true;
+  if (merged.denyWrite.some((entry) => paths.isInside(personal, entry))) return false;
+  return defaultWritable(top).concat(merged.allowWrite).some((entry) => paths.isInside(personal, entry));
 }
 
 /** What is missing: a list of short texts; empty when the sandbox protects every folder. */
@@ -93,9 +111,13 @@ function state(options) {
   const env = opts.env || process.env;
   const configDir = configDirOf(env);
   const top = opts.repo ? opts.repo.top : null;
-  const folders = protectedFolders(opts.repo || null, opts.personal || paths.personalRoot(env));
+  const personal = opts.personal || paths.personalRoot(env);
+  const folders = protectedFolders(opts.repo || null, personal);
   const merged = merge(sources(configDir, top));
-  return { platform: opts.platform || process.platform, folders, merged, problems: problems(merged, folders), configDir, top };
+  return {
+    platform: opts.platform || process.platform, folders, personal, merged, problems: problems(merged, folders), configDir, top,
+    personalWritable: personalWritable(merged, personal, top),
+  };
 }
 
 /** True when Bash cannot write the protected folders: the sandbox block is in place and not on Windows. */
@@ -128,4 +150,4 @@ function weakenedItem(ctx) {
   return weakenedLine(ctx) === null ? null : ITEM;
 }
 
-module.exports = { configDirOf, sources, merge, protectedFolders, block, problems, state, isProtected, weakenedLine, weakenedItem, withStatusLine, WEAKENED, ITEM };
+module.exports = { configDirOf, sources, merge, protectedFolders, block, problems, personalWritable, state, isProtected, weakenedLine, weakenedItem, withStatusLine, WEAKENED, ITEM };

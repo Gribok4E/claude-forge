@@ -407,3 +407,32 @@ test('through the CLI: entry <skill> --stdin gives the text to the module and ex
   assert.strictEqual(stop.stdout.split('\n')[0], 'forge: STOP - no forge feature on this branch');
   assert.ok(!/^forge: ok/m.test(stop.stdout), stop.stdout);
 });
+
+test('start: when the draft cannot be saved, it does not say that the idea is saved', () => {
+  const repo = newRepo();
+  const home = envFor(repo).FORGE_HOME;
+  fs.mkdirSync(path.join(home, 'cache'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'cache', 'drafts'), 'a file where the drafts folder must be');
+  try {
+    const r = call('start', repo, 'add the export of invoices as CSV');
+    assert.strictEqual(r.code, 0);
+    assert.ok(r.lines.some((line) => line.startsWith('forge: the typed text was not saved for the next command')), r.lines.join('\n'));
+    assert.ok(!r.lines.some((line) => line.includes('The idea is saved')));
+    assert.strictEqual(r.lines[r.lines.length - 1], 'First step: run `forgectl guide intake`. The idea is not saved: take it from the message of the user.');
+  } finally {
+    fs.rmSync(path.join(home, 'cache', 'drafts'), { force: true });
+  }
+});
+
+test('a saved hooks-alive failure does not stop /forge:start while a hook ran in the last 60 s; other failures still stop it', () => {
+  const repo = newRepo();
+  const { ctx } = open(repo);
+  saveDoctor(ctx, [{ name: 'hooks-alive', status: 'fail', line: 'no hook has ever run in this repository' }]);
+  assert.deepStrictEqual(call('start', repo, 'idea').lines[0], 'forge: STOP - the machine check failed: no hook has ever run in this repository');
+  touchAlive(repo);
+  const r = call('start', repo, 'idea');
+  assert.strictEqual(r.code, 0);
+  assert.strictEqual(r.lines[1], 'Machine: ok (last doctor run)');
+  saveDoctor(ctx, [{ name: 'hooks-alive', status: 'fail', line: 'no hook has ever run in this repository' }, { name: 'node', status: 'fail', line: 'node 16 is too old' }]);
+  assert.deepStrictEqual(call('start', repo, 'idea').lines[0], 'forge: STOP - the machine check failed: node 16 is too old');
+});

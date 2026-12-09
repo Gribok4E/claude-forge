@@ -293,7 +293,7 @@ test('sandbox FAIL: the settings block is printed in full and parses as JSON; --
     const only = await call(['--sandbox-block']);
     assert.strictEqual(only.code, 0);
     const parsed = JSON.parse(only.out);
-    assert.deepStrictEqual(parsed.sandbox, { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, filesystem: { denyWrite: folders } });
+    assert.deepStrictEqual(parsed.sandbox, { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, filesystem: { allowWrite: [ctx.personal], denyWrite: folders } });
     const json = JSON.parse((await call(['--json'])).out);
     assert.match(json[0].fix, /forgectl doctor --sandbox-block/);
   } finally {

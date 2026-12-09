@@ -58,11 +58,11 @@ function markerBreak(command) {
 }
 
 /** Run the typed action here, outside the sandbox, and write its result ticket into the protected folder. */
-async function act(h, input, parsed, name, cwd) {
+async function act(h, input, parsed, cwd) {
   const typed = require('../typed');
   const session = text(input.session_id);
   if (session === '' || session !== parsed.argv[2] || typed.parse(parsed.argv).refusal) return;
-  const ticket = { session_id: session, prompt_id: text(input.prompt_id), command_name: name };
+  const ticket = { session_id: session, prompt_id: text(input.prompt_id), command_name: 'forge:' + parsed.argv[0] };
   const env = Object.assign({}, process.env, { CLAUDE_CODE_SESSION_ID: session });
   const write = process.stdout.write;
   process.stdout.write = () => true;
@@ -87,8 +87,9 @@ async function run(h) {
   if (!parsed.isTyped) return h.out.pass();
   const name = nameOf(input, parsed.argv);
   if (input.invoked_by !== 'user') return h.out.deny(messages['K-NOTUSER'](name));
+  if (text(input.command_name).replace(/^\/+/, '') !== 'forge:' + parsed.argv[0]) return h.out.deny(messages['K-NOTUSER']('forge:' + parsed.argv[0]));
   if (parsed.bad) return h.out.deny(messages['K-ARGS'](name));
-  await act(h, input, parsed, name, cwd);
+  await act(h, input, parsed, cwd);
   return h.out.pass();
 }
 

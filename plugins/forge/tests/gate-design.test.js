@@ -309,3 +309,10 @@ test('rules by example: a spec that is green in the rules lint of gate spec is g
   assert.match(inDesign.lines.join('\n'), /AB-001.*unknown category "nonsense"/);
   assert.strictEqual(inSpec.filter((line) => /AB-001.*unknown category "nonsense"/.test(line)).length, 1, inSpec.join('\n'));
 });
+
+test('gate design: a quality profile step with mode none is listed under Weakened at the design gate', () => {
+  const w = world();
+  w.edit('design', 'n/a: the profile of the repo stays', PROFILE_HEAD + '| lint | eslint | npx eslint . | - | repo | none (D-012 no linter yet) | - |\n' + SECRETS_ROW + '\n| format | prettier | npx prettier --check . | - | repo | none (D-013) | - |');
+  assert.deepStrictEqual(gate.summary(w.ctx).weakened, ['quality check lint is off: mode none (D-012 no linter yet)', 'quality check format is off: mode none (D-013)']);
+  assert.deepStrictEqual(require('../scripts/lib/gateparts').qualityOff(w.ctx), gate.summary(w.ctx).weakened);
+});

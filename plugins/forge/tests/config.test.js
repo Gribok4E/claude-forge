@@ -37,10 +37,12 @@ test('a typed command sets selfApprove and roles', () => {
     const ctx = ctxOf(origin);
     config.set(ctx, 'selfApprove', true);
     config.set(ctx, 'roles.reviewer', 'my-reviewer');
-    assert.deepStrictEqual(JSON.parse(fs.readFileSync(fileOf(ctx), 'utf8')), { v: 1, selfApprove: true, roles: { reviewer: 'my-reviewer' } });
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(fileOf(ctx), 'utf8')), { v: 1, roles: { reviewer: 'my-reviewer' } });
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(ctx.personal, 'approved', 'config.json'), 'utf8')), { v: 1, selfApprove: true });
     assert.strictEqual(config.get(ctx, 'roles.reviewer'), 'my-reviewer');
     assert.strictEqual(ctx.config.selfApprove, true);
-    assert.deepStrictEqual(fs.readdirSync(ctx.personal).sort(), ['config.json', 'locks']);
+    assert.strictEqual(config.load(ctx.personal).selfApprove, true);
+    assert.deepStrictEqual(fs.readdirSync(ctx.personal).sort(), ['approved', 'config.json', 'locks']);
     assert.deepStrictEqual(fs.readdirSync(path.join(ctx.personal, 'locks')), []);
   }
 });
@@ -79,7 +81,7 @@ test('a broken file gives the defaults and an error text; set does not overwrite
   assert.deepStrictEqual(config.load(ctx.personal), DEFAULTS);
   const info = config.loadInfo(ctx.personal);
   assert.match(info.error, /config\.json cannot be parsed/);
-  assert.throws(() => config.set(ctx, 'selfApprove', true), { code: 'EDAMAGED' });
+  assert.throws(() => config.set(ctx, 'roles.reviewer', 'x'), { code: 'EDAMAGED' });
   assert.strictEqual(fs.readFileSync(fileOf(ctx), 'utf8'), '{ "selfApprove": true, ');
   fs.writeFileSync(fileOf(ctx), '[1]');
   assert.ok(config.loadInfo(ctx.personal).error);
@@ -127,4 +129,16 @@ test('wrong types of the new keys in the file fall back to the defaults', () => 
   fs.writeFileSync(fileOf(ctx), JSON.stringify({ v: 1, jit: 'on', maxParallel: 99, models: 'big', personalChecks: ['ok-name', 7] }));
   const loaded = config.load(ctx.personal);
   assert.deepStrictEqual([loaded.jit, loaded.maxParallel, loaded.models, loaded.personalChecks], [false, 4, {}, ['ok-name']]);
+});
+
+test('selfApprove in config.json of the personal folder is ignored: only the protected folder counts', () => {
+  const ctx = ctxOf('cli');
+  fs.mkdirSync(ctx.personal, { recursive: true });
+  fs.writeFileSync(fileOf(ctx), JSON.stringify({ v: 1, selfApprove: true }));
+  assert.strictEqual(config.load(ctx.personal).selfApprove, false);
+  fs.mkdirSync(path.join(ctx.personal, 'approved'), { recursive: true });
+  fs.writeFileSync(path.join(ctx.personal, 'approved', 'config.json'), JSON.stringify({ v: 1, selfApprove: 'true' }));
+  assert.strictEqual(config.load(ctx.personal).selfApprove, false);
+  fs.writeFileSync(path.join(ctx.personal, 'approved', 'config.json'), JSON.stringify({ v: 1, selfApprove: true }));
+  assert.strictEqual(config.load(ctx.personal).selfApprove, true);
 });

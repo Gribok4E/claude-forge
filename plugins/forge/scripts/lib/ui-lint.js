@@ -67,7 +67,7 @@ const MOCK_LINE = /^window\.__forgeMock = window\.__forgeMock \|\| \{\}; window\
 const EFFECT_WORDS = /\b(creates?|saves?|saved|deletes?|deleted|updates?|updated|sends?|sent|stores?|stored|removes?|removed|adds?|added|changes?|changed|imports?|approves?|approved|rejects?|cancels?|cancelled)\b/i;
 const UI_WORDS = /\b(screen|page|button|click|form|dialog|menu|field|list|table|shows?|sees?|displays?|e-?mail|print|pdf|export|download)\b/i;
 const SURFACE_KINDS = { web: ['screen', 'system'], email: ['email'], print: ['print'], export: ['export'] };
-const KNOWN_FILES = /^(brief\.md|formats\.json|map\.json|screens\.md|flows\.md|copy\.json|cells\.json|deviations\.json|kit\/(kit\.json|requests\.json|tokens\.css|kit\.css|index\.html))$/;
+const KNOWN_FILES = /^(brief\.md|formats\.json|map\.json|screens\.md|flows\.md|copy\.json|cells\.json|deviations\.json|kit\/(kit\.json|requests\.json|tokens\.css|kit\.css|index\.html|looks\/axes\.json))$/;
 const KNOWN_DIRS = /^(screens|emails|print|system)\/SC-\d{3}[a-z0-9-]*\.(html|txt)$|^mock\/[a-z0-9-]+\.js$|^kit\/(tokens|looks)\/[a-z0-9-]+\.tokens\.json$|^kit\/(components|additions)\/[a-z0-9-]+\.(css|html)$|^kit\/(patterns|templates)\/[a-z0-9-]+\.html$|^kit\/icons\/[a-z0-9-]+\.svg$|^kit\/fonts\/|^kit\/runtime\/(shell\.js|shell\.css|pin\.js|render\.js|data\.js)$|^handoff\/(e2e|authz|kit-needs|trace)\.md$|^handoff\/seed\.json$|^review\//;
 
 function words(value) {

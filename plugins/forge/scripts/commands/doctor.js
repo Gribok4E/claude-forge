@@ -135,7 +135,8 @@ function repair(ctx) {
 
 function sandboxBlock(ctx) {
   const sandbox = require('../lib/protected-sandbox');
-  return sandbox.block(sandbox.state({ env: ctx.env || process.env, repo: ctx.repo, personal: ctx.personal }).folders);
+  const facts = sandbox.state({ env: ctx.env || process.env, repo: ctx.repo, personal: ctx.personal });
+  return sandbox.block(facts.folders, facts.personal);
 }
 
 /** A sandbox FAIL keeps its JSON block out of the cut fix text: { fix, block }. The block is printed in full, never cut. */

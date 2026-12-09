@@ -103,9 +103,8 @@ function addWorktree(ctx, dir, baseSha) {
   if (fs.existsSync(dir)) dropWorktree(ctx, dir, 'baseline leftover');
   created.add(ctx, { kind: 'worktree', path: dir, scope: 'run', meta: { purpose: 'baseline' } });
   fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
-  const add = gitlib.git(ctx.repo.top, ['worktree', 'add', '--detach', dir, baseSha], { timeoutMs: 300000 });
-  if (add.code !== 0) throw fail('EWORKTREE', `git worktree add failed: ${oneLine(add.stderr).slice(0, 300)}`);
-  gitlib.git(ctx.repo.top, ['worktree', 'lock', '--reason', 'forge baseline run', dir]);
+  const add = require('./cleanroom').cloneAt(ctx.repo.top, dir, baseSha);
+  if (add.code !== 0) throw fail('EWORKTREE', `git clone failed: ${oneLine(add.stderr).slice(0, 300)}`);
 }
 
 // #endregion
@@ -209,6 +208,7 @@ async function runCommands(worktree, plan, state, log, tag) {
   const cwd = insideOf(worktree, plan.cwd || '.');
   if (!cwd) throw fail('ECWD', 'the cwd key points outside the repo');
   const isResult = diff.anyGlob(state.globs);
+  require('./runner').makeResultFolders({ results: plan.results }, cwd);
   let ms = 0;
   for (const line of plan.commands) {
     const parsed = plandoc.tokenize(line);

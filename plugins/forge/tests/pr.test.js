@@ -157,6 +157,13 @@ test('pr: refuses when the code changed after the final verify', async (t) => {
   assert.strictEqual(fs.existsSync(prFile(ctx)), false);
 });
 
+test('pr: an approved finish without final evidence on this machine (an adopted feature) asks for verify --final', async (t) => {
+  const { repo, ctx } = setup(t, { approve: false });
+  approveFixture(ctxFor(repo), 'finish', []);
+  ctx.reload();
+  assert.deepStrictEqual(await exitOf(ctx), { code: 1, message: 'pr: no final evidence on this machine. Run forgectl verify --final.' });
+});
+
 test('pr: refuses for files that are not committed, but not for files that were dirty at intake', async (t) => {
   const { repo, ctx } = setup(t, { dirty: ['my notes.txt'] });
   assert.strictEqual((await exitOf(ctx)).code, 0);

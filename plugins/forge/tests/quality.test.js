@@ -193,6 +193,9 @@ test('quality: the recipe name of a feature record', () => {
   assert.strictEqual(name({ stack: ['typescript', 'node', 'docker'] }), 'ts-node-react');
   assert.strictEqual(name({ stack: ['dotnet', 'typescript'] }), 'dotnet-sqlserver', 'the first tag that a recipe lists decides');
   assert.strictEqual(name({ stack: ['python', 'docker'] }), 'generic');
+  assert.strictEqual(name({ stack: ['javascript'] }), 'generic', 'plain JS without package.json or TypeScript gets no TypeScript canary');
+  assert.strictEqual(name({ stack: ['javascript', 'node'] }), 'ts-node-react');
+  assert.strictEqual(name({ stack: ['javascript', 'typescript'] }), 'ts-node-react');
   assert.strictEqual(name({ stack: [] }), 'generic');
   assert.strictEqual(name({ recipe: '../rules', stack: 7 }), 'generic');
   assert.strictEqual(quality.recipeName(null, ROOT), 'generic');

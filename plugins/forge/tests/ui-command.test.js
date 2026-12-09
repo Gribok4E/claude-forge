@@ -447,3 +447,18 @@ test('ui-command: page with the real page and server modules', async (t) => {
   assert.deepStrictEqual((await run(w, ['page', '--stop'])).lines, ['ui page: the review server is already stopped']);
   return undefined;
 });
+
+test('ui-command: init after a spec approval without the UI track says that /forge:change is needed', async (t) => {
+  const w = world(t);
+  packet.setUi(w.ctx, { mode: null });
+  w.ctx.uiDeps['ui-init'] = INIT;
+  store.append(w.ctx, 'gate.approved', { gate: 'spec', hashes: w.ctx.feature.control.gates.spec.approved.hashes, tree: null, ui: false });
+  w.ctx.reload();
+  assert.strictEqual(w.ctx.feature.control.ui, false);
+  const done = await run(w, ['init']);
+  assert.strictEqual(done.code, 0);
+  assert.deepStrictEqual(done.lines.slice(-2), [
+    'The spec was approved without the UI track, so the gates ui-kit and ui-flows are not in this feature.',
+    'next: the user types /forge:change "add the UI track", then approves the spec again',
+  ]);
+});

@@ -52,7 +52,9 @@ test('no settings: fail with every problem, and the fix prints the exact block w
   assert.strictEqual(r.status, 'fail');
   assert.strictEqual(r.line, 'sandbox: the sandbox is off (and 4 more). A Bash call of the model can forge an approval');
   assert.ok(r.fix.includes(path.join(w.repo.top, '.claude', 'settings.local.json') + ' (this project) or ' + path.join(w.configDir, 'settings.json') + ' (every project)'));
-  assert.ok(r.fix.endsWith(JSON.stringify(FULL(w.folders), null, 2)));
+  const printed = FULL(w.folders);
+  printed.sandbox.filesystem = { allowWrite: [w.personal], denyWrite: w.folders };
+  assert.ok(r.fix.endsWith(JSON.stringify(printed, null, 2)));
   assert.ok(r.fix.includes('Forge never writes a settings file'));
   assert.strictEqual(sandbox.weakenedLine(w.ctx()), 'Weakened: sandbox off, approvals are not protected against a model');
 });
@@ -119,4 +121,39 @@ test('doctor reports a typed-only ledger line without a seal as a forgery sign',
   assert.strictEqual(r.status, 'warn');
   assert.strictEqual(r.line, `feature "feat": ledger event ${seq} (gate.approved) has no seal in the protected store: a forged line or a line of an older forge`);
   assert.match(r.fix, /^forge ignores it\. The user approves the gate again/);
+});
+
+test('the personal folder must stay writable for Bash: a denyWrite over it fails, the printed allowWrite entry makes it ok', () => {
+  const w = world();
+  const outside = path.join(os.homedir(), '.claude', 'forge');
+  const facts = (settings) => {
+    w.local(settings);
+    return sandbox.state({ env: w.env, repo: w.found, personal: outside, platform: 'darwin' });
+  };
+  const folders = [w.folders[0], path.join(outside, 'approved')];
+  const without = facts(FULL(folders));
+  assert.deepStrictEqual(without.problems, []);
+  assert.strictEqual(without.personalWritable, false);
+  const r = check.judge(without);
+  assert.strictEqual(r.status, 'fail');
+  assert.strictEqual(r.line, `sandbox: Bash cannot write the personal folder ${outside}. Forge cannot save the typed text or the doctor result in a session`);
+  assert.ok(r.fix.includes(`"allowWrite": [\n        ${JSON.stringify(outside)}\n      ]`));
+  const printed = JSON.parse(r.fix.slice(r.fix.indexOf('{')));
+  assert.strictEqual(facts(printed).personalWritable, true);
+  assert.strictEqual(check.judge(facts(printed)).status, 'ok');
+  const denied = JSON.parse(JSON.stringify(printed));
+  denied.sandbox.filesystem.denyWrite.push(outside);
+  assert.strictEqual(facts(denied).personalWritable, false, 'denyWrite wins over allowWrite');
+  assert.strictEqual(w.facts().personalWritable, true, 'a personal folder in the temp folder is writable without an entry');
+});
+
+test('doctor reports a ledger whose identity or branch differs from the protected record of the feature', () => {
+  const w = world();
+  w.local(FULL(w.folders));
+  const ctx = helper.armFixture(w.repo, { feature: 'feat', tier: 'S' });
+  require('../scripts/lib/store').gateView(w.repo.top);
+  assert.deepStrictEqual(check.forgeries(ctx.controlRoot), []);
+  const file = path.join(ctx.controlRoot, 'feat', 'ledger.jsonl');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"kind":"feature"', '"kind":"quick"'));
+  assert.ok(check.forgeries(ctx.controlRoot).includes('feature "feat": the ledger kind differs from the protected record'), JSON.stringify(check.forgeries(ctx.controlRoot)));
 });

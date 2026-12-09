@@ -451,7 +451,8 @@ function planLines(ctx, docs) {
 
 function gatesAfter(ctx) {
   const propose = optional(ctx, 'commands', 'propose');
-  const all = propose && propose.lib ? propose.lib.gatesOf(ctx.feature.control) : tier.baseGates(ctx.feature.control.tier);
+  const control = ctx.feature.control.ui !== true && uiTrack(ctx) ? Object.assign({}, ctx.feature.control, { ui: true }) : ctx.feature.control;
+  const all = propose && propose.lib ? propose.lib.gatesOf(control) : tier.baseGates(control.tier);
   return all.filter((name) => name !== 'spec').join(', ') || 'none';
 }
 
@@ -496,10 +497,26 @@ function summary(ctx) {
 
 // #region Approval
 
-function uiTrack(control) {
-  const ui = control.extra && control.extra.ui;
-  const mode = ui !== null && typeof ui === 'object' ? ui.mode : null;
-  return control.tier !== 'S' && typeof mode === 'string' && !/^(none|S)/.test(mode);
+/**
+ * True when the UI track starts at this approval: tier M or L and a UI mode that is not none or S.
+ * <remarks>Before "forgectl ui init" ran, an intake shape with UI gets the mode that ui init would compute from the spec.</remarks>
+ */
+function uiTrack(ctx) {
+  const control = ctx.feature.control;
+  if (control.tier === 'S') return false;
+  const extra = control.extra || {};
+  const ui = extra.ui !== null && typeof extra.ui === 'object' ? extra.ui : {};
+  let mode = typeof ui.mode === 'string' ? ui.mode : null;
+  const shape = extra.shape !== null && typeof extra.shape === 'object' ? extra.shape : {};
+  if (mode === null && (shape.ui === 'existing' || shape.ui === 'new')) {
+    const init = optional(ctx, 'lib', 'ui-init');
+    try {
+      mode = init && typeof init.decideMode === 'function' ? init.decideMode(ctx).mode : null;
+    } catch (err) {
+      mode = null;
+    }
+  }
+  return typeof mode === 'string' && !/^(none|S)/.test(mode);
 }
 
 function shapeText(found) {
@@ -520,7 +537,7 @@ function canApprove(ctx) {
   if (targets.error) reasons.push(`The data targets could not be checked: ${cut(targets.error, 120)}.`);
   for (const name of targets.undecided) reasons.push(`A target that is not local is neither accepted nor excluded: ${name}.`);
   const extras = {
-    ui: uiTrack(control),
+    ui: uiTrack(ctx),
     tier: control.tier,
     depth: control.depth,
     gates: gatesAfter(ctx).split(', '),

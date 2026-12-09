@@ -11,7 +11,7 @@ A sabotage run proves that the tests can fail. A script plants small faults in a
 5. A refused fault (`sabotage: fault <id>: <reason>.`): nothing ran. Ask the saboteur to fix that fault, then run step 4 again.
 6. `invalid` faults (the build failed or no test ran): ask the saboteur once for replacements with new ids (`forgectl brief saboteur --mode replace`). Then run with `--retry`. A second invalid set: stop and tell the user.
 7. `survived` faults: each needs a new failing test first (`forgectl rework`, red, green). Commit. Then run `forgectl sabotage run --from <file> --retry`. Only one retry round.
-8. A fault that still survives: ask the user. The user accepts it with a reason, or the work continues. An accepted fault is a weakened item (`forgectl diffcheck reason <key> <text>`, kind `fault-survived`).
+8. A fault that still survives: ask the user. The user accepts it with a reason, or the work continues. An accepted fault is a weakened item (kind `fault-survived`): `forgectl diffcheck reason <fault id> <text>`, then `forgectl sabotage run --from <file> --retry`.
 9. Never plant a fault by hand in the main tree. Never edit the copy.
 
 How to read the result

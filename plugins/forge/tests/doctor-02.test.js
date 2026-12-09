@@ -157,7 +157,7 @@ test('self-approve run: reads the switch of the ctx and the PATH of the process'
     const other = fakeForgectl(path.join(repo.root, 'other tools'));
     const ctx = ctxFor(repo);
     assert.ok(selfApprove.run(ctx).line.startsWith('self-approval is off'));
-    writeJson(path.join(ctx.personal, 'config.json'), { v: 1, selfApprove: true });
+    writeJson(path.join(ctx.personal, 'approved', 'config.json'), { v: 1, selfApprove: true });
     ctx.reload();
     withEnv({ PATH: empty }, () => assert.deepStrictEqual(selfApprove.run(ctx).status, 'ok'));
     withEnv({ PATH: path.dirname(other) }, () => {

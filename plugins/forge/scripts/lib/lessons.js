@@ -198,13 +198,59 @@ function countNote(name, file) {
   return n > 0 ? `forge: ${n} line${n === 1 ? '' : 's'} of ${name} ${n === 1 ? 'is' : 'are'} not loaded (changed by hand or damaged)` : null;
 }
 
-/** Ids a typed command saved or retired, from the protected personal folder: { saved: Set, retired: Set }. */
-function typedIds(personal) {
-  const out = { saved: new Set(), retired: new Set() };
-  for (const row of require('./protected').lessonDecisions(personal)) {
-    if (row.sub === 'saved' || row.sub === 'retired') row.ids.forEach((id) => out[row.sub].add(String(id)));
+const CHECK_FIELDS = ['check', 'a', 'b', 'bad', 'good', 'level'];
+const SEED_ID = /^S-\d{2}$/;
+
+function checkOverlay(row) {
+  const out = { state: 'check' };
+  for (const key of CHECK_FIELDS) if (typeof row[key] === 'string' && row[key] !== '') out[key] = row[key];
+  out.level = row.level === 'block' ? 'block' : 'warn';
+  return out;
+}
+
+/**
+ * The state of each lesson as typed commands decided it, from <personal>/approved/lessons.jsonl: Map id -> { state, check fields }.
+ * state: none (active), 'retired', 'muted' (seed) or 'check'. The rows: saved, retired, promoted (with the check fields), leveled.
+ * extra: rows not written yet, read after the log.
+ * @remarks The only source of the state and the level of a personal lesson. A state or a level in lessons.md is ignored.
+ */
+function typedState(personal, extra) {
+  const out = new Map();
+  for (const row of require('./protected').lessonDecisions(personal).concat(extra || [])) {
+    const hashes = row.hashes !== null && typeof row.hashes === 'object' ? row.hashes : {};
+    for (const id of row.ids.map(String)) {
+      const hash = typeof hashes[id] === 'string' ? hashes[id] : out.has(id) ? out.get(id).hash : undefined;
+      const bound = (value) => (hash === undefined ? value : Object.assign(value, { hash }));
+      if (row.sub === 'saved') out.set(id, bound({}));
+      else if (row.sub === 'retired') out.set(id, { state: SEED_ID.test(id) ? 'muted' : 'retired' });
+      else if (row.sub === 'promoted') out.set(id, bound(checkOverlay(row)));
+      else if (row.sub === 'leveled' && out.has(id) && out.get(id).state === 'check' && (row.level === 'warn' || row.level === 'block')) out.get(id).level = row.level;
+    }
   }
   return out;
+}
+
+/**
+ * Personal lesson lines with the typed state put over them. A line with no typed decision gets state "untyped". Other lines stay as they are.
+ * <remarks>A line whose id or text differs from the hash of its protected row is "untyped" too: its text was changed without the user.</remarks>
+ */
+function applyTyped(records, typed) {
+  return records.map((line) => {
+    if (!String(line.id).startsWith('L-')) return line;
+    const found = typed.get(line.id);
+    const out = Object.assign({}, line);
+    delete out.state;
+    if (!found || (found.hash !== undefined && found.hash !== textHash(line))) return Object.assign(out, { state: 'untyped' });
+    const decided = Object.assign({}, found);
+    delete decided.hash;
+    if (decided.state === 'check') for (const key of CHECK_FIELDS) delete out[key];
+    return Object.assign(out, decided);
+  });
+}
+
+/** The hash of the id and the text of a lesson, kept in the protected rows saved and promoted. */
+function textHash(record) {
+  return 'sha256:' + sha(String(record.id) + '\n' + String(record.text));
 }
 
 function emptyAll() {
@@ -225,12 +271,17 @@ function fillAll(ctx, all) {
   all.broken = own.state === 'broken';
   if (all.broken) all.warnings.push(BROKEN_WARNING);
   else if (all.missing && hadLessons(ctx.personal || ctx.personalDir)) all.warnings.push(MISSING_WARNING);
-  const typed = typedIds(ctx.personal || ctx.personalDir);
-  all.muted = own.lessons.filter((l) => l.state === 'muted' && typed.retired.has(l.id)).map((l) => l.id);
-  const mine = own.lessons.filter((l) => l.state !== 'muted' && l.id.startsWith('L-'));
-  all.personal = mine.filter((l) => typed.saved.has(l.id));
-  const untyped = mine.length - all.personal.length + own.lessons.filter((l) => l.state === 'muted' && !typed.retired.has(l.id)).length;
+  const typed = typedState(ctx.personal || ctx.personalDir);
+  all.muted = [...typed].filter(([id, decided]) => decided.state === 'muted').map(([id]) => id);
+  const mine = applyTyped(own.lessons.filter((l) => l.id.startsWith('L-')), typed);
+  all.personal = mine.filter((l) => l.state !== 'untyped');
+  const untyped = mine.length - all.personal.length + own.lessons.filter((l) => l.state === 'muted' && !all.muted.includes(l.id)).length;
   if (untyped > 0) all.warnings.push(`forge: ${untyped} line${untyped === 1 ? '' : 's'} of ${FILES.lessons} ${untyped === 1 ? 'has' : 'have'} no typed /forge:lessons decision and ${untyped === 1 ? 'is' : 'are'} not loaded`);
+  if (own.state === 'ok') {
+    const present = new Set(own.lessons.map((l) => l.id));
+    const lost = [...typed].filter(([id, decided]) => id.startsWith('L-') && decided.state !== 'retired' && !present.has(id)).map(([id]) => id);
+    if (lost.length > 0) all.warnings.push(`forge: ${lost.length} saved lesson${lost.length === 1 ? ' is' : 's are'} missing from ${FILES.lessons} (${lost.slice(0, 5).join(', ')})`);
+  }
 
   const taste = loadFile(files.taste, 'taste');
   const facts = loadFile(files.facts, 'facts');
@@ -452,6 +503,6 @@ function holdsText(docText, factText) {
 module.exports = {
   MAX_TEXT, MAX_SHORT, CAP, FACT_CAP, PENDING_CAP, BLOCK_MAX, BLOCK_CHARS, FIELD_ORDER, FILES, MARKERS, HEADERS, HEADER,
   MISSING_WARNING, BROKEN_WARNING,
-  norm, newId, seal, formatLine, parseLine, parseFile, pendingNext, pathsOf, readAll, counters,
+  norm, newId, seal, formatLine, parseLine, parseFile, pendingNext, pathsOf, readAll, counters, typedState, applyTyped, textHash,
   globMatch, phaseOf, matchIn, match, block, holdsText,
 };

@@ -39,11 +39,19 @@ function today(ctx) {
   return now.toISOString().slice(0, 10);
 }
 
-/** Name saved or retired ids in the protected personal folder before the file is written. Throws under the sandbox (a Bash call): then nothing is saved. */
-function protect(ctx, sub, ids) {
-  const list = ids.filter(Boolean);
-  if (list.length === 0) return;
-  protectedStore.recordLesson(personalOf(ctx), { sub, ids: list, t: (typeof ctx.now === 'function' ? ctx.now() : new Date()).toISOString() });
+/**
+ * Write typed decisions to the protected personal folder before the files are written: rows { sub, ids, ... }.
+ * Throws under the sandbox (a Bash call): then nothing is saved.
+ */
+function protect(ctx, rows) {
+  const t = (typeof ctx.now === 'function' ? ctx.now() : new Date()).toISOString();
+  const list = rows.map((row) => Object.assign({}, row, { ids: row.ids.filter(Boolean), t })).filter((row) => row.ids.length > 0);
+  if (list.length > 0) protectedStore.recordLesson(personalOf(ctx), list);
+}
+
+/** The records of lessons.md with the state and the level of the protected log over them. */
+function personalRecords(ctx, docs) {
+  return lessons.applyTyped(recordsOf(docs.lessons), lessons.typedState(personalOf(ctx), docs.rows));
 }
 
 function locked(ctx, fn) {
@@ -178,7 +186,7 @@ function stateName(lesson) {
 function sameText(ctx, docs, text) {
   const want = lessons.norm(text);
   const all = lessons.readAll(ctx);
-  for (const lesson of recordsOf(docs.lessons)) {
+  for (const lesson of personalRecords(ctx, docs)) {
     if (lesson.id.startsWith('L-') && lessons.norm(lesson.text) === want) return { id: lesson.id, state: stateName(lesson) };
   }
   for (const lesson of recordsOf(docs.pending)) if (lesson.kind !== 'check' && lessons.norm(lesson.text) === want) return { id: lesson.id, state: 'pending' };
@@ -240,7 +248,7 @@ function slotOf(ctx, n, kind) {
 function recurredTwice(ctx, docs, cause) {
   if (!has(cause) || cause === 'none' || cause === 'other') return null;
   const table = lessons.counters(ctx);
-  const hit = recordsOf(docs.lessons).find((lesson) => lesson.id.startsWith('L-') && !lesson.state && lesson.cause === cause && table[lesson.id] && table[lesson.id].recurred >= 2);
+  const hit = personalRecords(ctx, docs).find((lesson) => lesson.id.startsWith('L-') && !lesson.state && lesson.cause === cause && table[lesson.id] && table[lesson.id].recurred >= 2);
   return hit ? hit.id : null;
 }
 
@@ -310,7 +318,7 @@ function queueLocked(ctx, cand) {
     if (!has(input.src)) input.src = bestSrc(slot.group);
   }
   if (input.kind === 'fact' && !ctx.repo) return refuse(TEXT.factRepo);
-  const active = recordsOf(docs.lessons).filter((lesson) => lesson.id.startsWith('L-'));
+  const active = personalRecords(ctx, docs).filter((lesson) => lesson.id.startsWith('L-'));
   const source = has(input.from) ? active.find((lesson) => lesson.id === input.from) : null;
   if (input.kind === 'check' && !has(input.text) && source) input.text = source.text;
   const n = nextNumber(docs.pending);
@@ -366,21 +374,23 @@ function freshId(prefix, text, doc) {
   return taken.has(id) ? null : id;
 }
 
-function activeCount(doc) {
-  return recordsOf(doc).filter((lesson) => lesson.id.startsWith('L-') && !lesson.state).length;
+function activeCount(ctx, docs) {
+  return personalRecords(ctx, docs).filter((lesson) => lesson.id.startsWith('L-') && !lesson.state).length;
 }
 
 function acceptLesson(ctx, docs, cand) {
   const record = clean({ id: 'L-000000', text: cand.text, stack: cand.stack, role: cand.role, cause: cand.cause, origin: cand.origin, date: today(ctx), trigger: cand.trigger });
   const errors = lint.lint(record.text, 'lesson', { terms: lint.privateTerms(ctx) }).concat(lint.lintMeta(record));
   if (errors.length > 0) return { msg: `lessons: ${cand.id} not saved. ${errors[0].rule}: ${errors[0].msg}` };
-  const old = has(cand.replaces) ? recordsOf(docs.lessons).find((lesson) => lesson.id === cand.replaces && !lesson.state) : null;
-  if (activeCount(docs.lessons) - (old ? 1 : 0) >= lessons.CAP) return { msg: TEXT.cap };
+  const old = has(cand.replaces) ? personalRecords(ctx, docs).find((lesson) => lesson.id === cand.replaces && !lesson.state) : null;
+  if (activeCount(ctx, docs) - (old ? 1 : 0) >= lessons.CAP) return { msg: TEXT.cap };
   record.id = freshId('L', record.text, docs.lessons);
   if (!record.id) return { msg: `lessons: this text exists already as ${lessons.newId('L', record.text)} (saved)` };
   if (old) setRecord(docs.lessons, old.id, Object.assign({}, old, { state: 'retired', seal: undefined }));
   addRecord(docs.lessons, record);
-  return { id: record.id, line: lessons.formatLine(record) };
+  const rows = [{ sub: 'saved', ids: [record.id], hashes: { [record.id]: lessons.textHash(record) } }];
+  if (old) rows.push({ sub: 'retired', ids: [old.id] });
+  return { id: record.id, line: lessons.formatLine(record), rows };
 }
 
 function acceptTaste(ctx, docs, cand) {
@@ -406,14 +416,16 @@ function acceptFact(ctx, docs, cand) {
 }
 
 function acceptCheck(ctx, docs, cand) {
-  const source = recordsOf(docs.lessons).find((lesson) => lesson.id === cand.from);
+  const source = personalRecords(ctx, docs).find((lesson) => lesson.id === cand.from);
   const problem = checkProblem(ctx, cand, source);
   if (problem) return { msg: problem.replace('check not queued', `${cand.id} not saved`) };
   const record = clean(Object.assign({}, source, {
     state: 'check', check: cand.check, a: cand.a, b: cand.b, level: LEVELS.includes(cand.level) ? cand.level : 'warn', bad: cand.bad, good: cand.good, seal: undefined,
   }));
   setRecord(docs.lessons, source.id, record);
-  return { id: source.id, line: lessons.formatLine(record) };
+  const row = { sub: 'promoted', ids: [source.id], hashes: { [source.id]: lessons.textHash(record) } };
+  for (const key of ['check', 'a', 'b', 'bad', 'good', 'level']) row[key] = record[key];
+  return { id: source.id, line: lessons.formatLine(record), rows: [row] };
 }
 
 const ACCEPT = { lesson: acceptLesson, taste: acceptTaste, fact: acceptFact, check: acceptCheck };
@@ -431,6 +443,8 @@ function accept(ctx, numbers) {
   return locked(ctx, () => {
     const docs = docsOf(ctx);
     const out = { saved: [], refused: [] };
+    const rows = [];
+    docs.rows = rows;
     for (const raw of numbers) {
       const n = String(raw);
       const cand = recordsOf(docs.pending).find((record) => record.id === n);
@@ -451,8 +465,9 @@ function accept(ctx, numbers) {
       }
       setRecord(docs.pending, n, null);
       out.saved.push({ n, id: result.id, line: result.line });
+      rows.push(...(result.rows || [{ sub: 'saved', ids: [result.id] }]));
     }
-    protect(ctx, 'saved', out.saved.map((item) => item.id));
+    protect(ctx, rows);
     saveAll(ctx, docs);
     for (const item of out.saved) note(ctx, 'lesson.saved', { action: 'accept', id: item.id, n: Number(item.n) });
     return out;
@@ -496,7 +511,8 @@ function retireOne(ctx, docs, id, seedIds) {
     return `muted ${id} (seed lesson)`;
   }
   const doc = id.startsWith('T-') ? docs.taste : id.startsWith('F-') ? docs.facts : docs.lessons;
-  const record = doc ? recordsOf(doc).find((item) => item.id === id) : null;
+  const records = doc === docs.lessons ? personalRecords(ctx, docs) : doc ? recordsOf(doc) : [];
+  const record = records.find((item) => item.id === id) || null;
   if (!record) return null;
   if (record.state !== 'retired') setRecord(doc, id, Object.assign({}, record, { state: 'retired', seal: undefined }));
   return `retired ${id}: ${record.text}`;
@@ -519,7 +535,7 @@ function retire(ctx, ids) {
         out.errors.push(`lessons: no lesson ${id}`);
       }
     }
-    protect(ctx, 'retired', done);
+    protect(ctx, [{ sub: 'retired', ids: done }]);
     saveAll(ctx, docs);
     for (const id of done) note(ctx, 'lesson.saved', { action: 'retire', id });
     out.ok = out.errors.length === 0;
@@ -532,9 +548,10 @@ function setLevel(ctx, id, level) {
   if (!LEVELS.includes(level)) return { ok: false, lines: [], errors: [`lessons: the level is one of ${LEVELS.join(', ')}`] };
   return locked(ctx, () => {
     const docs = docsOf(ctx);
-    const record = recordsOf(docs.lessons).find((item) => item.id === String(id));
+    const record = personalRecords(ctx, docs).find((item) => item.id === String(id));
     if (!record) return { ok: false, lines: [], errors: [`lessons: no lesson ${id}`] };
     if (record.state !== 'check') return { ok: false, lines: [], errors: [`lessons: ${id} is not a check`] };
+    protect(ctx, [{ sub: 'leveled', ids: [record.id], level }]);
     setRecord(docs.lessons, record.id, Object.assign({}, record, { level, seal: undefined }));
     saveDoc(ctx, docs.lessons);
     note(ctx, 'lesson.saved', { action: 'level', id: record.id });

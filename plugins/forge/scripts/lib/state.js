@@ -200,6 +200,7 @@ function compute(control, live) {
     out.phase = 'done';
     out.evidence = freshness(control.evidence.final, tree);
     if (out.evidence === 'stale') out.next = { who: 'user', cmd: '/forge:fix' };
+    else if (out.evidence === 'none' && !control.pr && control.extra && control.extra.adopted === true) out.next = { who: 'claude', cmd: 'no final evidence on this machine: forgectl verify --final' };
     else if (!control.pr && control.counters && control.counters.reopens > 0) {
       out.next = { who: 'claude', cmd: 'commit verify.md, then forgectl pr --update and forgectl pr --body' };
     } else if (!control.pr) out.next = { who: 'claude', cmd: 'commit verify.md, then forgectl pr and forgectl pr --body' };

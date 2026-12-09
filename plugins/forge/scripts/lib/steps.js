@@ -294,7 +294,7 @@ async function runLine(ctx, step, env) {
   }
   const resultsDir = env.run.resultsDir(step.id);
   const r = await runner.runLine(step.argv, {
-    cwd: env.cwd, env: runEnv, resultsDir, logFile: env.run.logFile, scope: env.scope, task: env.task || '', timeoutMs: env.timeoutMs,
+    cwd: env.cwd, env: runEnv, resultsDir, logFile: env.run.logFile, scope: env.scope, task: env.task || '', timeoutMs: env.timeoutMs, contract: env.contract,
   });
   const out = { exit: r.exit, seconds: r.seconds, reasons: [], failed: [] };
   if (r.exit === 124 || r.exit === 127) return Object.assign(out, { status: 'error', reasons: [cut(r.error || `exit ${r.exit}`, TEXT_CHARS)] });

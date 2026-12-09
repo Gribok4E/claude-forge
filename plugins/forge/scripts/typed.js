@@ -83,7 +83,8 @@ function collector() {
 
 /**
  * Run the action of a typed command. Only the PreSkillShellCommand hook calls it, outside the sandbox, after it checked that the user typed it.
- * options: { env, cwd, now, pluginRoot, ticket: { prompt_id, session_id }, load, loadLib }. Returns { text } or { crash }.
+ * options: { env, cwd, now, pluginRoot, ticket: { prompt_id, session_id, command_name }, load, loadLib }. Returns { text } or { crash }.
+ * <remarks>It refuses (T01) when ticket.command_name is not the forge command of argv.</remarks>
  */
 async function perform(argv, options) {
   const opts = options || {};
@@ -92,6 +93,7 @@ async function perform(argv, options) {
   const box = collector();
   const nowFn = typeof opts.now === 'function' ? opts.now : () => new Date();
   const ticket = opts.ticket || {};
+  if (ticket.command_name !== 'forge:' + parsed.command) return { text: linesOf(parsed.command, refusal('T01', NO_TICKET)).join('\n') + '\n' };
   try {
     const ctx = require('./lib/ctx').createCtx({
       cwd: opts.cwd || process.cwd(), env: opts.env || process.env, stream: box.stream, origin: 'typed', command: parsed.command,

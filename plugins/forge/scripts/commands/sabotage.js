@@ -4,7 +4,7 @@ const path = require('node:path');
 const sabotage = require('../lib/sabotage');
 
 const USAGE = 'forgectl sabotage plan [--json] | forgectl sabotage run --from <file> [--retry] [--json] | forgectl sabotage run (only when the plan asks for 0 faults)';
-const REFUSALS = new Set(['ECONTROL', 'EDIRTY', 'ETARGETS', 'EMAINCHANGED', 'EFAULT', 'ECOUNT', 'ERETRY', 'ENOMILESTONE', 'EWORKTREE']);
+const REFUSALS = new Set(['ECONTROL', 'EDIRTY', 'ETARGETS', 'EMAINCHANGED', 'EFAULT', 'ECOUNT', 'ERETRY', 'ENOMILESTONE', 'EWORKTREE', 'ESURVIVOR']);
 
 function refusal(exit, text) {
   return Object.assign(new Error(text), { exit });

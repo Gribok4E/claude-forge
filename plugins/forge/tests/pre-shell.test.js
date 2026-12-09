@@ -78,10 +78,23 @@ function denied(result, start, label) {
   assert.strictEqual(result.stderr.trim().split('\n').length, 1, label);
 }
 
-function setConfig(value) {
-  fs.mkdirSync(world.personal, { recursive: true });
-  if (value === null) fs.rmSync(path.join(world.personal, 'config.json'), { force: true });
-  else fs.writeFileSync(path.join(world.personal, 'config.json'), JSON.stringify(value));
+/** Write the personal config: selfApprove into the protected folder, the rest into config.json. With file, the whole value goes there. */
+function setConfig(value, file) {
+  const write = (target, data) => {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    if (data === null) fs.rmSync(target, { force: true });
+    else fs.writeFileSync(target, JSON.stringify(data));
+  };
+  if (file) return write(file, value);
+  const approved = path.join(world.personal, 'approved', 'config.json');
+  if (value === null) {
+    write(approved, null);
+    return write(path.join(world.personal, 'config.json'), null);
+  }
+  const rest = Object.assign({}, value);
+  delete rest.selfApprove;
+  write(approved, 'selfApprove' in value ? { v: 1, selfApprove: value.selfApprove } : null);
+  return write(path.join(world.personal, 'config.json'), rest);
 }
 
 function fakeForgectl(dir) {
@@ -262,8 +275,12 @@ test('self-approval: no allow for shell syntax, an env prefix, a foreign forgect
       setConfig(value);
       silent(hook(s.plain[0], {}, { PATH: emptyBin }), 'switch ' + JSON.stringify(value));
     }
-    fs.writeFileSync(path.join(world.personal, 'config.json'), '{ "selfApprove": tr');
+    fs.writeFileSync(path.join(world.personal, 'approved', 'config.json'), '{ "selfApprove": tr');
     silent(hook(s.plain[0], {}, { PATH: emptyBin }), 'broken config');
+    setConfig(null);
+    setConfig({ v: 1, selfApprove: true }, path.join(world.personal, 'config.json'));
+    silent(hook(s.plain[0], {}, { PATH: emptyBin }), 'selfApprove written by Bash into the unprotected config.json');
+    setConfig(null, path.join(world.personal, 'config.json'));
   } finally {
     setConfig(null);
   }

@@ -126,3 +126,29 @@ test('cleanroom: unknown commit, no repository', () => withToy((toy, ctx) => {
   assert.strictEqual(created.list(ctx, { live: false }).length, 0);
   assert.strictEqual(worktreeDirs(toy).length, 1);
 }));
+
+test('cleanroom: clone: true makes a shared clone and writes nothing under .git/worktrees, even when .git is read-only', () => withToy((toy, ctx) => {
+  const head = toy.repo.git(['rev-parse', 'HEAD']);
+  const gitDir = path.join(toy.top, '.git');
+  fs.mkdirSync(ctx.tempRoot, { recursive: true });
+  created.list(ctx, {});
+  const mode = fs.statSync(gitDir).mode & 0o777;
+  fs.chmodSync(gitDir, 0o555);
+  let room;
+  try {
+    room = cleanroom.open(ctx, 'HEAD', { purpose: 'final', clone: true });
+  } finally {
+    fs.chmodSync(gitDir, mode);
+  }
+  try {
+    assert.strictEqual(room.sha, head);
+    assert.strictEqual(fs.readFileSync(path.join(room.dir, 'src', 'value.txt'), 'utf8'), 'ok\n');
+    assert.strictEqual(room.tree, ctx.live.tree());
+    assert.strictEqual(worktreeDirs(toy).length, 1);
+    assert.ok(!fs.existsSync(path.join(gitDir, 'worktrees')));
+    assert.strictEqual(toy.repo.git(['-C', room.dir, 'rev-parse', '--abbrev-ref', 'HEAD']), 'HEAD', 'detached');
+  } finally {
+    room.close();
+  }
+  assert.ok(!fs.existsSync(room.dir));
+}));
