@@ -2,6 +2,7 @@
 const os = require('node:os');
 const cleaner = require('../lib/cleaner');
 const created = require('../lib/created');
+const paths = require('../lib/paths');
 
 const USAGE = 'forgectl clean [--check] [--dry-run] [--drop <id,...>] [--keep <id> --reason "<text>"] [--images] [--machine]';
 const WORDS = {
@@ -135,6 +136,8 @@ function runKeep(ctx, opts) {
   const view = cleaner.plan(ctx, { sizes: false });
   const known = view.keep.map((item) => item.entry.id).concat(view.unknown.map((entry) => entry.id), view.images.map((image) => image.id));
   if (!known.includes(opts.keep)) {
+    printRecordSteps(ctx, view);
+    if (view.remove.some((entry) => entry.id === opts.keep)) throw refusal(1, `clean: ${opts.keep} needs no decision of the user. Run forgectl clean, it removes the item.`);
     throw refusal(1, `clean: ${opts.keep} is not a kept item. Run forgectl clean --dry-run to see the ids.`);
   }
   created.keep(ctx, opts.keep, 'user: ' + opts.reason);
@@ -161,6 +164,7 @@ function runCheck(ctx) {
   for (const item of left.slice(0, 25)) ctx.out.line(`  ${item.id} ${(WORDS[item.kind] || [item.kind])[0]} ${shown(item.ref)}  ${item.reason}`);
   if (left.length > 25) ctx.out.line(`  ... ${left.length - 25} more`);
   ctx.out.line('next: forgectl clean, then ask the user about what stays: --drop <ids>  or  --keep <id> --reason "<text>"');
+  printRecordSteps(ctx, view);
   return 1;
 }
 
@@ -185,31 +189,44 @@ function runDry(ctx, view) {
   return 0;
 }
 
-const DENIED = /operation not permitted|EPERM|permission denied/i;
+const DENIED = /operation not permitted|EPERM|permission denied|read-only file system|EROFS/i;
+const AFTER = 'then: forgectl clean --check. Do not run forgectl clean again before that: it stops at the same place. No sandbox setting helps, Claude Code keeps .git/worktrees read-only for Bash';
 
 function quote(text) {
   return "'" + String(text).replace(/'/g, "'\\''") + "'";
 }
 
 /**
- * The git commands the user runs by hand when the sandbox stopped a removal, or [] when nothing failed with EPERM.
- * <remarks>failed: the kept items this run added, as { entry, reason }. Only worktrees and branches are listed.</remarks>
+ * The git commands the user runs by hand when the sandbox stopped a removal, or [] when nothing failed with EPERM and no dead record is left.
+ * <remarks>failed: the kept items this run added, as { entry, reason, locked }. Only worktrees and branches are listed. records: see deadRecords in cleaner.js.</remarks>
  */
-function manualSteps(top, failed) {
+function manualSteps(top, failed, records) {
+  const dead = records || [];
   const git = failed.filter((item) => item.entry.kind === 'worktree' || item.entry.kind === 'branch');
-  if (!git.some((item) => DENIED.test(String(item.reason || '')))) return [];
+  if (dead.length === 0 && !git.some((item) => DENIED.test(String(item.reason || '')))) return [];
   const prefix = 'git -C ' + quote(top);
-  const worktrees = git.filter((item) => item.entry.kind === 'worktree').map((item) => `${prefix} worktree remove --force ${quote(item.entry.ref)}`);
-  const branches = git.filter((item) => item.entry.kind === 'branch').map((item) => `${prefix} branch -D ${quote(item.entry.ref)}`);
-  return worktrees.concat(`${prefix} worktree prune`, branches);
+  const standing = git.filter((item) => item.entry.kind === 'worktree' && !dead.some((record) => paths.same(record.path, item.entry.ref)));
+  const locked = dead.filter((record) => record.locked).map((record) => record.path).concat(standing.filter((item) => item.locked).map((item) => item.entry.ref));
+  const branches = git.filter((item) => item.entry.kind === 'branch').map((item) => quote(item.entry.ref));
+  return locked.map((ref) => `${prefix} worktree unlock ${quote(ref)}`).concat(
+    standing.map((item) => `${prefix} worktree remove --force ${quote(item.entry.ref)}`),
+    `${prefix} worktree prune`,
+    branches.length > 0 ? [`${prefix} branch -D ${branches.join(' ')}`] : [],
+  );
 }
 
-function printManual(ctx, view, done) {
-  const steps = manualSteps(ctx.repo.top, done.kept.slice(view.keep.length));
+/** The git commands for the dead worktree records of a plan and the branches that only they hold. */
+function recordSteps(ctx, view) {
+  const held = view.remove.filter((entry) => entry.kind === 'branch' && view.records.some((record) => record.branch === entry.ref));
+  return view.records.length === 0 ? [] : manualSteps(ctx.repo.top, held.map((entry) => ({ entry })), view.records);
+}
+
+function printRecordSteps(ctx, view) {
+  const steps = recordSteps(ctx, view);
   if (steps.length === 0) return;
-  ctx.out.line('the sandbox stopped git (operation not permitted). Run these commands yourself, in a terminal outside Claude Code:');
+  ctx.out.line('if forgectl clean stops at the worktree records (the sandbox blocks .git/worktrees), the user runs these commands in a terminal outside Claude Code:');
   ctx.out.lines(steps.map((step) => '  ' + step));
-  ctx.out.line('then: forgectl clean --check. To stop this next time, add the allowWrite entry that /forge:doctor prints for .git/worktrees');
+  ctx.out.line('then: forgectl clean --check');
 }
 
 async function runPlain(ctx, view) {
@@ -218,9 +235,17 @@ async function runPlain(ctx, view) {
   ctx.out.line(`removed ${done.removed.length}` + (done.removed.length > 0 ? `: ${counts(done.removed)}` : ''));
   ctx.out.line(`freed ${size(done.bytes)}`);
   ctx.out.lines(done.notes);
-  printManual(ctx, view, done);
-  const open = tail(ctx, Object.assign({}, view, { keep: done.kept }));
-  return open > 0 ? 1 : 0;
+  const failed = done.kept.slice(view.keep.length);
+  const steps = manualSteps(ctx.repo.top, failed, done.records);
+  const blocked = steps.length === 0 ? [] : failed.filter((item) => item.entry.kind === 'worktree' || item.entry.kind === 'branch');
+  if (steps.length > 0) {
+    if (blocked.length > 0) ctx.out.line(`blocked ${blocked.length}: ${counts(blocked.map((item) => item.entry))}`);
+    ctx.out.line('the sandbox stopped git (operation not permitted). Run these commands yourself, in a terminal outside Claude Code:');
+    ctx.out.lines(steps.map((step) => '  ' + step));
+    ctx.out.line(AFTER);
+  }
+  const open = tail(ctx, Object.assign({}, view, { keep: done.kept.filter((item) => !blocked.includes(item)) }));
+  return open > 0 || steps.length > 0 ? 1 : 0;
 }
 
 /**

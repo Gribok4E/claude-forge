@@ -21,6 +21,9 @@ const BR = /^BR-\d{3}$/;
 const MAX_EXTRA = 20;
 const MAX_LINE = 200;
 const MAX_ITEMS = 6;
+const MAX_SAME_RULES = 4;
+const MAX_FULL_RULES = 3;
+const MAX_CHANGED_RULES = 5;
 const MAX_REASONS = 5;
 const MAX_RULE_IDS = 60;
 const MAX_VALUES = 3;
@@ -486,11 +489,25 @@ function rulesSinceApproval(ctx, docs) {
   return items;
 }
 
+/**
+ * The rules against the last approval as one text: changed, new and removed rules first, then the count of the unchanged ones.
+ * @remarks A summary line is cut at MAX_LINE. A rule that changed must never stand behind the rules that did not.
+ */
+function sinceText(since) {
+  const same = since.filter((item) => / unchanged \(/.test(item));
+  const other = since.filter((item) => !same.includes(item));
+  if (other.length === 0) return same.length <= MAX_SAME_RULES ? same.join(', ') : `no rule changed (${same.length} unchanged)`;
+  const short = other.length <= MAX_FULL_RULES ? other : other.map((item) => item.replace(/ \(spec: [^)]*\)$/, ''));
+  const shown = short.slice(0, MAX_CHANGED_RULES).join(', ');
+  const rest = other.length - MAX_CHANGED_RULES;
+  return `${shown}${rest > 0 ? `, and ${rest} more changed (see the full diff)` : ''}${same.length > 0 ? `, ${same.length} unchanged` : ''}`;
+}
+
 function rulesLine(ctx, docs, stats) {
   const since = rulesSinceApproval(ctx, docs);
   const changes = docs.spec.changes.filter((change) => change.id).map((change) => `${change.id} ${change.how}`);
   const parts = [];
-  if (since !== null && since.length > 0) parts.push(`Rules since the last approval: ${listed(since)}.`);
+  if (since !== null && since.length > 0) parts.push(`Rules since the last approval: ${sinceText(since)}.`);
   else if (changes.length > 0) parts.push(`Rules: ${listed(changes)}.`);
   parts.push(`Edge rows ${stats.edge}, abuse rows ${stats.abuse}${stats.reject > 0 ? `, ${count(stats.reject, 'unlisted state pair')} rejected` : ''}.`);
   return parts.join(' ');

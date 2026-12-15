@@ -22,6 +22,7 @@ const TASK_ID = /^T-\d{3}$/;
 const KEY = /^w:[0-9a-f]{6}$/;
 const URL = /\b[a-z][a-z0-9+.-]*:\/\/([^\s/'"<>)]+)/gi;
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const RULE_FILE = /(^|\/)BR-\d{3}\.json$/;
 const TEXT_DOC = /\.(md|markdown|rst|txt|adoc)$/i;
 
 function fail(code, message, exit) {
@@ -388,6 +389,28 @@ function dependencies(w, out) {
   }
 }
 
+const OWN_NOTES = {
+  domain: 'a changed rule here is not the text approved at gate spec',
+  rule: 'differs from a fresh "forgectl rules export". Run it, never edit this file by hand',
+};
+
+function textAt(top, rev, file) {
+  if (!isCommit(rev)) return readOrNull(path.join(top, ...file.split('/')));
+  const r = git(top, ['show', `${rev}:${file}`]);
+  return r.code === 0 ? r.stdout : null;
+}
+
+/** The state of a file that forge itself makes, see rules.ownFiles: 'fresh', 'changed' or null. */
+function ownState(w, file) {
+  if (w.ownFiles === undefined) w.ownFiles = require('./rules').ownFiles(w.ctx);
+  return w.ownFiles(file, textAt(w.top, w.range.to, file), textAt(w.top, w.range.from, file));
+}
+
+function outside(file, task, own) {
+  const item = { kind: 'out-of-scope', file, task };
+  return own === 'changed' ? Object.assign(item, { note: /\.json$/i.test(file) ? OWN_NOTES.rule : OWN_NOTES.domain }) : item;
+}
+
 function outOfScope(w, out) {
   const card = w.card;
   if (!card) return;
@@ -399,15 +422,20 @@ function outOfScope(w, out) {
     return;
   }
   for (const file of w.codeFiles) {
-    if (inCard(file.path) && (!file.from || inCard(file.from))) continue;
-    out.red.push({ kind: 'out-of-scope', file: file.from && !inCard(file.from) ? file.from : file.path, task: card.id });
+    for (const name of (file.from ? [file.from] : []).concat(file.path)) {
+      const own = inCard(name) ? 'fresh' : ownState(w, name);
+      if (own === 'fresh') continue;
+      out.red.push(outside(name, card.id, own));
+      break;
+    }
   }
 }
 
 /**
  * Milestone and final scope: a code file that no task card names in its "files" globs is red, as is a committed file under .claude/worktrees.
  * @remarks Code committed with no open task, or before the first task of a milestone, is found here. Protected files, attack tests and build output
- * are left to their own checks. A card with no "files" line allows no file, as in outOfScope. Skipped when the plan has no card.
+ * are left to their own checks. A file that forge itself made passes while it is what forge makes. A rule file of the export that was changed by hand
+ * is red even when a card names it: tier S has no other check for it. A card with no "files" line allows no file, as in outOfScope. Skipped when the plan has no card.
  */
 function outsideCards(w, out) {
   for (const file of w.files) {
@@ -424,10 +452,11 @@ function outsideCards(w, out) {
   }
   for (const file of w.codeFiles) {
     for (const name of [file.path].concat(file.from ? [file.from] : [])) {
-      if (!inCards(name) && !w.isProtected(name) && !w.isAttack(name) && !w.isBuild(name)) {
-        out.red.push({ kind: 'out-of-scope', file: name, task: '(no card)' });
-        break;
-      }
+      const named = inCards(name) || w.isProtected(name) || w.isAttack(name) || w.isBuild(name);
+      const own = named && !RULE_FILE.test(name) ? 'fresh' : ownState(w, name);
+      if (own === 'fresh' || (named && own === null)) continue;
+      out.red.push(outside(name, '(no card)', own));
+      break;
     }
   }
 }
@@ -623,7 +652,7 @@ function worldOf(ctx, scope, task, range, options) {
   const docs = documents(ctx, scope, task);
   const diffs = collect(ctx.repo.top, range, docsRel, scope === 'task' || scope === 'worktree');
   return Object.assign(diffs, docs, {
-    top: ctx.repo.top, scope, range, docsRel, data,
+    ctx, top: ctx.repo.top, scope, range, docsRel, data,
     existingRepo: Boolean(ctx.feature) && ctx.feature.control.repoType !== 'new',
     isTest: diff.anyGlob(data.testGlobs),
     isBuild: diff.anyGlob(data.buildOutput),

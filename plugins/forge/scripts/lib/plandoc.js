@@ -495,6 +495,17 @@ function parseTasks(text) {
   return out;
 }
 
+/** The keys a card holds with a wrong value, as short texts. A key that is missing is no problem here: a stub may wait for it. */
+function valueProblems(task) {
+  const has = (key) => task.keys.includes(key);
+  const out = [];
+  if (has('size') && !/^(S|M|L)$/.test(task.size || '')) out.push(`size "${task.size || ''}" is not S, M or L`);
+  if (has('risk') && !/^(low|high)$/.test(task.risk || '')) out.push(`risk "${task.risk || ''}" is not low or high`);
+  if (has('parallel-safe') && task.parallelSafe === null) out.push('parallel-safe is not yes or no');
+  if (has('enabling') && !/^T-\d{3}$/.test(task.enabling || '')) out.push('enabling needs one T-nnn');
+  return out;
+}
+
 /** What a full card misses, as short texts. Empty = a builder can start with this card. */
 function cardProblems(task) {
   const out = [];
@@ -710,9 +721,12 @@ function lintTasks(w, text, cover, milestones, budgets, add) {
     const home = cover.map[id].milestone;
     if (!tasks.some((item) => item.milestone === home && item.covers.includes(id))) add('P11', `${id} is in a coverage row of ${home} but in the covers of no task of ${home}`);
   }
-  for (const item of tasks.filter((entry) => entry.milestone === 'M0' || entry.milestone === 'M1')) {
-    const problems = cardProblems(item);
-    if (problems.length > 0) add('P12', `${item.id} (${item.milestone}) must be a full card: ${problems.join('; ')}`);
+  for (const item of tasks) {
+    const first = item.milestone === 'M0' || item.milestone === 'M1';
+    const problems = first ? cardProblems(item) : valueProblems(item);
+    if (problems.length === 0) continue;
+    add('P12', first ? `${item.id} (${item.milestone}) must be a full card: ${problems.join('; ')}`
+      : `${item.id} (${item.milestone || 'no milestone'}) has a key with a wrong value: ${problems.join('; ')}. Task start refuses it. A card of a later milestone may leave the key out.`);
   }
   if (w.sections) {
     const named = new Set([...tasks.flatMap((item) => item.design), ...noTaskSections(text)]);

@@ -228,6 +228,7 @@ const FOLD = {
       if (t.fails >= MAX_FAILS) t.state = 'stopped';
       return;
     }
+    if (d.enabling === true) t.enabling = true;
     Object.assign(t, { state: 'green', greenTree: d.tree || null, greenRun: d.run || null, flaky: Array.isArray(d.flaky) ? d.flaky : [] });
   },
   'task.committed'(out, t, d) {
@@ -421,9 +422,39 @@ function runContract(ctx) {
   return contract;
 }
 
-function isEnabling(card, base) {
-  if (base && base.level === 'none') return true;
+/** True when the plan has coverage rows and each one is manual or nv: the user wants no automated tests. */
+function allManual(coverage) {
+  const rows = Object.values(coverage || {});
+  return rows.length > 0 && rows.every((row) => MANUAL_LEVELS.includes(row.level));
+}
+
+/** True when the baseline has level none and the plan of the working tree has no automated ID. Every gate summary then says so. */
+function withoutTests(ctx) {
+  const base = baselineLib.read(ctx);
+  if (!base || base.level !== 'none') return false;
+  try {
+    return allManual(plandoc.loadContract(ctx).coverage);
+  } catch (err) {
+    if (err.code !== 'EPLAN_NOFILE') throw err;
+    return false;
+  }
+}
+
+function isEnablingCard(card) {
   return card.covers.length === 0 && Boolean(card.enabling);
+}
+
+/**
+ * True when a task needs no red record: a card with "enabling: T-nnn" and no covers, or a task of a feature that started with no tests (baseline level none).
+ * @remarks With level none only the first task that started counts, also when it starts again: it creates the test setup. Every later task is test-first.
+ * When the plan has no automated ID at all (the user wants no tests), no task needs a red record.
+ */
+function isEnabling(card, base, st, coverage) {
+  if (isEnablingCard(card)) return true;
+  if (!base || base.level !== 'none') return false;
+  if (allManual(coverage)) return true;
+  const first = Object.keys(st.tasks)[0];
+  return first === undefined || first === card.id;
 }
 
 /** The IDs of a card that need a failing test: every covered ID whose level is not manual or nv. */
@@ -581,7 +612,7 @@ function closeRun(result, status, reasons, extra) {
   record.status = status;
   record.steps = [{
     id: STEP, owner: '05', row: true, status: status === 'invalid' ? 'error' : status, exit: r.exit, seconds: r.seconds,
-    counts: verdict.countsOf(set), reasons: reasons || [], failed: verdict.failedNames(set),
+    counts: verdict.countsOf(set), reasons: reasons || [], failed: verdict.failedNames(set, MAX_RED_NAMES),
   }];
   Object.assign(record, extra);
   run.finish(record);
@@ -651,6 +682,38 @@ function heldUnchanged(st, milestone) {
   return [].concat(...st.unchanged.filter((item) => item.task === HOLD_TASK && item.milestone === milestone).map((item) => item.ids));
 }
 
+function onlyPasses(tests) {
+  return Array.isArray(tests) && tests.length > 0 && tests.every((test) => test.status === 'passed');
+}
+
+/** The changed files of a task that no test pattern names. */
+function codeFiles(card, changed) {
+  return changed.filter((file) => !looksLikeTest(card, file));
+}
+
+/**
+ * The IDs that "task red --unchanged" may not name: no change named them, and nothing shows that code from before this task does them.
+ * @remarks Two things show it: no code file changed since the start of the task, or the tests of the ID passed in a green run of a committed
+ * task before this start. So code that this task wrote before its red run never counts.
+ */
+function notFromBefore(ctx, card, st, t, ids) {
+  const open = ids.filter((id) => !sameOrRow(id, st.touched));
+  if (open.length === 0 || codeFiles(card, changedSince(ctx.repo.top, t.head, docsOf(ctx))).length === 0) return [];
+  const start = store.lastEvent(ctx, 'task.started', (event) => event.data.task === card.id);
+  const runs = evidence.list(ctx, { kind: 'task-green', finished: true }).filter((record) => record.status === 'green' && start && record.seq < start.seq
+    && (record.task === card.id || (st.tasks[record.task] && st.tasks[record.task].state === 'done')));
+  return open.filter((id) => !runs.some((record) => onlyPasses((record.ids || {})[id])));
+}
+
+/** The way out for IDs that have a passing test and no failing one, or an empty text. */
+function unchangedHint(ctx, card, st, t, result, ids) {
+  const passing = ids.filter((id) => onlyPasses(result.set.ids[id]));
+  const blocked = notFromBefore(ctx, card, st, t, passing);
+  const ok = passing.filter((id) => !blocked.includes(id));
+  if (ok.length === 0) return '';
+  return `. If code from before this task already does ${listed(ok, 12)}, ask the user, then: forgectl task red ${card.id} --unchanged ${ok.join(',')} --decision D-nnn`;
+}
+
 function failingIds(result, ids) {
   return ids.filter((id) => !(result.set.ids[id] || []).some((item) => item.status === 'failed'));
 }
@@ -706,16 +769,24 @@ function frozenRewrite(ctx, st, id, rel, newText) {
 /**
  * Copy the held tests of a task into the tree: { tests: { path: hash }, replaced: { path: hash before } }.
  * @remarks A file that exists is replaced only when it is still the version the test author extended. Else the call refuses before the first copy.
- * A file that was reopened and not frozen again is kept as it is: its current version is frozen. A file shared by several cards goes to each of them.
+ * A reopened file is kept as it is and its current version is frozen: when nobody froze it again, or when another task changed and froze it again.
+ * A file shared by several cards goes to each of them.
  */
 function copyHeld(ctx, id, st) {
   const top = ctx.repo.top;
-  const isOpen = (rel) => st.reopened.some((entry) => lower(entry.file || '') === lower(rel)) && !st.frozen[lower(rel)] && fileHash(top, rel) !== null;
+  const isOpen = (item) => {
+    const now = fileHash(top, item.path);
+    if (now === null || !st.reopened.some((entry) => lower(entry.file || '') === lower(item.path))) return false;
+    const frozen = st.frozen[lower(item.path)];
+    return !frozen || (frozen.sha256 === now && now !== item.hash && now !== item.was);
+  };
   const all = heldIndex(ctx).filter((item) => item.task === id || (Array.isArray(item.tasks) && item.tasks.includes(id)));
-  const kept = all.filter((item) => isOpen(item.path));
+  const kept = all.filter(isOpen);
   const files = all.filter((item) => !kept.includes(item));
   for (const item of files) {
     const now = fileHash(top, item.path);
+    const frozen = st.frozen[lower(item.path)];
+    if (frozen && now !== null && now !== item.hash && now !== item.was && now !== frozen.sha256) throw refuse(frozenRewrite(ctx, st, null, item.path, ''));
     if (now !== null && now !== item.hash && now !== item.was) {
       throw refuse(`held test would overwrite ${item.path}: the file exists with other content. Run the test author again: forgectl brief test-author --part M${item.milestone}`);
     }
@@ -849,6 +920,10 @@ function cardLines(card, enabling) {
   return lines;
 }
 
+function finishCommand(id, t) {
+  return `forgectl task ${t.state === 'started' && !t.enabling ? 'red' : 'green'} ${id}`;
+}
+
 /** forgectl task start <T>: { ok, lines }. Throws EREFUSED, ENOTASK, ENOPLAN. */
 function start(ctx, id) {
   needFeature(ctx);
@@ -861,8 +936,8 @@ function start(ctx, id) {
   const own = st.tasks[id];
   if (own && own.state === 'done') throw refuse(`${id} is done (commit ${short(own.commit)})`);
   const open = openIn(st, checkout);
-  if (open) throw refuse(`task ${open.id} is open (${open.state}). Finish it first: forgectl task green ${open.id}`);
-  if (own && OPEN_STATES.includes(own.state)) throw refuse(`task ${id} is open (${own.state}) in the checkout ${own.checkout}. Finish it there: forgectl task green ${id}`);
+  if (open) throw refuse(`task ${open.id} is open (${open.state}). Finish it first: ${finishCommand(open.id, open)}`);
+  if (own && OPEN_STATES.includes(own.state)) throw refuse(`task ${id} is open (${own.state}) in the checkout ${own.checkout}. Finish it there: ${finishCommand(id, own)}`);
   const lost = !own ? settleLost(ctx, id) : null;
   if (lost) throw refuse(`${id} is done (commit ${short(lost)})`);
   const problems = cardProblemsOf(card);
@@ -876,7 +951,7 @@ function start(ctx, id) {
   if (dirty.length > 0) throw refuse(`uncommitted changes outside the task: ${listed(dirty, 5)}. Commit them first.`);
   const contract = approvedContract(ctx);
   const base = baselineLib.read(ctx);
-  const enabling = isEnabling(card, base);
+  const enabling = isEnabling(card, base, st, contract.coverage);
   const n = evidence.milestoneNumber(card.milestone);
   const needsHeld = !isSmall(ctx) && !enabling && automatedIds(card, contract.coverage).length > 0;
   if (needsHeld && !st.held[String(n)]) throw refuse(`${card.milestone} has no held acceptance tests. Run the test author first: forgectl guide build`);
@@ -909,6 +984,15 @@ function start(ctx, id) {
 
 // #region Red and green
 
+/**
+ * A started task whose card became an enabling card after the start (the plan lost its "covers" line): null when it did not, else { code: changed code files }.
+ * @remarks Only a test-only task may then skip the red run: with a changed code file the red proof would be lost.
+ */
+function lateEnabling(ctx, card, t) {
+  if (t.enabling || t.state !== 'started' || !isEnablingCard(card)) return null;
+  return { code: codeFiles(card, changedSince(ctx.repo.top, t.head, docsOf(ctx))) };
+}
+
 function openOwn(ctx, id) {
   const st = state(ctx);
   const t = st.tasks[id];
@@ -927,18 +1011,16 @@ function namesBlock(names, max) {
 function unchangedProblem(result, wanted, unchanged) {
   const extra = unchanged.filter((item) => !wanted.includes(item));
   if (extra.length > 0) return `--unchanged names IDs that need no new failing test here: ${extra.join(', ')}. New or changed IDs: ${wanted.length > 0 ? wanted.join(', ') : 'none'}`;
-  const notPassing = unchanged.filter((item) => {
-    const tests = result.set.ids[item] || [];
-    return tests.length === 0 || tests.some((test) => test.status !== 'passed');
-  });
+  const notPassing = unchanged.filter((item) => !onlyPasses(result.set.ids[item]));
   if (notPassing.length > 0) return `--unchanged needs a passing test for each ID. No passing test carries: ${notPassing.join(', ')}`;
   return null;
 }
 
 /**
  * forgectl task red <T> [--unchanged <IDs> --decision D-nnn]: { ok, lines }. Runs the task line, needs a failing test per automated ID, freezes the test files.
- * @remarks `--unchanged` is the way out after a change that did not change behaviour: those IDs need a passing test instead of a failing one,
- * the decision is recorded and the IDs are listed at the gate.
+ * @remarks `--unchanged` is the way out when no honest failing test exists: a change did not change behaviour, or code from before this task
+ * already does it (an ID moved between cards, a test-only card). Those IDs need a passing test instead of a failing one, the decision is recorded
+ * and the IDs are listed at the gate.
  */
 async function red(ctx, id, options) {
   needFeature(ctx);
@@ -948,7 +1030,8 @@ async function red(ctx, id, options) {
   const card = cardOf(ctx, id);
   const { st, t } = openOwn(ctx, id);
   if (t.state === 'stopped') throw refuse(stopText(id));
-  if (t.enabling) throw refuse(`${id} is an enabling task: it needs no red record. Run: forgectl task green ${id}`);
+  const late = lateEnabling(ctx, card, t);
+  if (t.enabling || (late && late.code.length === 0)) throw refuse(`${id} is an enabling task: it needs no red record. Run: forgectl task green ${id}`);
   const frozen = frozenProblem(ctx, st, t.checkout);
   if (frozen) throw refuse(frozen);
   const contract = runContract(ctx);
@@ -971,9 +1054,9 @@ async function red(ctx, id, options) {
   const heldSame = heldUnchanged(st, t.milestone);
   const open = all.filter((item) => !t.proven.includes(item) && !heldSame.includes(item));
   if (unchanged.length > 0) {
-    const untouched = unchanged.filter((item) => !sameOrRow(item, st.touched));
+    const own = notFromBefore(ctx, card, st, t, unchanged);
     const problem = unchangedProblem(result, open, unchanged)
-      || (untouched.length > 0 ? `--unchanged is only for IDs that a change named (forgectl change impact). No change named: ${untouched.join(', ')}. Write a failing test for them.` : null);
+      || (own.length > 0 ? `--unchanged is only for IDs that a change named (forgectl change impact) or that code from before this task already does. This task changed code before its red run, and no earlier green run passed: ${own.join(', ')}. Take the code out and run it again, or write a failing test for them.` : null);
     if (problem) {
       closeRun(result, 'red', ['--unchanged refused']);
       throw refuse(problem);
@@ -984,12 +1067,12 @@ async function red(ctx, id, options) {
   const restart = wanted.length === 0 && (all.length > 0 || again);
   if (failed.length === 0 && !restart) {
     closeRun(result, 'green', []);
-    throw refuse('no test failed: a test must fail before the code exists');
+    throw refuse(`no test failed: a test must fail before the code exists${unchangedHint(ctx, card, st, t, result, wanted)}`);
   }
   const missing = failingIds(result, wanted);
   if (missing.length > 0) {
     closeRun(result, 'red', [`no failing test for ${missing.length} IDs`]);
-    throw refuse(`no failing test for: ${missing.join(', ')}`);
+    throw refuse(`no failing test for: ${missing.join(', ')}${unchangedHint(ctx, card, st, t, result, missing)}`);
   }
   const tests = {};
   for (const file of files) tests[file] = fileHash(top, file);
@@ -1031,11 +1114,23 @@ function frozenProblem(ctx, st, checkout) {
   return null;
 }
 
-function scopeProblem(ctx, card, st, changed) {
+/**
+ * The scope refusal of a task, or null.
+ * @remarks A file that forge itself makes passes while its text is what forge makes, see rules.ownFiles. A hand-changed one stays outside the card.
+ */
+function scopeProblem(ctx, card, st, t, changed) {
   if (!Array.isArray(card.files) || card.files.length === 0) return `card ${card.id} has no files line: add it below the plan marker`;
   const own = new Set(Object.values(st.frozen).filter((item) => item.task === card.id && item.kind === 'held').map((item) => lower(item.path)));
   const tests = new Set(testFiles(card, changed));
-  const outside = changed.filter((file) => !globMatch(file, card.files) && !tests.has(file) && !own.has(lower(file)));
+  const strange = changed.filter((file) => !globMatch(file, card.files) && !tests.has(file) && !own.has(lower(file)));
+  if (strange.length === 0) return null;
+  const top = ctx.repo.top;
+  const made = require('./rules').ownFiles(ctx);
+  const before = (file) => {
+    const r = git.git(top, ['show', `${t.head}:${file}`]);
+    return r.code === 0 ? r.stdout : null;
+  };
+  const outside = strange.filter((file) => made(file, textOrNull(path.join(top, ...file.split('/'))), before(file)) !== 'fresh');
   if (outside.length === 0) return null;
   const way = card.fixes
     ? `or add the path to the card of ${card.id} in ${plandoc.FIXES}`
@@ -1088,6 +1183,17 @@ function failedRun(ctx, id, t, result, tree, reasons) {
   return refuse(`${text} log: ${result.log}`);
 }
 
+/**
+ * An earlier run for the mixed rule, without the tests that fail now too.
+ * @remarks A card edit between two runs can turn a failure into an expected one (a held test of a later card). Such a test did not pass now, so it is
+ * not flaky. A cut list of names is left as it is.
+ */
+function withoutStillFailing(record, failing) {
+  const passes = (names) => (Array.isArray(names) ? names.filter((name) => !failing.has(name)) : names);
+  const steps = (record.steps || []).map((step) => (step.counts && step.counts.failed > (step.failed || []).length ? step : Object.assign({}, step, { failed: passes(step.failed) })));
+  return Object.assign({}, record, { steps, wasFailed: passes(record.wasFailed) });
+}
+
 /** A refused check before the run: one task.green event with `refused: true` for the cause rules. It is no failed run. */
 function refusedCheck(ctx, id, t, reason, text) {
   ctx.append('task.green', { task: id, verdict: 'fail', ok: false, refused: true, attempt: t.fails, reason, text: cut(text, 200) });
@@ -1125,13 +1231,17 @@ async function green(ctx, id) {
   const card = cardOf(ctx, id);
   const { st, t } = openOwn(ctx, id);
   if (t.state === 'stopped' || t.fails >= MAX_FAILS) throw refuse(stopText(id));
-  if (t.state === 'started' && !t.enabling) throw refuse(`${id} has no red record. Run: forgectl task red ${id}`);
+  const late = lateEnabling(ctx, card, t);
+  if (late && late.code.length > 0) {
+    throw refuse(`${id} has no red record. Its card became an enabling card after the start, and code changed: ${listed(late.code, 5)}. Only a card that changes test files alone may do that. Put its "covers" line back, then: forgectl task red ${id}`);
+  }
+  if (t.state === 'started' && !t.enabling && !late) throw refuse(`${id} has no red record. Run: forgectl task red ${id}`);
   ignoreResults(ctx);
   const frozen = frozenProblem(ctx, st, t.checkout);
   if (frozen) throw refusedCheck(ctx, id, t, 'tests-changed', frozen);
   const top = ctx.repo.top;
   const changed = changedSince(top, t.head, docsOf(ctx));
-  const scope = scopeProblem(ctx, card, st, changed);
+  const scope = scopeProblem(ctx, card, st, t, changed);
   if (scope) throw refusedCheck(ctx, id, t, 'scope', scope);
   otherChecks(ctx, id);
   const contract = runContract(ctx);
@@ -1156,7 +1266,8 @@ async function green(ctx, id) {
   }
   result.record.status = 'green';
   result.record.tightened = verdict.tightened(result.set, result.base);
-  const earlier = evidence.list(ctx, { scope: 'task', task: id, tree, kind: 'task-green', finished: true });
+  const failing = new Set(verdict.failedNames(result.set, Infinity));
+  const earlier = evidence.list(ctx, { scope: 'task', task: id, tree, kind: 'task-green', finished: true }).map((record) => withoutStillFailing(record, failing));
   verdict.applyMixed(result.record, earlier);
   if (result.record.status === 'mixed') {
     const n = (result.record.wasFailed || []).length;
@@ -1170,6 +1281,7 @@ async function green(ctx, id) {
   ctx.append('task.green', {
     task: id, verdict: 'pass', ok: true, tree, run: result.run.run, redRun: t.redRun, attempt: t.fails + 1,
     flaky: flaky.slice(0, MAX_EVENT_NAMES).map((name) => cut(name, NAME_CHARS)), protectedChanged: protectedChanged.slice(0, MAX_EVENT_NAMES),
+    ...(late ? { enabling: true } : {}),
   });
   const set = result.set;
   const lines = [
@@ -1344,7 +1456,7 @@ async function hold(ctx, milestone, fromDir, options) {
   if (files.length > 8) lines.push(`  ... ${files.length - 8} more`);
   if (unchanged.length > 0) lines.push(`unchanged by decision ${opts.decision}: ${listed(unchanged, 12)}. Their passing tests count; the IDs are listed at the gate.`);
   if (neverRed.length > 0) lines.push(`never red (shown at the gate): ${listed(neverRed.map((item) => cut(item, NAME_CHARS)), 3)}`);
-  const todo = list.filter((card) => !(st.tasks[card.id] && st.tasks[card.id].state === 'done') && !isEnabling(card, result.base));
+  const todo = list.filter((card) => !(st.tasks[card.id] && st.tasks[card.id].state === 'done') && !isEnabling(card, result.base, st, contract.coverage));
   const owns = (card) => files.some((item) => (item.tasks || [item.task]).includes(card.id));
   const first = todo.find(owns) || todo[0] || list[0];
   lines.push(`next: forgectl task start ${first.id}`, `log: ${result.log}`);
@@ -1415,7 +1527,8 @@ function reopenTest(ctx, file, options) {
   const lines = [`${item.path} is open again (${item.kind} test of ${item.task}, reopened tests in ${milestoneName(m) || 'the feature'}: ${before + 1}). It is listed at the gate.`];
   lines.push(back
     ? `${item.task} is back at "started". Change the test, then: forgectl task red ${item.task} (the IDs that were red before need no new failing test)`
-    : `Change the test inside a task: its next red run freezes the file again.`);
+    : openIn(st, checkoutId(ctx.repo)) ? `Change the test inside a task: its next red run freezes the file again.`
+      : 'No task is open: change the test and commit it, then start its task. The start freezes the new version.');
   return { ok: true, lines };
 }
 
@@ -1636,7 +1749,8 @@ function todoStep(ctx, st) {
   const base = baselineLib.read(ctx);
   let needsHeld = false;
   try {
-    needsHeld = n !== null && !st.held[String(n)] && !isEnabling(next, base) && automatedIds(next, approvedContract(ctx).coverage).length > 0;
+    const coverage = approvedContract(ctx).coverage;
+    needsHeld = n !== null && !st.held[String(n)] && !isEnabling(next, base, st, coverage) && automatedIds(next, coverage).length > 0;
   } catch (err) {
     needsHeld = false;
   }
@@ -1672,6 +1786,6 @@ function nextStep(ctx) {
 module.exports = {
   TEST_GLOBS, EVENT_TYPES, MAX_FAILS,
   globMatch, testGlobsOf, testFiles, fold, state, openTask, checkoutId, cards, automatedIds,
-  start, red, green, hold, reopenTest, retry, settleCommit, changedSinceRed, changedText,
+  withoutTests, start, red, green, hold, reopenTest, retry, settleCommit, changedSinceRed, changedText,
   milestoneBase, range, isFrozen, commitCheck, builderStop, testAuthorMayWrite, testAuthorGlobs, resumeLine, nextStep,
 };

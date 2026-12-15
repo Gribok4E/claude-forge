@@ -6,10 +6,10 @@ Do the steps in order. Nothing touches code after the last final verify.
 
 1. Base. Read `forgectl guide git`, point 5. Run `forgectl base`. When it says "never fetched" or the fetch is older than a day, ask the user to fetch. Behind: ask the user "merge now or later". Now: follow `forgectl guide git`, points 6 and 7. Later: go on; the report will name how far the branch is behind.
 <!-- forge:if tier=M,L -->
-2. Gaps. Run `forgectl trace` and `forgectl trace --tests --all`. For each ID without code or without a test: add a task card with milestone `finish`, then build it with `forgectl task start`, `forgectl task red`, `forgectl task green`. At most 3 rounds, then ask the user.
+2. Gaps. Run `forgectl trace` and `forgectl trace --tests --all`. The second one reads the last verify of this exact code. It prints "no milestone or final verify ran on this code yet" (for example after a merge in step 1): that is no gap. Go on, and run it again when the final verify of step 4 ends. For each ID without code or without a test: add a task card with milestone `finish`, then build it with `forgectl task start`, `forgectl task red`, `forgectl task green`. At most 3 rounds, then ask the user.
 <!-- forge:end -->
 <!-- forge:if tier=S -->
-2. Gaps. Run `forgectl trace` and `forgectl trace --tests --all` once. An ID without a test is a `major` finding of the review in step 5. Fix it there with a card in `fixes.md` (`forgectl guide review`, step 6). Never add a card to `spec.md`: that locks code.
+2. Gaps. Run `forgectl trace` now. Run `forgectl trace --tests --all` once, but only when the final verify of step 4 ended: before it no test counts. An ID without a test is a `major` finding of the review in step 5. Fix it there with a card in `fixes.md` (`forgectl guide review`, step 6). Never add a card to `spec.md`: that locks code.
 <!-- forge:end -->
 <!-- forge:if tier=M,L -->
 3. README.md and CLAUDE.md, now and not later: a change outside the docs folder makes the final evidence stale.
@@ -49,7 +49,7 @@ Do the steps in order. Nothing touches code after the last final verify.
 <!-- forge:if depth=deep -->
    Deep: `forgectl deep start final-verify` walks the guide.
 <!-- forge:end -->
-8. Run `forgectl clean`. Kept or unknown items: ask the user once with the list, then `forgectl clean --drop <ids>` or `forgectl clean --keep <id> --reason "<text>"`. Images: show the sizes, ask, and run `forgectl clean --images` only after a yes. Then run `forgectl clean --check`.
+8. Run `forgectl clean`. Kept or unknown items: ask the user once with the list, then `forgectl clean --drop <ids>` or `forgectl clean --keep <id> --reason "<text>"`. Images: show the sizes, ask, and run `forgectl clean --images` only after a yes. When it prints git commands for a terminal outside Claude Code: show them to the user and wait. Then run `forgectl clean --check`.
 <!-- forge:if tier=M,L -->
 9. Run `forgectl retro --scope finish`. Show the candidates. They never block.
 <!-- forge:end -->

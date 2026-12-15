@@ -52,12 +52,14 @@ The block has this form. `<git common dir>` is the output of `git rev-parse --gi
     "failIfUnavailable": true,
     "allowUnsandboxedCommands": false,
     "filesystem": {
-      "allowWrite": ["<personal>", "<git common dir>/worktrees"],
+      "allowWrite": ["<personal>"],
       "denyWrite": ["<git common dir>/forge/approvals", "<personal>/approved"]
     }
   }
 }
 ```
+
+Claude Code keeps `.git/worktrees` read-only for Bash. When `forgectl clean` cannot remove a worktree, it prints the git commands for your own terminal.
 
 Without the block forge still runs, but status and every gate proposal print `Weakened: sandbox off`. Windows has no sandbox: there the line is always printed.
 

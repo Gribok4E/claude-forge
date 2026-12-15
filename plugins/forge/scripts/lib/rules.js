@@ -956,6 +956,48 @@ function exportRun(ctx, options) {
   return { ok, check, lines: ok ? [exportLine(plan, check)] : problems, problems, files: plan.built.files.length, cases: plan.built.cases, folder: plan.folder.rel };
 }
 
+function exportState(plan, rel, now) {
+  const name = rel.slice(rel.lastIndexOf('/') + 1);
+  if (!plan || !plan.ok || rel !== `${plan.folder.rel}/${name}` || !EXPORT_FILE.test(name)) return null;
+  const want = plan.built.files.find((file) => file.name === name);
+  return (want ? sameText(now, want.json) : now === null) ? 'fresh' : 'changed';
+}
+
+function ruleBlocks(text) {
+  const out = new Map();
+  for (const rule of require('./specdoc').parseDomain(text || '').rules) out.set(rule.id, `${out.get(rule.id) || ''}${rule.block.join('\n')}\n`);
+  return out;
+}
+
+function domainState(ctx, now, before) {
+  const gate = ctx.feature.control.gates && ctx.feature.control.gates.spec;
+  if (now === null || !gate || !gate.approved) return 'changed';
+  const hashes = gate.approved.hashes || {};
+  const head = `${domainRelOf(ctx)}#rules:`;
+  const key = Object.keys(hashes).find((name) => name.startsWith(head));
+  const approved = key ? key.slice(head.length).split(',') : [];
+  if (key && require('./specdoc').rulesHash(now, approved) !== hashes[key]) return 'changed';
+  const [a, b] = [ruleBlocks(before), ruleBlocks(now)];
+  return [...a.keys(), ...b.keys()].every((id) => approved.includes(id) || a.get(id) === b.get(id)) ? 'fresh' : 'changed';
+}
+
+/**
+ * The files that forge itself makes: ownFiles(ctx) -> state(rel, now, before), with now and before as the new and the old text of the file (null = no file).
+ * 'fresh': a rule file that equals a fresh export, a rule file that the export removed, or the domain file when every changed rule has its approved text.
+ * 'changed': such a file with other content. null: not a file of forge.
+ * @remarks Writes no file and no event. Without an approved spec and plan a rule file gives null.
+ */
+function ownFiles(ctx) {
+  needFeature(ctx);
+  let plan = null;
+  try {
+    plan = exportPlan(ctx, true);
+  } catch (err) {
+    plan = null;
+  }
+  return (rel, now, before) => (rel === domainRelOf(ctx) ? domainState(ctx, now, before) : exportState(plan, rel, now));
+}
+
 /** The milestone check of the verify command: the rule files equal the approved spec. { ok, problems, lines }. */
 function exportCheck(ctx) {
   return exportRun(ctx, { check: true });
@@ -1073,6 +1115,6 @@ function routesCheck(ctx) {
 // #endregion
 
 module.exports = {
-  lint, gateLint, exportRules, requiredIds, requiredRows, gateSummary, sensitive, doneFacts, lintFeature, architectureText, exportRun, exportCheck, routesRun, routesCheck,
+  lint, gateLint, exportRules, requiredIds, requiredRows, gateSummary, sensitive, doneFacts, lintFeature, architectureText, exportRun, exportCheck, ownFiles, routesRun, routesCheck,
   section, tables, linesOf, CATEGORIES, ACTORS, MAX_ROWS, MAX_CASES,
 };

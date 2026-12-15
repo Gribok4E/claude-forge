@@ -111,7 +111,18 @@ function traceExamples(docs, known, out) {
   }
 }
 
+/** The IDs of the task cards in the plan part of a tier S spec.md. */
+function cardIds(docs) {
+  if (docs.tier !== 'S') return new Set();
+  return new Set(require('./plandoc').parseTasks(docs.texts.spec).map((card) => card.id));
+}
+
+/**
+ * T21: each decided rule or scope decision names what carries it.
+ * @remarks A task card of spec.md (tier S) carries a scope decision only. A rule needs an ID that a test can prove.
+ */
 function traceCarriers(docs, known, out) {
+  const cards = cardIds(docs);
   for (const item of docs.decisions.items) {
     if (!item.id || !/^D-/.test(item.id) || item.state !== 'decided' || !['rule', 'scope'].includes(item.kind)) continue;
     const carrier = item.f.carrier || '';
@@ -120,7 +131,9 @@ function traceCarriers(docs, known, out) {
     } else if (!/^no effect \(.+\)$/.test(carrier)) {
       for (const id of carrier.split(',').map((part) => part.trim()).filter(Boolean)) {
         if (known.withdrawn.has(id)) out.push(problem('T21', item.id, `${item.id}: carrier ${id} is withdrawn`));
-        else if (!known.own.has(id) && !known.rules.has(id) && !known.rows.has(id)) out.push(problem('T21', item.id, `${item.id}: carrier ${id} does not exist`));
+        else if (cards.has(id)) {
+          if (item.kind !== 'scope') out.push(problem('T21', item.id, `${item.id}: carrier ${id} is a task card. A rule decision needs an R, AC, BR or A`));
+        } else if (!known.own.has(id) && !known.rules.has(id) && !known.rows.has(id)) out.push(problem('T21', item.id, `${item.id}: carrier ${id} does not exist`));
       }
     }
   }

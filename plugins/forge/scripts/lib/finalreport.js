@@ -198,6 +198,7 @@ function weakenedTexts(ctx, all) {
   const open = diffcheck && typeof diffcheck.weakenedOpen === 'function' ? quiet(() => diffcheck.weakenedOpen(ctx), []) : [];
   for (const item of Array.isArray(open) ? open : []) out.push(oneLine(typeof item === 'string' ? item : `${item.key || ''} ${item.text || item.reason || ''}`, 200));
   for (const line of quiet(() => require('./gateparts').qualityOff(ctx), [])) out.push(line);
+  for (const line of quiet(() => require('./gateparts').lateProof(ctx, null), [])) out.push(oneLine(line));
   const targets = lib(ctx, 'targets');
   const accepted = targets && typeof targets.guard === 'function' ? quiet(() => targets.guard(ctx, 'integration').accepted, []) : [];
   for (const name of Array.isArray(accepted) ? accepted : []) out.push(`data target ${name} is not local (accepted by the user)`);
@@ -226,7 +227,7 @@ function facts(ctx) {
     clean: cleanState(ctx),
     done: quiet(() => doneOpen(ctx), null),
     base: base ? Object.assign({ current: base.data.tree === undefined || base.data.tree === tree }, base.data) : null,
-    attack: attack ? { current: attack.data.tree === undefined || attack.data.tree === tree, ok: attack.data.ok !== false } : null,
+    attack: attack ? { current: attack.data.tree === undefined || attack.data.tree === tree, ok: attack.data.ok !== false, run: quiet(() => lib(ctx, 'attack').runText(ctx, attack), '') } : null,
     requirements: requirements(ctx),
     size: quiet(() => sizeOf(ctx), null),
     practices: quiet(() => findings.practices(ctx), []),
@@ -291,7 +292,8 @@ function reviewerText(ctx, f) {
 function attackText(f) {
   if (!f.attack) return 'no attack pass recorded';
   if (!f.attack.ok) return 'the last attack pass was not green';
-  return f.attack.current ? 'passed for this tree' : 'passed for an older tree';
+  const run = f.attack.run ? ` (${f.attack.run})` : '';
+  return (f.attack.current ? 'passed for this tree' : 'passed for an older tree') + run;
 }
 
 function cleanupText(f) {

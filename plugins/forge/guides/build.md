@@ -20,7 +20,7 @@ Code is written only inside a task. Every task ends with one commit, and every c
    2. Write the missing tests (unit level). Each test name carries its ID, for example `AC-012.3 rejects a negative amount`.
    3. `forgectl task red <T>`. It needs a result file and a failing test for every ID of the card. It freezes the test files.
       A task that was done before and starts again (after `/forge:change` or a rework) needs a failing test only for the IDs that are new or changed. `forgectl task start` prints them.
-      The change did not change what an ID does (a fixed example, a moved row): no honest failing test exists. Ask the user, write the answer as `D-nnn`, then `forgectl task red <T> --unchanged <IDs> --decision D-nnn`. Those IDs need a passing test. They are listed at the gate.
+      No honest failing test exists for an ID when the change did not change what it does (a fixed example, a moved row), or when code from before this task already does it (an ID moved between cards, a test-only card). Ask the user, write the answer as `D-nnn`, then `forgectl task red <T> --unchanged <IDs> --decision D-nnn`. Those IDs need a passing test. They are listed at the gate. Run it before you change code: code of this task is no reason for `--unchanged`.
    4. Write the code. Stay inside the `files` of the card.
    5. `forgectl task green <T>`. On the second failed run read `forgectl guide debug`. On `STOP` stop and ask the user.
    6. Commit: one commit, the subject starts with the task ID, in the message format of the repo. Stage explicit paths. Then `forgectl next`.
@@ -47,7 +47,7 @@ What the commands refuse, and what to do:
 - `the commit of <T> does not hold the code that was green`: run `forgectl task green <T>` again, then commit only that code.
 - `files outside the card`: remove the change, or follow step 6.
 <!-- forge:if tier=M,L -->
-- `held test would overwrite <file>`: the test file changed after the test author ran. Run the test author again (step 3).
+- `held test would overwrite <file>`: the test file changed after the test author ran. Run the test author again (step 3). A reopened file that another task of the same file changed and committed is kept as it is.
 <!-- forge:end -->
 - `the code changed during the run`: stop every tool that writes files, then run green again.
 - `mixed`: a test failed and passes now with no code change. Run green once more. The test is then listed as flaky at the gate.
@@ -56,13 +56,13 @@ What the commands refuse, and what to do:
 
 Cases:
 - An enabling task (a card with `enabling: T-nnn` and no `covers`) needs no red record: start, code, green, commit.
-- A review finding "missing test" on code that works: the new test cannot fail first. Write its card with `enabling: T-nnn` (the task that built the code) and no `covers`. It is listed at the gate as a task without a red proof.
+- A review finding "missing test" on code that works: the new test cannot fail first. Write its card with `enabling: T-nnn` (the task that built the code) and no `covers`. It is listed at the gate as a task without a red proof. The task is already started: the same card edit works, as long as only test files changed. Then run green.
 <!-- forge:if tier=M,L -->
 - The test author may extend a test file that exists at the base commit. `forgectl task start` then replaces the file with the held version.
 <!-- forge:end -->
 - A new test needs a stub to build: the stub is code, not a test file. It must be inside the `files` of the card.
 <!-- forge:if repo=existing -->
 - Existing repo: tests that failed at the baseline do not count. After the gate is approved, a new `forgectl baseline run` cannot excuse a test that passed at the approved baseline: it is listed as "not excused". Fix it, or the user types `/forge:change`.
-- No tests in the repo: only after the user chose "no tests", run `forgectl baseline run --none`. It records level `none`, and it is red when the verify block runs any test. With level `none` every task is an enabling task, and every summary starts with `No automated tests in this repo.`
 <!-- forge:end -->
+- No tests in the repo before the feature (the user said so, `forgectl baseline run --none` recorded level `none`): only the first task is an enabling task. It creates the test setup. Every later task is test-first, and the tests that tasks add are fine. Only the baseline run itself is red when the repo already has tests. The user wants no automated tests at all: every AC has the level `manual`. Then no task needs a red record, and every gate summary starts with `No automated tests in this repo.`
 - Parallel builders (`forgectl guide parallel`): the main session runs `forgectl brief builder --task <T>` for each builder. The builder reads the `brief:` file and runs step 4 in its own worktree. Nothing else changes.

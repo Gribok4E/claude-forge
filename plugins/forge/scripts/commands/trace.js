@@ -222,6 +222,9 @@ function runEvidence(ctx, args) {
   const missing = rows.filter((row) => row.state === 'red' || row.state === 'no-test').map((row) => row.ac);
   const absent = wanted === null ? [] : [...wanted].filter((id) => !rows.some((row) => row.ac === id));
   const ok = missing.length === 0 && absent.length === 0 && rows.length > 0;
+  if (!ok && typeof evidence.list === 'function' && !evidence.list(ctx, { tree: ctx.live.tree() }).some((run) => ['milestone', 'final'].includes(run.scope))) {
+    ctx.out.line('trace tests: no milestone or final verify ran on this code yet, so no test counts. Run forgectl verify --final, then this command again.');
+  }
   ctx.out.lines(evidence.formatTrace(rows));
   for (const id of absent) ctx.out.line(`${id}: not in the coverage map of the plan`);
   if (rows.length === 0) ctx.out.line('trace tests: FAIL  no criterion to check');

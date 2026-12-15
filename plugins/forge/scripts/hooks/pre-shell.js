@@ -145,7 +145,7 @@ function guardRules(h, command, rules, state, load) {
   const projects = /\bcompose\b/.test(command) ? ownProjects(state, load) : [];
   const hit = shellguard.check(command, guardCtx(h, rules, 'rules', projects)).hit;
   if (hit === null) return null;
-  const values = { text: hit.text, segment: hit.segment };
+  const values = { text: hit.text, segment: hit.segment, route: hit.route };
   const data = { rule: hit.id, class: hit.class, agent: h.actor.agentType, mode: h.actor.mode };
   if (hit.decision === 'deny') {
     record(state, EVENT.denied, data);

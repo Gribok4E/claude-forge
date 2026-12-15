@@ -447,8 +447,25 @@ test('summary: after an approval each rule is marked new, changed, unchanged or 
   w.edit('domain', 'One export holds at most 10,000 invoices.', 'One export holds at most 20,000 invoices.');
   w.edit('spec', '- BR-017 new', '- BR-018 new');
   const extra = gate.summary(fresh(w)).extra.join('\n');
-  assert.match(extra, /^Rules since the last approval: BR-014 unchanged \(spec: new\), BR-015 unchanged \(spec: relied on\), BR-016 changed \(spec: new\), BR-018 new \(spec: new\), BR-017 removed\. Edge rows /m);
+  assert.match(extra, /^Rules since the last approval: BR-016 changed \(spec: new\), BR-018 new \(spec: new\), BR-017 removed, 2 unchanged\. Edge rows /m);
   assert.doesNotMatch(extra, /^Rules: /m);
+});
+
+test('summary: a changed rule behind ten unchanged ones is named first, so the cut line still shows it', () => {
+  const w = checked(world());
+  const more = Array.from({ length: 10 }, (_, i) => `- BR-${100 + i} relied on`).join('\n');
+  w.edit('spec', '- BR-014 new', `${more}\n- BR-014 new`);
+  const ctx = fresh(w);
+  const dir = path.join(ctx.feature.paths.approved, 'spec');
+  for (const rel of [SPEC, 'docs/domain.md']) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), w.repo.read(rel));
+  }
+  approveFixture(ctx, 'spec', [SPEC, RULES_KEY]);
+  const line = () => gate.summary(fresh(w)).extra.find((item) => item.startsWith('Rules since the last approval: '));
+  assert.match(line(), /^Rules since the last approval: no rule changed \(14 unchanged\)\. /);
+  w.edit('domain', 'One export holds at most 10,000 invoices.', 'One export holds at most 20,000 invoices.');
+  assert.match(line(), /^Rules since the last approval: BR-016 changed \(spec: new\), 13 unchanged\. /);
 });
 
 test('summary: a manual criterion is counted with its reason; an empty list gives no line', () => {

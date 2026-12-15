@@ -51,28 +51,14 @@ function where(facts) {
 }
 
 /**
- * The settings block to print: the block of protected-sandbox, plus the git worktrees folder of the repo in allowWrite.
- * <remarks>The worktrees folder is added only when no protected folder lies inside it, so denyWrite still covers every approval.</remarks>
+ * The settings block to print.
+ * <remarks>It never names .git/worktrees: Claude Code keeps that folder read-only for Bash whatever allowWrite says, so forgectl clean prints the commands for the user.</remarks>
  */
 function fixBlock(facts) {
-  const text = sandbox.block(facts.folders, facts.personal);
-  const dir = facts.worktrees;
-  if (!dir || facts.folders.some((folder) => paths.isInside(folder, dir))) return text;
-  const data = JSON.parse(text);
-  const fsBox = data.sandbox.filesystem;
-  data.sandbox.filesystem = { allowWrite: (fsBox.allowWrite || []).concat(dir), denyWrite: fsBox.denyWrite };
-  return JSON.stringify(data, null, 2);
+  return sandbox.block(facts.folders, facts.personal);
 }
 
-/** True when the settings let Bash write the git worktrees folder, or when there is no such folder to check. */
-function worktreesWritable(facts) {
-  const dir = facts.worktrees;
-  if (!dir || !facts.merged || facts.merged.enabled !== true) return true;
-  if (facts.merged.denyWrite.some((entry) => paths.isInside(dir, entry))) return false;
-  return facts.merged.allowWrite.some((entry) => paths.isInside(dir, entry));
-}
-
-/** Pure verdict. facts: the result of protected-sandbox state() plus { forged: [text], worktrees: the git worktrees folder or null }. */
+/** Pure verdict. facts: the result of protected-sandbox state() plus { forged: [text] }. */
 function judge(facts) {
   const forged = facts.forged || [];
   if (facts.platform !== 'win32' && facts.problems.length > 0) {
@@ -101,13 +87,6 @@ function judge(facts) {
       fix: 'nothing to set. Status and every gate proposal print the line "Weakened: sandbox off"',
     };
   }
-  if (!worktreesWritable(facts)) {
-    return {
-      status: 'warn',
-      line: `sandbox: Bash cannot write ${facts.worktrees}. forgectl clean cannot remove git worktrees or their branches`,
-      fix: `add this block to ${where(facts)}, merged with what the file holds, then start a new session. Forge never writes a settings file. ${fixBlock(facts)}`,
-    };
-  }
   if (facts.merged.broken.length > 0) {
     return { status: 'warn', line: `sandbox: cannot read ${facts.merged.broken.join(', ')}`, fix: 'fix the JSON of that file, then run /forge:doctor again' };
   }
@@ -117,7 +96,6 @@ function judge(facts) {
 function run(ctx) {
   const facts = sandbox.state({ env: ctx.env || process.env, repo: ctx.repo, personal: ctx.personal });
   facts.forged = ctx.repo && ctx.controlRoot ? forgeries(ctx.controlRoot) : [];
-  facts.worktrees = ctx.repo && ctx.repo.commonDir ? path.join(ctx.repo.commonDir, 'worktrees') : null;
   return judge(facts);
 }
 

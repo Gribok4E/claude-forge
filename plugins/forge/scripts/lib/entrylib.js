@@ -103,12 +103,27 @@ function lastDoctor(ctx) {
 }
 
 /**
- * The first failed check of a saved doctor run, or null.
+ * The results of a saved doctor run. The sandbox row is judged again now: the user changes it by a settings file, also after the saved run.
+ * <remarks>It only reads files, so it is quick. When the check itself fails, the saved row stays.</remarks>
+ */
+function freshResults(ctx, run) {
+  return (run && Array.isArray(run.results) ? run.results : []).map((item) => {
+    if (!item || item.name !== 'sandbox') return item;
+    try {
+      return Object.assign({ name: 'sandbox' }, require('../doctor/sandbox').run(ctx));
+    } catch (err) {
+      return item;
+    }
+  });
+}
+
+/**
+ * The first failed check of a saved doctor run, or null. The sandbox row is fresh (see freshResults).
  * <remarks>A saved hooks-alive failure does not count while a hook touched the alive file in the last 60 s.</remarks>
  */
 function failedCheck(ctx, run) {
   const hookNow = Boolean(ctx.alive && ctx.alive.fresh);
-  return (run && Array.isArray(run.results) ? run.results : []).find((item) => item && item.status === 'fail' && !(hookNow && item.name === 'hooks-alive')) || null;
+  return freshResults(ctx, run).find((item) => item && item.status === 'fail' && !(hookNow && item.name === 'hooks-alive')) || null;
 }
 
 /** The machine line from the saved doctor run of this repository: { line, fail }. fail is the line of the first failed check (see failedCheck), or null. */
@@ -117,7 +132,7 @@ function machine(ctx) {
   if (!run) return { line: 'Machine: not checked in the last 12 hours. The user can type /forge:doctor', fail: null };
   const failed = failedCheck(ctx, run);
   if (failed) return { line: 'Machine: FAIL', fail: oneLine(failed.line || failed.name || 'a check failed') };
-  const warns = run.results.filter((item) => item && item.status === 'warn').length;
+  const warns = freshResults(ctx, run).filter((item) => item && item.status === 'warn').length;
   return { line: `Machine: ok (last doctor run${warns > 0 ? `, ${warns} warning${warns > 1 ? 's' : ''}` : ''})`, fail: null };
 }
 

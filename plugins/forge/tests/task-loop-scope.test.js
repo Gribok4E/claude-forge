@@ -163,7 +163,7 @@ test('BK-025: red --unchanged on a first-round task is refused, even with an ans
   toy.write('src/refuse.txt', 'yes\n');
   assert.strictEqual(
     await message(() => taskloop.red(toy.ctx, 'T-002', { unchanged: ['AC-001.1', 'AC-001.2'], decision: 'D-001' })),
-    '--unchanged is only for IDs that a change named (forgectl change impact). No change named: AC-001.1, AC-001.2. Write a failing test for them.',
+    '--unchanged is only for IDs that a change named (forgectl change impact) or that code from before this task already does. This task changed code before its red run, and no earlier green run passed: AC-001.1, AC-001.2. Take the code out and run it again, or write a failing test for them.',
   );
   assert.strictEqual(store.lastEvent(toy.ctx, 'task.red'), null);
 });

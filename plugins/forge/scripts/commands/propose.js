@@ -14,7 +14,10 @@ const MAX_COPY_FILES = 500;
 const MAX_DIFF_CELLS = 4000000;
 const MAX_ITEM_CHARS = 200;
 const MAX_LINT_LINES = 5;
+const NO_TESTS = 'No automated tests in this repo.';
 const CUT_MARK = ' (see the full lists)';
+/** Summary lines that end with a path the reader must open: they are printed whole, the other lines are cut by ctx.out.line. */
+const PATH_LINE = /^(?:Changed since last approval|Full lists): /;
 const AGENT_DIR = '.claude/worktrees/';
 const REJECTED_NOTE = 'This gate was rejected 3 times. Stop patching. Ask the user what is wrong at the root.';
 
@@ -491,7 +494,7 @@ function optionalLib(ctx, name) {
 }
 
 function refuse(ctx, code, text) {
-  ctx.out.line(`REFUSED ${code}: ${text}`);
+  (/ Log: /.test(text) ? ctx.out.long : ctx.out.line)(`REFUSED ${code}: ${text}`);
   return 1;
 }
 
@@ -553,14 +556,22 @@ function outsideLine(ctx) {
   return (found.names.length > 5 ? `${shown} and ${found.names.length - 5} more` : shown) + agents;
 }
 
+function withoutTests(ctx) {
+  const loop = optionalLib(ctx, 'taskloop');
+  return Boolean(loop && typeof loop.withoutTests === 'function' && loop.withoutTests(ctx));
+}
+
 function printSummary(ctx, gate, info) {
   const s = info.summary;
   const featureName = ctx.feature ? ctx.feature.name : info.feature;
   const tier = ctx.feature && ctx.feature.control.tier ? `  tier ${ctx.feature.control.tier}` : '';
+  const record = ctx.feature ? ctx.feature.control.gates[gate.name] : null;
+  const since = record && record.approved ? ' since its last approval' : '';
   const replaces = info.n >= 2 ? `, replaces proposal ${info.n - 1}` : '';
-  const lines = [`PROPOSAL ${gate.name}  feature ${featureName}${tier}  (proposal ${info.n} for this gate${replaces})`];
+  const lines = [`PROPOSAL ${gate.name}  feature ${featureName}${tier}  (proposal ${info.n} for this gate${since}${replaces})`];
   lines.push(...documentLines(ctx.repo.top, info.docs, info.hashes));
   const what = s.what.map(oneLine).filter(Boolean).slice(0, 3);
+  if (ctx.feature && withoutTests(ctx)) what.unshift(NO_TESTS);
   lines.push('What it is: ' + (what[0] || 'none'), ...what.slice(1).map((line) => '  ' + line));
   lines.push(...s.extra.slice(0, 20).map((line) => line.replace(/\s+$/, '')));
   lines.push('Changed since last approval: ' + info.changed.text + (info.diffLog ? ` (full diff: ${info.diffLog})` : ''));
@@ -574,7 +585,7 @@ function printSummary(ctx, gate, info) {
   if (ctx.feature && unlocksCode(ctx, gate)) lines.push('Changed outside docs: ' + outsideLine(ctx));
   lines.push(`To approve, the user types alone on one line:  /forge:approve ${gate.name} ${state.proposalId(info.hashes, gate.kind === 'adopt' ? ctx.gateArgs : [])}`);
   if (info.n >= 4) lines.push(REJECTED_NOTE);
-  ctx.out.lines(lines);
+  for (const line of lines) (PATH_LINE.test(line) ? ctx.out.long : ctx.out.line)(line);
   return lines;
 }
 

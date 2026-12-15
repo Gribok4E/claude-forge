@@ -201,6 +201,25 @@ function recordPass(ctx, data) {
   return ctx.append('attack.passed', { phase: given.phase, round, proposed, confirmed, rejected, ok: confirmed === 0, tree });
 }
 
+/**
+ * Which forge:attacker run stands behind a recorded pass, as one text.
+ * @remarks The pass comes from a findings file that the main thread adds, also again after a fix. Only a finished agent run (agent.stopped) between the
+ * last code change, or the pass before it, and this pass proves that an attacker looked at this code.
+ */
+function runText(ctx, passEvent) {
+  const store = require('./store');
+  const events = store.events(ctx, { type: ['task.started', 'task.committed', 'attack.passed', 'agent.stopped'] }).filter((event) => event.seq < passEvent.seq);
+  const first = events.find((event) => event.type === 'task.started');
+  const from = first ? first.seq : 0;
+  const code = events.filter((event) => event.type === 'task.committed' || (event.type === 'attack.passed' && event.data.tree !== passEvent.data.tree));
+  const changed = Math.max(0, ...code.map((event) => event.seq));
+  const runs = events.filter((event) => event.type === 'agent.stopped' && event.seq > from && event.data.blocked !== true && roleOf(event.data.role) === 'attacker');
+  const fresh = runs.filter((event) => event.seq > changed).length;
+  if (fresh > 0) return `forge:attacker, ${fresh} run${fresh === 1 ? '' : 's'} since the last recorded code change`;
+  if (runs.length > 0) return 'no new forge:attacker run after the last code change: Claude added the findings file again';
+  return 'no forge:attacker run is recorded: Claude added the findings file';
+}
+
 /** True when a second round is allowed: round 1 confirmed a finding. */
 function secondRoundDue(passEvent) {
   const data = passEvent && passEvent.data ? passEvent.data : passEvent;
@@ -210,6 +229,6 @@ function secondRoundDue(passEvent) {
 // #endregion
 
 module.exports = {
-  writeLimit, denyText, attackFolder, isLocalHost, isLocalUrl, checkInternalNetwork, runEnv, subagentRules, recordPass, secondRoundDue,
+  writeLimit, denyText, attackFolder, isLocalHost, isLocalUrl, checkInternalNetwork, runEnv, subagentRules, recordPass, runText, secondRoundDue,
   TEXTS, PHASES, MAX_ROUNDS, LOCAL_MODE,
 };

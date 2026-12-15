@@ -49,9 +49,9 @@ const COMMIT_VALUE_FLAGS = new Set([
   '--reedit-message', '--fixup', '--squash', '--cleanup', '--pathspec-from-file', '--trailer',
 ]);
 
-/** Texts of the shell guard that are not rule texts. */
+/** Texts of the shell guard that are not rule texts. S-DENY with route: the rule text itself names the allowed way (rules/danger.json, "route": true). */
 const messages = {
-  'S-DENY': (v) => `forge: blocked: ${v.text} (${v.segment}). Do not try another command for the same effect. Tell the user.`,
+  'S-DENY': (v) => `forge: blocked: ${v.text} (${v.segment}). ${v.route ? 'Nothing ran. Do it now the way this text says.' : 'Do not try another command for the same effect. Tell the user.'}`,
   'S-ROLE': (v) => `forge: role ${v.role} may not run "forgectl ${v.cmd}". Allowed: ${v.list || 'none'}.`,
   'S-NOWRITE': (v) => `forge: role ${v.role} writes no file (${v.segment}). Put what you found into your final message for the main thread.`,
   'S-NOSHELL': (v) => `forge: role ${v.role} runs no shell command here. Put what you need into your final message for the main thread.`,
@@ -421,6 +421,65 @@ function pluginShown(root) {
   return typeof root === 'string' && root.trim() !== '' ? root.replace(/[\\/]+$/, '') : '<plugin root>';
 }
 
+/** The words of one simple command, with the quotes noted: [{ text, quoted }]. null when the command has any shell syntax besides plain words and literal quotes. */
+function literalWords(command) {
+  const found = [];
+  let word = null;
+  for (let i = 0; i < command.length; i += 1) {
+    const c = command[i];
+    if (c === '"' || c === "'") {
+      const end = command.indexOf(c, i + 1);
+      if (end === -1) return null;
+      const text = command.slice(i + 1, end);
+      if (c === '"' && /[\\$`!]/.test(text)) return null;
+      word = word || { text: '', quoted: true };
+      word.text += text;
+      i = end;
+    } else if (c === ' ' || c === '\t') {
+      if (word) found.push(word);
+      word = null;
+    } else if (/[;&|`$<>(){}\\#\r\n]/.test(c) || c.charCodeAt(0) > 126) {
+      return null;
+    } else {
+      word = word || { text: '', quoted: false };
+      word.quoted = false;
+      word.text += c;
+    }
+  }
+  return word ? found.concat(word) : found;
+}
+
+const TEXT_GREP_FLAG = /^-[nrRiEFGHhlLcwoqsvx]+$/;
+const TEXT_COMMIT_FLAG = /^(?:-q|--quiet|--amend|--allow-empty)$/;
+
+/**
+ * The command with its pure text arguments emptied: the message of "git commit -m" and the quoted pattern of "grep".
+ * @remarks The rules that look for a folder of forge read this form, so a text that only names such a folder is no hit. These two commands never open their
+ * text argument as a path and never run it. Any other flag, an operator, an expansion, a comment sign or a quote that is not ASCII gives the command back unchanged.
+ */
+function withoutText(command) {
+  if (typeof command !== 'string' || /[\u2018-\u201f]/.test(command)) return command;
+  const list = literalWords(command);
+  if (list === null || list.length < 3 || list[0].quoted) return command;
+  const out = list.map((item) => item.text);
+  const plainWord = (i, text) => list[i] && !list[i].quoted && list[i].text === text;
+  if (plainWord(0, 'git') && plainWord(1, 'commit')) {
+    for (let i = 2; i < list.length; i += 1) {
+      if (!list[i].quoted && /^(?:-m|-qm|--message)$/.test(out[i]) && list[i + 1] && list[i + 1].quoted) out[(i += 1)] = '""';
+      else if (out[i].startsWith('-') && !TEXT_COMMIT_FLAG.test(out[i])) return command;
+    }
+    return out.join(' ');
+  }
+  if (plainWord(0, 'grep')) {
+    let at = 1;
+    while (at < list.length && !list[at].quoted && TEXT_GREP_FLAG.test(out[at])) at += 1;
+    if (at >= list.length || !list[at].quoted || out[at].startsWith('-') || out.slice(at + 1).some((word) => word.startsWith('-'))) return command;
+    out[at] = '""';
+    return out.join(' ');
+  }
+  return command;
+}
+
 function listsOf(rules, ctx) {
   const lists = [];
   if (ctx.only !== 'rules') lists.push(rules.always);
@@ -439,13 +498,16 @@ function check(command, ctx) {
   const rules = given.rules || loadRules(given.pluginRoot);
   const segments = split(command);
   const all = placeForms(wide(command, given.startDir || given.cwd), given);
+  const plain = withoutText(command);
+  const places = plain === command ? all : placeForms(wide(plain, given.startDir || given.cwd), given);
   let first = null;
   for (const list of listsOf(rules, given)) {
     for (const rule of list) {
-      const segment = matcher(rule, given)(segments, all);
+      const segment = matcher(rule, given)(segments, list === rules.always ? places : all);
       if (segment === null) continue;
       const text = rule.id === 'plugin-folder' ? messages['S-PLUGIN']({ root: pluginShown(given.pluginRoot) }) : rule.text;
       const hit = { id: rule.id, class: rule.class, decision: rule.decision === 'deny' ? 'deny' : 'guard', text, segment: shown(segment) };
+      if (rule.route === true) hit.route = true;
       if (hit.decision === 'deny') return { hit };
       first = first || hit;
     }

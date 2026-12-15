@@ -186,7 +186,7 @@ test('baseline: zero tests without a result file is red', async () => {
   assert.strictEqual(r.code, 1);
   const record = baselineLib.read(ctx);
   assert.deepStrictEqual([record.status, record.reason, record.total], ['red', 'no tests ran', 0]);
-  assert.ok(lines.includes('The baseline is red: no tests ran. Fix the verify block and run it again.'));
+  assert.ok(lines.includes('The baseline is red: no tests ran.') && lines.some((line) => line.endsWith('Then fix the verify block and run it again.')));
   assert.strictEqual(store.lastEvent(ctx, 'baseline.recorded').data.ok, false);
 });
 

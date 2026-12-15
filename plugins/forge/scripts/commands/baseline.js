@@ -98,6 +98,22 @@ function headLine(ctx, record) {
   return base ? `baseline at ${sha} (branch point of ${control.branch} on ${base})` : `baseline at ${sha} (base of ${control.branch})`;
 }
 
+/**
+ * The lines of a red baseline. No test ran: a repo with no tests at the base commit looks the same as a wrong command, so both ways out are named.
+ * @remarks A command that was not found, or that changes tracked files, is wrong also in a repo without tests.
+ */
+function redLines(ctx, record) {
+  const red = `The baseline is red: ${record.reason}.`;
+  const noTests = record.level !== 'none' && /^(?:no tests ran|the command crashed \(exit \d+\) and no tests ran)$/.test(record.reason || '');
+  if (!noTests) return [`${red} Fix the verify block and run it again.`];
+  const gate = verifySource(ctx) === 'spec.md' ? 'spec' : 'plan';
+  return [
+    red,
+    `No test at the base commit ${String(record.baseSha || '').slice(0, 8)} yet (no test folder, or an empty one)? Then the verify block is not wrong. Ask the user "no tests?" now, before forgectl propose ${gate}. On yes run: forgectl baseline run --none`,
+    'The base commit has tests? Then fix the verify block and run it again.',
+  ];
+}
+
 /** The lines that describe a stored baseline record. */
 function recordLines(ctx, record) {
   if (record.kind === 'empty') return ['baseline: empty (new product, nothing to run)'];
@@ -117,7 +133,7 @@ function recordLines(ctx, record) {
       : record.level === 'none' ? ' (the user chose "no tests")' : '';
   lines.push(`level: ${record.level}${cannot}`);
   if (record.warnings > 0) lines.push(`warnings: ${record.warnings} (see log)`);
-  if (record.status !== 'ok') lines.push(`The baseline is red: ${record.reason}. Fix the verify block and run it again.`);
+  if (record.status !== 'ok') lines.push(...redLines(ctx, record));
   lines.push(`log: ${worker.logFile(ctx)}`);
   return lines;
 }

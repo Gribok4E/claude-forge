@@ -195,6 +195,37 @@ function sourcesNotChecked(ctx) {
   }
 }
 
+/** The seq of the newest approval of the gates m1 to m<count>, or 0. */
+function lastMilestoneSeq(ctx, count) {
+  const gates = ctx.feature.control.gates || {};
+  const seqs = Object.keys(gates).filter((name) => /^m\d+$/.test(name) && Number(name.slice(1)) <= count && gates[name].approved).map((name) => Number(gates[name].approved.seq) || 0);
+  return Math.max(0, ...seqs);
+}
+
+/**
+ * Reopened tests and IDs accepted with --unchanged that no milestone gate has shown yet: lines for "Weakened".
+ * before: a milestone number gives the rows of the milestones before it; null (the gate finish) gives the rows of every task.
+ * @remarks A change after /forge:approve m1 reopens tasks of M1. The gate m1 is over, so the next gate lists what they recorded.
+ */
+function lateProof(ctx, before) {
+  const events = require('./store').events(ctx, { type: ['task.started', 'task.red', 'acceptance.held', 'test.reopened'] });
+  const after = lastMilestoneSeq(ctx, before === null ? Infinity : before - 1);
+  const home = {};
+  const out = [];
+  for (const event of events) {
+    const d = event.data || {};
+    if (event.type === 'task.started') home[d.task] = d.milestone;
+    const milestone = d.milestone === undefined ? home[d.task] : d.milestone;
+    if (event.seq <= after || (before !== null && !(Number.isInteger(milestone) && milestone < before))) continue;
+    const where = `${d.task || 'task hold'}${Number.isInteger(milestone) ? `, M${milestone}` : ''}`;
+    if (event.type === 'test.reopened') out.push(`reopened test ${d.file} (${where}): ${oneLine(d.reason || 'no reason').slice(0, 80)}${d.decision ? ` [${d.decision}]` : ''}`);
+    else if (Array.isArray(d.unchanged) && d.unchanged.length > 0) {
+      out.push(`IDs without a new failing test, unchanged by decision${d.decision ? ' ' + d.decision : ''} (${where}): ${d.unchanged.join(', ')}`);
+    }
+  }
+  return [...new Set(out)];
+}
+
 /** Own state of a gate of the feature now: 'approved', 'proposed', 'stale', 'redo', 'none', or null when the feature has no such gate. */
 function ownState(ctx, gate) {
   const row = ctx.state().gates.find((item) => item.gate === gate);
@@ -203,4 +234,4 @@ function ownState(ctx, gate) {
 
 // #endregion
 
-module.exports = { optionalLib, fromProblems, changeLint, hiddenChanges, hiddenLine, uncommitted, committedLint, optionalLints, guardedLint, uiLints, acceptedTargets, qualityOff, sourcesNotChecked, ownState };
+module.exports = { optionalLib, fromProblems, changeLint, hiddenChanges, hiddenLine, uncommitted, committedLint, optionalLints, guardedLint, uiLints, acceptedTargets, qualityOff, sourcesNotChecked, lateProof, ownState };

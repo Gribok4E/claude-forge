@@ -332,7 +332,20 @@ test('the 4th proposal of one gate without an approval adds the note; an approva
   assert.strictEqual(fourth.lines[fourth.lines.length - 1], note);
   await approveGate(w, 'spec');
   w.repo.write('docs/feat/spec.md', '# Spec\n\nnew text\n');
-  assert.strictEqual((await run(w, ['spec'])).lines[0], 'PROPOSAL spec  feature feat  tier M  (proposal 1 for this gate)');
+  assert.strictEqual((await run(w, ['spec'])).lines[0], 'PROPOSAL spec  feature feat  tier M  (proposal 1 for this gate since its last approval)');
+});
+
+test('the summary starts with "No automated tests in this repo." when the baseline has level none and every AC is manual', async () => {
+  const NO_TESTS = 'What it is: No automated tests in this repo.';
+  const plan = (level) => `# Plan\n\n## Milestones\n\n### M1 One\n\n| covers | level | note |\n|---|---|---|\n| AC-001.1 | ${level} | no tests |\n\n<!-- forge:tasks -->\n## Tasks\n`;
+  for (const [base, level, wanted] of [['none', 'manual', true], ['none', 'unit', false], ['full', 'manual', false]]) {
+    const w = build();
+    require('../scripts/lib/baseline').write(w.typed, { kind: 'run', status: 'ok', level: base, failed: [], skipped: [], flaky: [], total: 0 });
+    w.repo.write('docs/feat/plan.md', plan(level));
+    const r = await run(w, ['spec']);
+    assert.strictEqual(r.code, 0, r.lines.join('\n'));
+    assert.strictEqual(r.lines.includes(NO_TESTS), wanted, `${base} ${level}\n${r.lines.join('\n')}`);
+  }
 });
 
 test('a re-proposal says which proposal it replaces; the first proposal after an approval does not', async () => {

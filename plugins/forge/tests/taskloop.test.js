@@ -427,7 +427,7 @@ test('taskloop: a restarted task needs a failing test only for IDs without an ea
   changed.ctx.append('change.assessed', { id: 'C-001', gates: [], changed: ['AC-001.2'], added: [], removed: [], staleTasks: ['T-002'], staleMilestones: ['M1'] });
   taskloop.start(changed.ctx, 'T-002');
   changed.write('tests/more.cases', 'Keeps a second value | src/second.txt | new\n');
-  assert.strictEqual(await message(() => taskloop.red(changed.ctx, 'T-002')), 'no failing test for: AC-001.2');
+  assert.strictEqual(await message(() => taskloop.red(changed.ctx, 'T-002')), 'no failing test for: AC-001.2. If code from before this task already does AC-001.2, ask the user, then: forgectl task red T-002 --unchanged AC-001.2 --decision D-nnn');
 });
 
 test('taskloop: after a change that did not change behaviour, red --unchanged with a decision closes the restart (no deadlock)', async () => {
@@ -442,7 +442,7 @@ test('taskloop: after a change that did not change behaviour, red --unchanged wi
   const started = taskloop.start(ctx, 'T-002');
   assert.ok(started.lines.includes('if the change did not change the behaviour of an ID, no honest failing test exists. Ask the user, then: forgectl task red T-002 --unchanged <IDs> --decision D-nnn'), started.lines.join('\n'));
   toy.write('tests/more.cases', 'Keeps a second value | src/second.txt | new\n');
-  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'no failing test for: AC-001.2');
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'no failing test for: AC-001.2. If code from before this task already does AC-001.2, ask the user, then: forgectl task red T-002 --unchanged AC-001.2 --decision D-nnn');
   assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.2'], decision: 'D-009' })), 'D-009 is not an answered decision in decisions.md');
   assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.1'], decision: 'D-001' })), '--unchanged names IDs that need no new failing test here: AC-001.1. New or changed IDs: AC-001.2');
   toy.write('src/refuse.txt', 'no\n');
@@ -470,7 +470,7 @@ test('taskloop: red without a failing test, without an AC test, without results 
   assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'T-002 has no test files. Write the failing test first.');
 
   toy.write('tests/value.cases', 'AC-001.1 stores the value | src/base.txt | ok\nAC-001.2 refuses an empty text | src/base.txt | ok\n');
-  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'no test failed: a test must fail before the code exists');
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'no test failed: a test must fail before the code exists. If code from before this task already does AC-001.1, AC-001.2, ask the user, then: forgectl task red T-002 --unchanged AC-001.1,AC-001.2 --decision D-nnn');
 
   toy.write('tests/value.cases', 'AC-001.1 stores the value | src/value.txt | new\nRefuses an empty text | src/refuse.txt | yes\n');
   assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'no failing test for: AC-001.2');
@@ -661,8 +661,8 @@ test('taskloop: uncommitted code and a commit with other code are refused at the
 
 test('taskloop: one open task per checkout, an incomplete card, no cards', async () => {
   const toy = await startedSecond();
-  assert.strictEqual(await message(() => taskloop.start(toy.ctx, 'T-003')), 'task T-002 is open (started). Finish it first: forgectl task green T-002');
-  assert.strictEqual(await message(() => taskloop.start(toy.ctx, 'T-002')), 'task T-002 is open (started). Finish it first: forgectl task green T-002');
+  assert.strictEqual(await message(() => taskloop.start(toy.ctx, 'T-003')), 'task T-002 is open (started). Finish it first: forgectl task red T-002');
+  assert.strictEqual(await message(() => taskloop.start(toy.ctx, 'T-002')), 'task T-002 is open (started). Finish it first: forgectl task red T-002');
   assert.strictEqual(await message(() => taskloop.start(toy.ctx, 'T-777')), 'unknown task T-777');
 
   const stub = make({ cards: '### T-001 A stub\n- milestone: M1\n- covers: AC-001.1\n' });
@@ -1179,6 +1179,7 @@ test('rework: next names the stale tasks, and task start keeps a reopened held t
   assert.strictEqual(taskloop.nextStep(ctx).line, 'A change made done tasks stale. Build them again: T-002. Next task: forgectl task start T-002');
   const opened = taskloop.reopenTest(ctx, 'tests/held/accept.cases', { reason: 'change C-001: the value is now refused' });
   assert.match(opened.lines[0], /^tests\/held\/accept\.cases is open again/);
+  assert.strictEqual(opened.lines[1], 'No task is open: change the test and commit it, then start its task. The start freezes the new version.');
   const edited = CASES_2 + 'AC-001.1 keeps the value | src/value.txt | new\n';
   toy.write('tests/held/accept.cases', edited);
   toy.commit('change the reopened test');

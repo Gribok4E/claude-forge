@@ -354,6 +354,8 @@ test('plandoc: P10 task references and P11 covered IDs', () => {
 test('plandoc: P12 full cards for M0 and M1, P13 design sections need a task', () => {
   const stub = lintWith((w) => w.edit('plan', '- tests: Ab_001 with two tenants\n- size: S\n', ''));
   assert.deepStrictEqual(stub.map((item) => `${item.id} ${item.msg}`), ['P12 T-002 (M1) must be a full card: no tests (the tests to write first); size is not S, M or L']);
+  const later = lintWith((w) => w.edit('plan', '### T-003 Customer filter\n', '### T-003 Customer filter\n- risk: medium\n'));
+  assert.deepStrictEqual(later.map((item) => item.id), ['P12'], 'a stub may leave a key out, but not give it a wrong value');
   const unnamed = lintWith((w) => w.edit('plan', 'no task: DS-10, DS-11, DS-13, DS-14 (no code of their own)', 'no task: DS-10, DS-11, DS-14 (no code of their own)'));
   assert.deepStrictEqual(unnamed.map((item) => `${item.id} ${item.msg}`), ['P13 DS-13 is in the design of no task. Name it in a task, or write "no task: DS-13 (reason)" above the marker.']);
   const na = lintWith((w) => w.edit('plan', '- design: DS-01, DS-02, DS-03, DS-04, DS-06, DS-12', '- design: DS-01, DS-02, DS-03, DS-04, DS-05, DS-06, DS-12'));

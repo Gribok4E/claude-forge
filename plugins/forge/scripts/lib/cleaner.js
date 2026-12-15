@@ -91,6 +91,22 @@ function parseWorktrees(text) {
   return list;
 }
 
+function listWorktrees(top) {
+  const listed = gitlib.git(top, ['worktree', 'list', '--porcelain']);
+  return listed.code === 0 ? parseWorktrees(listed.stdout) : [];
+}
+
+/**
+ * The worktree records of git whose folder is gone: [{ path, branch, locked }].
+ * <remarks>git never marks a locked record as prunable. Such a record counts only when an entry names its folder or its branch.</remarks>
+ */
+function deadRecords(worktrees, entries) {
+  const ours = (wt) => entries.some((entry) => (entry.kind === 'worktree' && paths.same(entry.ref, wt.path)) || (entry.kind === 'branch' && entry.ref === wt.branch));
+  return worktrees
+    .filter((wt) => !wt.main && (wt.prunable || (!fs.existsSync(wt.path) && ours(wt))))
+    .map((wt) => ({ path: wt.path, branch: wt.branch, locked: wt.locked }));
+}
+
 function readRegistry(ctx) {
   try {
     return registry.read(ctx.controlRoot);
@@ -110,11 +126,10 @@ function phaseOf(ctx) {
 
 function world(ctx, options) {
   const opts = options || {};
-  const listed = gitlib.git(ctx.repo.top, ['worktree', 'list', '--porcelain']);
   let dockerState = opts.docker === false ? 'skipped' : null;
   return {
     top: ctx.repo.top,
-    worktrees: listed.code === 0 ? parseWorktrees(listed.stdout) : [],
+    worktrees: listWorktrees(ctx.repo.top),
     reg: readRegistry(ctx),
     phase: phaseOf(ctx),
     removing: new Set(),
@@ -367,7 +382,10 @@ function removePath(ctx, entry) {
 function removeWorktree(ctx, w, entry, force) {
   const wt = worktreeAt(w, entry.ref);
   if (!wt) return removePath(ctx, entry);
-  if (wt.locked) gitlib.git(w.top, ['worktree', 'unlock', entry.ref]);
+  if (wt.locked) {
+    const unlocked = gitlib.git(w.top, ['worktree', 'unlock', entry.ref]);
+    if (unlocked.code !== 0) return { ok: false, reason: firstLine(unlocked.stderr) };
+  }
   const args = ['worktree', 'remove'].concat(force ? ['--force'] : [], [entry.ref]);
   const r = gitlib.git(w.top, args);
   return r.code === 0 ? { ok: true, how: 'git ' + args.slice(0, -1).join(' ') } : { ok: false, reason: firstLine(r.stderr) };
@@ -504,7 +522,7 @@ function plan(ctx, options) {
   const entries = created.list(ctx).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
   const out = {
     phase: w.phase, remove: [], gone: [], keep: [], wait: [], stay: [], unknown: [], images: [], refused: [], notKept: [],
-    doneFeatures: doneFeatures(w), prunable: w.worktrees.filter((wt) => wt.prunable).length, foreignWorktrees: 0,
+    doneFeatures: doneFeatures(w), records: [], prunable: 0, foreignWorktrees: 0,
     launcher: Boolean(launcherUp(ctx)), docker: null, bytes: 0,
   };
   const dropIt = (entry) => {
@@ -535,6 +553,8 @@ function plan(ctx, options) {
     else out.unknown.push(entry);
   }
   out.notKept = Array.from(drop);
+  out.records = deadRecords(w.worktrees, out.gone.concat(out.remove));
+  out.prunable = out.records.length;
   out.foreignWorktrees = foreignCount(ctx, w, entries);
   out.docker = w.docker();
   out.bytes = out.remove.reduce((sum, entry) => sum + (entry.bytes || 0), 0);
@@ -574,7 +594,20 @@ function record(ctx, data) {
   }
 }
 
-/** Run a plan: removes, appends the removal lines and the event clean.ran. */
+/** Drop the dead worktree records of a plan: { left: [paths still recorded], reason }. */
+function clearRecords(w, records) {
+  if (records.length === 0) return { left: [], reason: null };
+  for (const item of records) if (item.locked) gitlib.git(w.top, ['worktree', 'unlock', item.path]);
+  const r = gitlib.git(w.top, ['worktree', 'prune']);
+  const now = listWorktrees(w.top);
+  const left = records.filter((item) => now.some((wt) => paths.same(wt.path, item.path))).map((item) => item.path);
+  return { left, reason: 'the folder is gone, its git record stays: ' + firstLine(r.stderr) };
+}
+
+/**
+ * Run a plan: removes, appends the removal lines and the event clean.ran.
+ * <remarks>result.records: the worktree records that git could not drop, see deadRecords. A worktree entry stays open while its record stays.</remarks>
+ */
 async function apply(ctx, cleanPlan) {
   needRepo(ctx);
   const w = world(ctx, { docker: cleanPlan.docker === 'skipped' ? false : undefined });
@@ -583,7 +616,12 @@ async function apply(ctx, cleanPlan) {
   const kept = cleanPlan.keep.slice();
   const down = cleanPlan.launcher ? devDown(ctx) : null;
   if (down) notes.push(down);
+  const cleared = clearRecords(w, cleanPlan.records || []);
   for (const entry of cleanPlan.gone) {
+    if (entry.kind === 'worktree' && cleared.left.some((item) => paths.same(item, entry.ref))) {
+      kept.push({ entry, reason: cleared.reason, ask: true, never: false, decided: false });
+      continue;
+    }
     created.markRemoved(ctx, entry.id, { how: entry.how || 'missing', bytes: 0 });
     removed.push({ id: entry.id, kind: entry.kind, bytes: 0, gone: true });
   }
@@ -616,7 +654,12 @@ async function apply(ctx, cleanPlan) {
   }
   gitlib.git(w.top, ['worktree', 'prune']);
   if (removeEmptyTemp(ctx)) notes.push('temp root removed (it was empty)');
-  const result = { removed, kept, unknown: cleanPlan.unknown, images: cleanPlan.images, wait: cleanPlan.wait, bytes, notes };
+  const now = listWorktrees(w.top);
+  for (const item of kept.slice(cleanPlan.keep.length)) {
+    item.locked = item.entry.kind === 'worktree' && now.some((wt) => wt.locked && paths.same(wt.path, item.entry.ref));
+  }
+  const records = deadRecords(now, cleanPlan.gone.concat(cleanPlan.remove));
+  const result = { removed, kept, unknown: cleanPlan.unknown, images: cleanPlan.images, wait: cleanPlan.wait, bytes, notes, records };
   record(ctx, { removed: removed.length, kept: kept.length, unknown: cleanPlan.unknown.length, bytes, check: false });
   return result;
 }
@@ -629,7 +672,7 @@ function leftoversOf(cleanPlan) {
   for (const entry of cleanPlan.unknown) if (!entry.kept) push(entry, 'not in the list');
   for (const image of cleanPlan.images) if (!image.kept) out.push({ id: image.id, kind: 'image', ref: image.ref, reason: 'image: ' + image.reason });
   for (const item of cleanPlan.doneFeatures) out.push({ id: item.feature, kind: 'control', ref: item.feature, reason: 'finished feature whose branch is gone: run forgectl clean' });
-  if (cleanPlan.prunable > 0) out.push({ id: 'prune', kind: 'worktree', ref: `${cleanPlan.prunable} worktree record(s)`, reason: 'the folder is gone: run forgectl clean' });
+  if (cleanPlan.records.length > 0) out.push({ id: 'prune', kind: 'worktree', ref: `${cleanPlan.records.length} worktree record(s)`, reason: 'the folder is gone: run forgectl clean' });
   return out;
 }
 
