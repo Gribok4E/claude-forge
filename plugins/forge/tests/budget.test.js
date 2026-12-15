@@ -56,6 +56,20 @@ test('limitFor and checkDoc: the budgets per tier; plan.md counts only its contr
   assert.strictEqual(budget.checkDoc('spec.md', base.spec, 'M').largest, 5);
 });
 
+test('tier S: the entries of the decisions log do not count, any other text under that heading counts', () => {
+  const entry = (n) => `- D-${String(n).padStart(3, '0')} scope withdrawn 2026-12-06 round-1\n  Q: Which part? A: none.\n  picked: recommended; basis: none; check: n/a; carrier: R-001\n`;
+  const doc = (lines, log, heading) => `${'line\n'.repeat(lines)}## Decisions\n\n### ${heading || 'Log'}\n\n${log}\n## Plan\n\n- T-001: last line\n`;
+  const entries = Array.from({ length: 40 }, (_, i) => entry(i + 1)).join('');
+  const prose = (text, tier) => budget.checkDoc('spec.md', text, tier || 'S').prose;
+  const base0 = prose(doc(0, ''));
+  const full = budget.checkDoc('spec.md', doc(120 - base0, entries), 'S');
+  assert.deepStrictEqual([full.prose, full.problem], [120, null]);
+  assert.strictEqual(budget.checkDoc('spec.md', doc(121 - base0, entries), 'S').problem.code, 'B01');
+  assert.strictEqual(prose(doc(0, entries + 'free text\n  more free text\n')), base0 + 2);
+  assert.strictEqual(prose(doc(0, entries, 'Notes')), base0 + 120, 'entries under another heading count');
+  assert.strictEqual(prose(doc(0, entries), 'M'), base0 + 120, 'tier M has its log in decisions.md');
+});
+
 test('budget on the sample: exit 0 and the report lines', () => {
   const w = world();
   const run = runCommand(w, 'budget', []);
@@ -104,7 +118,7 @@ test('budget at tier S: 121 lines is red; the tier rule on the numbers of the sp
   assert.strictEqual(first.code, 0, first.lines.join('\n'));
   assert.strictEqual(first.lines.filter((line) => /^(design|plan)\.md/.test(line)).length, 0, 'tier S has one document');
   const text = s.repo.read(s.docPath('spec'));
-  const pad = (total) => text.replace('## Non-goals\n', '## Non-goals\n' + Array.from({ length: total - specdoc.proseLines(text) }, (_, i) => `- not ${i}`).join('\n') + '\n');
+  const pad = (total) => text.replace('## Non-goals\n', '## Non-goals\n' + Array.from({ length: total - specdoc.proseLines(text, { skipLog: true }) }, (_, i) => `- not ${i}`).join('\n') + '\n');
   fs.writeFileSync(docFile(s, 'spec.md'), pad(120));
   assert.strictEqual(runCommand(s, 'budget', []).code, 0);
   fs.writeFileSync(docFile(s, 'spec.md'), pad(121));

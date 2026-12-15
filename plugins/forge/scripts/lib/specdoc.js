@@ -403,14 +403,23 @@ const STRUCTURE_LINE = /^(#{2,6} (R|BR)-\d{3}\b|(conditions|examples):$|- (AC-\d
 /**
  * Count prose lines: not empty, not in a code fence, not a table row, not an HTML comment. options.untilMarker: stop at that line.
  * The structure lines that the templates require do not count: the R- and BR- headings, the "conditions:" and "examples:" labels and withdrawn stubs.
+ * options.skipLog: the entries of the decisions log ("### Log") do not count. Other text under that heading counts.
  */
 function proseLines(text, options) {
   const until = options && options.untilMarker ? options.untilMarker : null;
+  const skipLog = Boolean(options && options.skipLog);
   let count = 0;
   let fence = false;
+  let log = false;
+  let entry = false;
   for (const line of linesOf(text)) {
     const trimmed = line.trim();
     if (until && trimmed === until) break;
+    if (skipLog && !fence) {
+      if (/^#{1,3} /.test(line)) log = trimmed === '### Log';
+      entry = log && (D_HEAD.test(line) || AN_HEAD.test(line) || (entry && /^ {2,}\S/.test(line)));
+      if (entry) continue;
+    }
     if (/^```/.test(trimmed)) {
       fence = !fence;
       continue;

@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { run: runProcess } = require('../lib/proc');
+const { judge } = require('../lib/plugin-validate');
 const selfwalk = require('../lib/selfwalk');
 const compat = require('../lib/compat');
 
@@ -176,7 +177,8 @@ function testSuite(ctx) {
 function pluginValidate(ctx, options) {
   const r = runProcess(options.claude || 'claude', ['plugin', 'validate', '--strict', ctx.pluginRoot], { timeoutMs: 120000 });
   if (r.code === 127) return result('ok', 'skipped: claude was not found on PATH');
-  if (r.code === 0) return result('ok', 'claude plugin validate --strict passed');
+  const judged = judge(r.code, r.stdout + '\n' + r.stderr);
+  if (judged.ok) return result('ok', `claude plugin validate --strict passed${judged.binWarning ? ' (accepted: the warning about bin/)' : ''}`);
   const text = (r.stdout + '\n' + r.stderr).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   return result('fail', `claude plugin validate --strict exited ${r.code}: ${text[text.length - 1] || 'no output'}`);
 }

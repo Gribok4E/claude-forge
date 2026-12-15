@@ -14,7 +14,10 @@ function isSeparator(row) {
   return row.every((cell) => /^:?-+:?$/.test(cell));
 }
 
-/** Count one document: { prose, tables: [{ line, rows }] }. options.untilMarker: count only the lines above that line. */
+/**
+ * Count one document: { prose, tables: [{ line, rows }] }. options.untilMarker: count only the lines above that line.
+ * options.skipLog: the entries of the decisions log do not count as prose.
+ */
 function count(text, options) {
   const until = options && options.untilMarker ? options.untilMarker : null;
   const tables = [];
@@ -36,7 +39,7 @@ function count(text, options) {
     if (!isSeparator(specdoc.cells(trimmed))) table.rows += 1;
   }
   for (const item of tables) item.rows = Math.max(item.rows, 0);
-  return { prose: specdoc.proseLines(text, { untilMarker: until }), tables };
+  return { prose: specdoc.proseLines(text, { untilMarker: until, skipLog: Boolean(options && options.skipLog) }), tables };
 }
 
 /** The prose budget of a document name for a tier, or null when the document has none. */
@@ -47,7 +50,7 @@ function limitFor(tier, name) {
 
 /** Count a document against its budget: { name, prose, limit, tables, largest, problem }. problem is a B01 entry or null. */
 function checkDoc(name, text, tier) {
-  const counted = count(text, name === 'plan.md' ? { untilMarker: TASKS_MARKER } : null);
+  const counted = count(text, name === 'plan.md' ? { untilMarker: TASKS_MARKER } : { skipLog: name === 'spec.md' && tier === 'S' });
   const limit = limitFor(tier, name);
   const largest = counted.tables.reduce((max, table) => Math.max(max, table.rows), 0);
   const over = limit !== null && counted.prose > limit;

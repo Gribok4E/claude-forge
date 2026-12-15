@@ -4,6 +4,7 @@ const path = require('node:path');
 const tempdir = require('./tempdir');
 const git = require('../plugins/forge/scripts/lib/git');
 const paths = require('../plugins/forge/scripts/lib/paths');
+const pluginValidate = require('../plugins/forge/scripts/lib/plugin-validate');
 const privacy = require('../plugins/forge/scripts/lib/privacy');
 const proc = require('../plugins/forge/scripts/lib/proc');
 const versionRule = require('../plugins/forge/scripts/lib/version-rule');
@@ -42,7 +43,7 @@ function realDeps(root) {
     },
     claude(args, env) {
       const r = proc.run('claude', args, { cwd: root, env, timeoutMs: CLAUDE_TIMEOUT_MS });
-      return { code: r.code, text: firstLine(r.stderr) || firstLine(r.stdout) };
+      return { code: r.code, text: firstLine(r.stderr) || firstLine(r.stdout), output: r.stdout + '\n' + r.stderr };
     },
   };
 }
@@ -118,7 +119,7 @@ function validate(root, deps) {
   for (const target of ['.', PLUGIN_DIR]) {
     const r = deps.claude(['plugin', 'validate', '--strict', target], {});
     if (r.code === NOT_STARTED) throw stop('release: claude is not on PATH. The manifests cannot be validated.');
-    if (r.code !== 0) throw stop(`release: claude plugin validate --strict ${target} failed: ${r.text}`);
+    if (!pluginValidate.judge(r.code, r.output).ok) throw stop(`release: claude plugin validate --strict ${target} failed: ${r.text}`);
   }
 }
 

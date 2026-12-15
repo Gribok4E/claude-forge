@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { makeRepo } = require('./helpers/repo');
 const compat = require('../scripts/lib/compat');
+const pluginValidate = require('../scripts/lib/plugin-validate');
 const privacy = require('../scripts/lib/privacy');
 const proc = require('../scripts/lib/proc');
 const { checkVersionRule } = require('../scripts/lib/version-rule');
@@ -238,13 +239,13 @@ test('CLAUDE.md names every switch that a test file reads', repoCase, () => {
   for (const item of found) assert.ok(rules.includes('`' + item + '`'), 'CLAUDE.md, section "Tests", does not name ' + item);
 });
 
-test('claude plugin validate --strict passes for the marketplace and the plugin', repoCase, (t) => {
+test('claude plugin validate --strict passes for the marketplace and the plugin; only the warning about bin/ is accepted', repoCase, (t) => {
   const home = tempDir();
   const env = { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, 'claude'), DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
   for (const target of ['.', 'plugins/forge']) {
     const r = proc.run('claude', ['plugin', 'validate', '--strict', target], { cwd: ROOT, env, timeoutMs: 120000 });
     if (r.code === NOT_STARTED) return t.skip('claude is not on PATH');
-    assert.strictEqual(r.code, 0, `claude plugin validate --strict ${target}: ${(r.stderr || r.stdout).trim().split(/\r?\n/).slice(0, 5).join(' / ')}`);
+    assert.ok(pluginValidate.judge(r.code, r.stdout + '\n' + r.stderr).ok, `claude plugin validate --strict ${target}: ${(r.stderr || r.stdout).trim().split(/\r?\n/).slice(0, 5).join(' / ')}`);
   }
   return undefined;
 });

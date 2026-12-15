@@ -835,7 +835,7 @@ function lintProtected(ctx, w, text, tasks, cover, add) {
 }
 
 function lintSmall(w, text, add) {
-  lintBudget('spec.md', text, budget.limitFor('S', 'spec.md'), add, null);
+  lintBudget('spec.md', text, budget.limitFor('S', 'spec.md'), add, { skipLog: true });
   lintVerify(text, add);
   for (const problem of coverage(text, w.acs, { tier: 'S' }).problems) add(problem.rule, problem.msg);
   const notes = specdoc.sections(text).get('Design notes') || designNotes(text);

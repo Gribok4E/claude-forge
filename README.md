@@ -30,7 +30,7 @@ HTTPS needs a stored credential. SSH needs a key in the agent.
 Install a tag, with the full URL (not `owner/repo`):
 
 ```
-claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.0.0
+claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.1.0
 claude plugin install forge@forge
 ```
 
@@ -203,6 +203,25 @@ Run `forgectl doctor --report` and paste the output. Home paths, names, e-mail a
 - The rules for a change of forge itself are in `CLAUDE.md`.
 
 ## Changes
+
+### 1.1.0
+
+Fixes from an attack test of the plugin and from real runs.
+
+What you notice:
+
+- `propose` prints the approve line with an id, for example `/forge:approve spec cbf51c`. Type that line. The id is optional, but with it you approve exactly the text you saw.
+- Tier S needs a baseline run before the spec gate. In a repository with no tests forge asks you first.
+- Tier S: the decisions log does not count in the budget of 120 lines.
+- The sandbox block has no entry for `.git/worktrees` any more. `forgectl clean` prints the git commands for your terminal when the sandbox blocks it.
+
+Changes of the code:
+
+- `scripts/`, approval: the approval hashes the documents themselves. Adopt builds the approvals again from `verify.md`.
+- `scripts/`, hooks: the shell guard refuses more ways around the gate and fewer harmless commands. The end of a spec-checker run stores its rows, and an open blocker row stops the spec gate.
+- `scripts/`, task loop: an ID that moved to another card, a test shared by two cards and a card with tests only can be finished. After a baseline with no tests only the first task needs no red run.
+- `scripts/`, verify: files outside the task cards are red at every level. The files that forge writes itself are accepted only when they equal the approved rules.
+- `scripts/`, review and finish: stricter rules for rejected and refuted findings. The finish report says if the attacker ran again after the last code change.
 
 ### 1.0.0
 

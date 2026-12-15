@@ -4,7 +4,7 @@
 
 ## Summary
 
-<!-- At most 6 lines. The last line is the shape. This one document has a budget of 120 prose lines. -->
+<!-- At most 6 lines. The last line is the shape. This one document has a budget of 120 prose lines. The entries under "### Log" do not count. -->
 <who> can <do what>, so that <why>. Today <what happens now>.
 
 Shape: features=1, areas=1, data=none, contract=none, component=no, ui=none, routes=no
