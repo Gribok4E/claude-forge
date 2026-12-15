@@ -26,6 +26,7 @@ function makePlugin(name, files) {
   fs.rmSync(path.join(plugin, 'scripts', 'lib', 'lessons.js'), { force: true });
   fs.copyFileSync(path.join(SCRIPTS, 'cli.js'), path.join(plugin, 'scripts', 'cli.js'));
   const planted = Object.assign({ '.claude-plugin/plugin.json': '{"name":"forge","version":"1.0.0"}\n' }, files);
+  planted['rules/quality.json'] = fs.readFileSync(path.join(SCRIPTS, '..', 'rules', 'quality.json'), 'utf8');
   for (const name of ['status', 'next', 'guide', 'note', 'entry']) {
     planted[`scripts/commands/${name}.js`] = fs.readFileSync(path.join(SCRIPTS, 'commands', name + '.js'), 'utf8');
   }

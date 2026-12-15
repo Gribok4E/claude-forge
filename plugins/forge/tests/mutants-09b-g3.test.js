@@ -23,7 +23,7 @@ const MUTANTS = [
   { id: 202, name: 'canary: the recipe step unit-tests is not planted at standard depth', file: 'canary.js', tests: 'canary.test.js',
     find: 'return (STEP_ALIASES[step] || [step]).some((name) => STANDARD_STEPS.includes(name));', put: 'return STANDARD_STEPS.includes(step);' },
   { id: 203, name: 'donelist: a level measurement of the cold start counts as proof', file: 'donelist.js', tests: 'donelist.test.js',
-    find: 'const data = latest(events, part.event, part.where, part.has);', put: 'const data = latest(events, part.event, null, part.has);' },
+    find: 'const found = latest(events, part.event, part.where, part.has);', put: 'const found = latest(events, part.event, null, part.has);' },
   { id: 204, name: 'donelist: a missing coverage run is open, never not verified', file: 'donelist.js', tests: 'donelist.test.js',
     find: "if (!data && part.missing === 'not-verified')", put: 'if (false)' },
   { id: 205, name: 'donelist: a parity run with no planted change proves the UI sabotage item', file: 'donelist.js', tests: 'donelist.test.js',

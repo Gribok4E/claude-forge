@@ -231,4 +231,14 @@ function frozen(control) {
   return out;
 }
 
-module.exports = { gatesFor, own, lock, compute, frozen, LIMITS };
+/**
+ * Short id of a proposal: 6 hex characters of the hash of its document hashes and its arguments.
+ * <remarks>The user types it with the approval. A changed document or argument gives another id, so an approval cannot pass to a proposal the user did not see.</remarks>
+ */
+function proposalId(hashes, args) {
+  const keys = Object.keys(hashes || {}).sort();
+  const text = JSON.stringify([keys.map((key) => [key, String(hashes[key])]), (Array.isArray(args) ? args : []).map(String)]);
+  return require('node:crypto').createHash('sha256').update(text).digest('hex').slice(0, 6);
+}
+
+module.exports = { gatesFor, own, proposalId, lock, compute, frozen, LIMITS };

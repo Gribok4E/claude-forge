@@ -4,7 +4,7 @@ const path = require('node:path');
 const tickets = require('./lib/tickets');
 
 const MAX_LINES = 12;
-const USAGE = 'usage: /forge:approve <gate>, /forge:pause or /forge:lessons [list | accept <ids> | retire <ids>]';
+const USAGE = 'usage: /forge:approve <gate> [<id>], /forge:pause or /forge:lessons [list | accept <ids> | retire <ids>]';
 const NO_TICKET = 'this command counts only when the user types it alone on one line. Nothing changed.';
 const BUSY = 'forge is busy (a lock is held). Nothing changed. Type the command again.';
 const LESSON_WRITES = new Set(['accept', 'drop', 'retire', 'level', 'promote']);

@@ -61,12 +61,13 @@ function submodulePaths(dir) {
 function submodules(source, dir, depth) {
   const list = submodulePaths(dir);
   if (list.length === 0 || depth > 8) return { code: 0, stderr: '' };
+  const urls = [];
   for (const item of list) {
     const local = path.join(source, ...item.path.split('/'));
-    if (fs.existsSync(path.join(local, '.git'))) git.git(dir, ['config', `submodule.${item.name}.url`, local]);
+    if (fs.existsSync(path.join(local, '.git'))) urls.push('-c', `submodule.${item.name}.url=${local}`);
   }
   const names = list.map((item) => item.path);
-  const r = git.git(dir, ['-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--quiet', '--', ...names], {
+  const r = git.git(dir, ['-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always', ...urls, 'submodule', 'update', '--init', '--quiet', '--', ...names], {
     timeoutMs: GIT_TIMEOUT_MS, env: { GIT_ALLOW_PROTOCOL: 'file' },
   });
   if (r.code !== 0) {

@@ -39,7 +39,7 @@ test('danger.json: shape, unique ids, known decisions, a text for every rule', (
 
 test('danger.json: the exact texts of the spec', () => {
   const text = (id) => RULES.always.concat(RULES.rules).find((rule) => rule.id === id).text;
-  assert.strictEqual(text('typed-js'), 'forge: typed.js runs only from a command typed by the user. Nothing changed. Do not try another way. Tell the user the exact line to type, for example: /forge:approve <gate>');
+  assert.strictEqual(text('typed-js'), 'forge: typed.js runs only from a command typed by the user. Nothing changed. Do not try another way. Tell the user the exact line to type, for example: /forge:approve <gate> [<id>]');
   const control = 'forge: this command names a folder of forge. Only forgectl reads and writes it. Use: forgectl status , forgectl next , forgectl note "<text>"';
   for (const id of ['control-folder', 'control-folder-built', 'personal-folder', 'plugin-folder']) assert.strictEqual(text(id), control);
   assert.strictEqual(text('typed-dynamic'), text('typed-js'));

@@ -144,6 +144,17 @@ test('BK-010: diffcheck task scope: a card with no files line puts every code fi
   });
 });
 
+test('BK-010: diffcheck milestone scope: one card with no files line does not switch the card check off', () => {
+  const card = (id, files) => [`### ${id} Price rule`, '- milestone: M1', '- covers: AC-001', ...(files ? ['- files: ' + files] : []), '- tests: PriceTests.Price_is_rounded', '- size: S', '- risk: low', '- parallel-safe: yes', ''].join('\n');
+  withFeature({ plan: ['# Plan', '', card('T-001', 'src/Orders/**'), card('T-002', null)].join('\n') }, ({ repo, fresh }) => {
+    repo.write('src/Orders/Price.cs', 'class Price\n{\n    int a;\n    int b;\n}\n');
+    repo.write('src/Billing/Tax.cs', 'class Tax {}\n');
+    repo.commit('feat: price');
+    const result = diffcheck.run(fresh(), { scope: 'final' });
+    assert.deepStrictEqual(result.red.filter((item) => item.kind === 'out-of-scope').map((item) => item.file), ['src/Billing/Tax.cs']);
+  });
+});
+
 test('diffcheck: case clash and binary file', () => {
   withFeature({}, ({ repo, fresh }) => {
     const blob = repo.git(['hash-object', '-w', 'src/Orders/Price.cs']);

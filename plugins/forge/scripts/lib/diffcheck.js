@@ -407,17 +407,18 @@ function outOfScope(w, out) {
 /**
  * Milestone and final scope: a code file that no task card names in its "files" globs is red, as is a committed file under .claude/worktrees.
  * @remarks Code committed with no open task, or before the first task of a milestone, is found here. Protected files, attack tests and build output
- * are left to their own checks. Skipped when a card has no "files" line.
+ * are left to their own checks. A card with no "files" line allows no file, as in outOfScope. Skipped when the plan has no card.
  */
 function outsideCards(w, out) {
   for (const file of w.files) {
     if (isAgentPath(file.path) && file.status !== 'D') out.red.push({ kind: 'out-of-scope', file: file.path, task: '(agent worktree)' });
   }
   const list = w.allCards;
-  if (!Array.isArray(list) || list.length === 0 || list.some((card) => !Array.isArray(card.files) || card.files.length === 0)) return;
+  if (!Array.isArray(list) || list.length === 0) return;
+  const globs = [].concat(...list.map((card) => (Array.isArray(card.files) ? card.files : [])));
   let inCards = null;
   try {
-    inCards = diff.anyGlob([].concat(...list.map((card) => card.files)));
+    inCards = globs.length > 0 ? diff.anyGlob(globs) : () => false;
   } catch (err) {
     return;
   }

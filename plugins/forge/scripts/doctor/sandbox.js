@@ -7,7 +7,7 @@ const registry = require('../lib/registry');
 const ledger = require('../lib/ledger');
 const paths = require('../lib/paths');
 
-const RE_APPROVE = 'forge ignores it. The user approves the gate again: forgectl propose <gate>, then /forge:approve <gate>';
+const RE_APPROVE = 'forge ignores it. The user approves the gate again: forgectl propose <gate>, then /forge:approve <gate> [<id>]';
 
 /** Typed-only ledger events without a seal in the protected store: ['feature "f": ledger event 4 (gate.approved)']. */
 function forgeries(controlRoot) {

@@ -12,6 +12,7 @@
     { "file": "plugins/forge/tests/lesson-write.test.js", "kinds": ["home-path"], "why": "a made-up home path that the lesson lint must refuse" },
     { "file": "plugins/forge/tests/pre-skill-shell.test.js", "kinds": ["id"], "why": "a made-up session id" },
     { "file": "plugins/forge/tests/shellguard.test.js", "kinds": ["home-path"], "why": "made-up plugin folders of the shell guard cases" },
+    { "file": "plugins/forge/tests/shellguard-breakit.test.js", "kinds": ["home-path"], "why": "made-up home, plugin and personal folders of the shell guard cases" },
     { "file": "plugins/forge/tests/tickets.test.js", "kinds": ["id", "home-path"], "why": "a made-up session id and a made-up plugin folder" }
   ]
 }

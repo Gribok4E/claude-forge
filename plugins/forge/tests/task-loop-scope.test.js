@@ -335,7 +335,7 @@ test('BK-013: deleted tests that the old globs missed, and Rust inline tests', (
 
 test('BK-064: Python module skips, skipif, collect_ignore, pytest.ini and node:test expectFailure are listed', () => {
   assert.deepStrictEqual(weakenedOf({
-    'tests/test_calc.py': 'import pytest\nfrom src.calc import add\n\npytestmark = pytest.mark.skip(reason="later")\n\n\n@pytest.mark.skipif(True, reason="flaky")\ndef test_add():\n    assert add(1, 2) == 3\n',
+    'tests/test_calc.py': 'import pytest\nfrom src.calc import add\n\npytestmark = pytest.mark.skip(reason="later")\n\n\n' + '@pytest.mark.skipif(True, reason="flaky")\ndef test_add():\n    assert add(1, 2) == 3\n',
     'pytest.ini': '[pytest]\naddopts = --strict-markers -k "not add" --ignore=polls\n',
     'conftest.py': 'collect_ignore_glob = ["tests/*"]\n',
     'tests/legacy.test.js': "test('old', { expectFailure: true }, () => { throw new Error('x'); });\n",

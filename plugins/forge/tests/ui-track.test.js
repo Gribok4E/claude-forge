@@ -56,7 +56,7 @@ test('BK-082: UI mock and runtime scripts and UI text files are documents while 
   };
   const repo = { top: state.top, linked: false };
   const deps = {
-    pluginRoot: path.resolve('/nowhere/plugin'), personalDir: path.resolve('/nowhere/home/forge'),
+    pluginRoot: path.resolve('/nowhere/plugin'), personalDir: path.resolve('/nowhere/personal/forge'),
     check: (start) => (String(start).startsWith(state.top) ? { state: 'armed', repo, record: { feature: 'f', kind: 'feature' }, controlRoot: path.join(state.top, '.git', 'forge') } : { state: 'none', repo: null, controlRoot: null }),
     loadState: () => state,
     roleOf: () => null,

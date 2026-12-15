@@ -70,6 +70,7 @@ test('bg: a job runs detached and writes its end record; a killed job is lost; a
   assert.deepStrictEqual([res.logRel, res.already], ['logs/bg-facts.log', false]);
   assert.strictEqual(await waitFor(() => stateOf(ctx, 'facts') === 'ok', 20000), true, 'the job ends with code 0');
   const record = readJob(ctx, 'facts');
+  assert.strictEqual(await waitFor(() => store.lastEvent(ctx, 'bg.ended') !== null, 20000), true, 'the end is in the ledger');
   assert.deepStrictEqual([record.v, record.job, record.argv, record.gate, record.code, record.logRel], [1, 'facts', ['status'], 'spec', 0, 'logs/bg-facts.log']);
   assert.ok(record.pid === res.pid && record.endedAt >= record.startedAt && record.ms >= 0);
   assert.match(fs.readFileSync(path.join(ctx.feature.dir, 'logs', 'bg-facts.log'), 'utf8'), /forge /);

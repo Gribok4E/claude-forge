@@ -382,10 +382,12 @@ function damagedCard(ctx, s, name) {
 
 function waitingCard(ctx, s, name) {
   const gate = s.awaited;
+  const record = ctx.feature.control.gates[gate];
+  const id = record && record.proposed ? ' ' + require('./state').proposalId(record.proposed.hashes, []) : '';
   const isDocument = s.lock.code === 'locked' || s.phase === 'product';
   const lines = [
     `forge: ${name} | phase ${s.phase} | waiting for the user`,
-    `The user types: /forge:approve ${gate}`,
+    `The user types: /forge:approve ${gate}${id}`,
     isDocument
       ? `Stop here. Do not edit code. Feedback from the user: change the document, then run forgectl propose ${gate} again.`
       : `Stop here. Feedback from the user: run forgectl rework, change the code, run verify, then run forgectl propose ${gate} again.`,

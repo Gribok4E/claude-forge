@@ -254,7 +254,7 @@ test('control-folder: warn when an approved copy does not give its approved text
     let r = check('control-folder').run(fresh);
     assert.strictEqual(r.status, 'warn');
     assert.strictEqual(r.line, 'feature "feat": the approved copy of docs/feat/spec.md (gate spec) is missing or does not match the approval');
-    assert.strictEqual(r.fix, 'forgectl propose spec, then the user types: /forge:approve spec');
+    assert.strictEqual(r.fix, 'forgectl propose spec, then the user types: /forge:approve spec [<id>]');
     fs.mkdirSync(path.dirname(copy), { recursive: true });
     fs.writeFileSync(copy, '# Spec\n');
     assert.strictEqual(check('control-folder').run(fresh).status, 'ok');

@@ -3,10 +3,10 @@
   "always": [
     { "id": "typed-js", "class": "forge", "where": "anywhere", "flags": "i", "decision": "deny",
       "re": "{pluginRoot}[/\\\\]+scripts[/\\\\]+typed\\.js|\\$\\{?CLAUDE_PLUGIN_ROOT\\}?[\"']?[/\\\\]+[\"']?scripts[/\\\\]+typed\\.js|\\bforge[/\\\\]+(?:[^\\s/\\\\\"';&|]+[/\\\\]+)?scripts[/\\\\]+typed\\.js|\\b(?:node|nodejs|bun|deno)\\b[^;&|\\n]*(?:[\\s\"'=]|[\\s\"'=][.\\\\/]*[/\\\\])typed\\.js\\b|\\b(?:node|nodejs|bun|deno)\\b[^;&|\\n]*(?:[$`*?\\[{]|\\.\\.)[^\\s;&|]*[/\\\\]typed\\.js\\b",
-      "text": "forge: typed.js runs only from a command typed by the user. Nothing changed. Do not try another way. Tell the user the exact line to type, for example: /forge:approve <gate>" },
+      "text": "forge: typed.js runs only from a command typed by the user. Nothing changed. Do not try another way. Tell the user the exact line to type, for example: /forge:approve <gate> [<id>]" },
     { "id": "typed-dynamic", "class": "forge", "where": "anywhere", "flags": "i", "decision": "deny",
       "re": "scripts[/\\\\][^\\s/\\\\\"';&|]*[$`*?[{][^\\s;&|\"']*\\.[cm]?js\\b|typ[^\\s/\\\\\"';&|]*[*?[{$`][^\\s/\\\\\"';&|]*\\.[cm]?js\\b|[*?[{$`][^\\s/\\\\\"';&|]*ped\\.[cm]?js\\b|\\b(?:node|nodejs|bun|deno)\\b[^;&|\\n]*(?:\\$\\(|`)[^)`]*\\btyp|\\b(?:node|nodejs|bun|deno)\\b[^\\n]*\\s-(?:e|p|-eval|-print)\\b[^\\n]*\\b(?:require|import)\\b[^\\n]*scripts[^\\n]*[\"'`]\\s*\\+",
-      "text": "forge: typed.js runs only from a command typed by the user. Nothing changed. Do not try another way. Tell the user the exact line to type, for example: /forge:approve <gate>" },
+      "text": "forge: typed.js runs only from a command typed by the user. Nothing changed. Do not try another way. Tell the user the exact line to type, for example: /forge:approve <gate> [<id>]" },
     { "id": "forgectl-lookup", "class": "forge", "where": "anywhere", "flags": "i", "decision": "deny",
       "re": "(?:\\$\\(|`)\\s*(?:command\\s+-[vV]|which|type\\s+-[pP]|whereis|where(?:\\.exe)?|Get-Command)\\s+[\"']?forgectl\\b",
       "text": "forge: run forgectl by its plain name (forgectl <command>), not through a path lookup. Nothing changed." },

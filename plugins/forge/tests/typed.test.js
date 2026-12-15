@@ -105,7 +105,7 @@ test('T00: usage errors are refused before anything is read, with exit 0', async
     const code = await typed.main(argv, { env: envOf(w.repo), cwd: w.top, stream: box.stream });
     return { code, lines: box.lines };
   };
-  const usage = 'usage: /forge:approve <gate>, /forge:pause or /forge:lessons [list | accept <ids> | retire <ids>]';
+  const usage = 'usage: /forge:approve <gate> [<id>], /forge:pause or /forge:lessons [list | accept <ids> | retire <ids>]';
   refused(await run([]), 'T00', usage);
   refused(await run(['adopt', '--session', SESSION]), 'T00', usage);
   refused(await run(['approve', 'spec']), 'T00', `usage: /forge:approve <gate> [<id>]. Gates: ${ALL}`);

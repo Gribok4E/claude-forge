@@ -396,9 +396,13 @@ test('walk 10: tier S through the real CLI: intake arms the feature, the spec ga
   assert.match(early.stdout, /^REFUSED P06: lint failed: /m, 'no proposal before the checker agents ran');
 
   checkerRuns(small);
+  const bare = forgectl(['propose', 'spec'], top);
+  assert.strictEqual(bare.status, 1, bare.stdout + bare.stderr);
+  assert.match(bare.stdout, /^REFUSED P06: lint failed: baseline/m, 'tier S: no proposal without a baseline');
+  ok(forgectl(['baseline', 'run'], top), 'baseline run');
   const proposed = ok(forgectl(['propose', 'spec'], top), 'propose spec');
   assert.match(proposed.stdout, new RegExp(`^PROPOSAL spec {2}feature ${slugS} {2}tier S `, 'm'));
-  assert.match(proposed.stdout, /\/forge:approve spec$/m);
+  assert.match(proposed.stdout, /\/forge:approve spec [0-9a-f]{6}$/m);
   assert.ok(proposed.stdout.split(/\r?\n/).length <= 41, 'a proposal has at most 40 lines');
   denied(hook('pre-write', writeInput(top, CODE_S)), 'a proposal alone opens nothing');
   denied(hook('pre-skill-shell', skillInput(top, 'claude', 'p-model-s')), 'the approve skill called by the model');
@@ -768,7 +772,10 @@ test('walk 19: the final verify of tier S: no run without a baseline, the done v
   const top = small.top;
   const finals = () => store.events(helper.ctxFor(small, { env })).filter((event) => event.type === 'verify.recorded' && event.data.scope === 'final');
 
+  const stored = baseline.file(helper.ctxFor(small, { env }));
+  fs.renameSync(stored, stored + '.away');
   const early = forgectl(['verify', '--final'], top);
+  fs.renameSync(stored + '.away', stored);
   assert.strictEqual(early.status, 1, early.stdout + early.stderr);
   assert.match(early.stdout + early.stderr, /the baseline is not fresh: no baseline is recorded\. Run: forgectl baseline run/);
   assert.strictEqual(finals().length, 0, 'a refused start is not a verify run');
@@ -909,6 +916,7 @@ test('walk 22: tier S to the end with the toy product: a green final verify, REA
   const docs = `docs/${slug}`;
   repo.write(`${docs}/spec.md`, product.SPEC);
   checkerRuns(repo);
+  ok(forgectl(['baseline', 'run'], top), 'baseline run');
   ok(forgectl(['propose', 'spec'], top), 'propose spec');
   userApproves(top, 'spec', 'p-user-spec-toy');
   repo.git(['add', docs]);
@@ -921,7 +929,6 @@ test('walk 22: tier S to the end with the toy product: a green final verify, REA
   ok(forgectl(['task', 'green', 'T-001'], top), 'task green');
   repo.git(['add', 'src', 'tests']);
   repo.git(['commit', '-q', '-m', 'T-001 round per line']);
-  ok(forgectl(['baseline', 'run'], top), 'baseline run');
 
   const final = ok(forgectl(['verify', '--final'], top), 'verify --final');
   assert.match(final.stdout, /^RESULT: green\.$/m);

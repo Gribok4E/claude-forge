@@ -86,10 +86,10 @@ test('ui-command: U04 map.json is not valid', async (t) => {
 
 test('ui-command: U05 a later gate is needed', async (t) => {
   const w = kitGreen(world(t));
-  assert.deepStrictEqual((await run(w, ['check', '--flows'])).lines, ['ui: check --flows needs the gate ui-kit approved. The user types: /forge:approve ui-kit']);
-  assert.deepStrictEqual((await run(w, ['gen', '--product'])).lines, ['ui: gen --product needs the gate plan approved. The user types: /forge:approve plan']);
-  assert.deepStrictEqual((await run(w, ['check', '--product'])).lines, ['ui: check --product needs the gate plan approved. The user types: /forge:approve plan']);
-  assert.deepStrictEqual((await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000'])).lines, ['ui: check --built needs the gate plan approved. The user types: /forge:approve plan']);
+  assert.deepStrictEqual((await run(w, ['check', '--flows'])).lines, ['ui: check --flows needs the gate ui-kit approved. The user types: /forge:approve ui-kit [<id>]']);
+  assert.deepStrictEqual((await run(w, ['gen', '--product'])).lines, ['ui: gen --product needs the gate plan approved. The user types: /forge:approve plan [<id>]']);
+  assert.deepStrictEqual((await run(w, ['check', '--product'])).lines, ['ui: check --product needs the gate plan approved. The user types: /forge:approve plan [<id>]']);
+  assert.deepStrictEqual((await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000'])).lines, ['ui: check --built needs the gate plan approved. The user types: /forge:approve plan [<id>]']);
 });
 
 test('ui-command: U06, U07 and the other refusals of check --built', async (t) => {

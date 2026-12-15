@@ -28,11 +28,11 @@ const EVENTS = Object.assign(
   group('02', 'FT', 'gate.approved feature.retiered'),
   group('02', 'Fq', 'gate.denied agent.started'),
   group('02', 'q', 'hook.failed'),
-  group('02', '', 'typed.refused guard.asked guard.denied secret.found changed.reported agent.stopped'),
+  group('02', '', 'typed.refused guard.asked guard.denied secret.found changed.reported agent.stopped checker.rows'),
   group('03', 'F', 'feature.updated feature.raised playback.confirmed'),
   group('03', '', 'cites.checked trace.run'),
-  group('04', 'F', 'change.requested evidence.staled'),
-  group('04', '', 'change.assessed change.closed change.reverted env.checked baseline.started baseline.recorded quick.checked'),
+  group('04', 'F', 'change.requested change.closed evidence.staled'),
+  group('04', '', 'change.assessed change.reverted env.checked baseline.started baseline.recorded quick.checked'),
   group('05', 'F', 'task.started task.red task.green task.committed task.retried test.reopened verify.recorded rework.started'),
   group('05', '', 'acceptance.held notverified.added done.checked'),
   group('06', '', 'wave.planned wave.started wave.picked wave.merged wave.aborted wave.authors-planned'),
@@ -56,7 +56,7 @@ const EVENTS = Object.assign(
 const RESERVED_NOUNS = [
   'ticket', 'intake', 'targets', 'baseline', 'lint', 'decision', 'ui', 'wave', 'wt', 'review', 'finding',
   'attack', 'sabotage', 'coldstart', 'coverage', 'clean', 'retro', 'lesson', 'metric', 'quick',
-  'gate', 'agent', 'hook', 'typed', 'guard', 'secret', 'changed', 'playback', 'cites', 'trace', 'change', 'evidence', 'env',
+  'gate', 'agent', 'checker', 'hook', 'typed', 'guard', 'secret', 'changed', 'playback', 'cites', 'trace', 'change', 'evidence', 'env',
   'task', 'test', 'verify', 'rework', 'acceptance', 'notverified', 'done', 'bg', 'deep', 'base', 'pr', 'fix', 'incident',
   'stacklint', 'signals', 'diffcheck', 'canary', 'weakened', 'personal', 'rules', 'spike', 'brief', 'companions',
 ];

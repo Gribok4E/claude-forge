@@ -60,7 +60,7 @@ test('area 01 uses no reserved noun; every noun without a type of area 01 is res
 
 const CATALOGUE = {
   '01': 'feature.armed feature.adopted feature.paused feature.resumed feature.reopened feature.rebranched session.bound note.added cmd.run ledger.repaired forge.updated check.mismatch',
-  '02': 'feature.retiered gate.proposed gate.approved gate.denied typed.refused guard.asked guard.denied secret.found changed.reported agent.started agent.stopped hook.failed',
+  '02': 'feature.retiered gate.proposed gate.approved gate.denied typed.refused guard.asked guard.denied secret.found changed.reported agent.started agent.stopped checker.rows hook.failed',
   '03': 'feature.updated feature.raised playback.confirmed cites.checked trace.run',
   '04': 'change.requested change.assessed change.closed change.reverted env.checked baseline.started baseline.recorded quick.checked evidence.staled',
   '05': 'task.started task.red task.green task.committed task.retried acceptance.held test.reopened verify.recorded rework.started notverified.added done.checked',
@@ -84,7 +84,7 @@ test('the list is the event catalogue of the contracts: every type with its owne
   const have = {};
   for (const type of Object.keys(events.EVENTS)) have[type] = events.EVENTS[type].owner;
   assert.deepStrictEqual(have, want);
-  assert.strictEqual(Object.keys(have).length, 120);
+  assert.strictEqual(Object.keys(have).length, 121);
 });
 
 test('the folded types are the ones the fold of control.js handles', () => {

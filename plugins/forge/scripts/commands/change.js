@@ -94,7 +94,7 @@ function impactLines(ctx, result) {
   lines.push(`milestones affected: ${listText(impact.milestones.map((id) => milestoneText(ctx, id)))}`);
   if (impact.rebuild.length > 0) lines.push(`rebuild after the approvals: ${impact.rebuild.join(', ')}`);
   lines.push(`approve again, in this order: ${proposeOrder(impact.gates)}`);
-  lines.push('Each proposal shows only the delta. Stop after each one: the user types /forge:approve <gate>.');
+  lines.push('Each proposal shows only the delta. Stop after each one: the user types /forge:approve <gate> [<id>].');
   return lines;
 }
 
@@ -107,7 +107,7 @@ function nextOf(ctx, info) {
   if (!info.fresh.ok) return 'forgectl change impact';
   const first = info.waiting[0];
   if (!first) return 'forgectl change impact';
-  return first.own === 'proposed' ? `the user types /forge:approve ${first.gate}` : `forgectl propose ${first.gate}`;
+  return first.own === 'proposed' ? `the user types /forge:approve ${first.gate} [<id>]` : `forgectl propose ${first.gate}`;
 }
 
 /** The printed lines of `change status`. */

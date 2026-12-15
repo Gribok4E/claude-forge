@@ -103,16 +103,16 @@ test('sabotage: the plan counts faults by depth and by changed code file', () =>
   assert.strictEqual(sabotage.plan(deep.ctx).logic, 10);
 });
 
-test('sabotage: the milestone range is the one of diffcheck: gate approval first, then the first task start', () => {
+test('sabotage: the milestone range is the one of diffcheck: it starts at the gate approval before, not at the first task start', () => {
   const w = world();
   const planHead = store.lastEvent(w.ctx, 'gate.approved', (e) => e.data.gate === 'plan').head;
   assert.notStrictEqual(planHead, w.repo.git(['rev-parse', 'HEAD']).trim(), 'the code commit is after the plan gate');
   assert.deepStrictEqual(sabotage.plan(w.ctx).files.map((f) => f.file), ['src/audit.js', 'src/calc.js']);
   w.ctx.append('task.started', { task: 'T-001', milestone: 1, enabling: false, checkout: 'main' });
-  assert.deepStrictEqual(sabotage.plan(w.ctx).files.map((f) => f.file), ['src/audit.js', 'src/calc.js'], 'an empty range of area 05 starts at the gate before');
+  assert.deepStrictEqual(sabotage.plan(w.ctx).files.map((f) => f.file), ['src/audit.js', 'src/calc.js'], 'a task start does not move the range');
   w.repo.write('src/later.js', "'use strict';\nmodule.exports = (x) => x > 1;\n");
   w.repo.commit('later code');
-  assert.deepStrictEqual(sabotage.plan(w.ctx).files.map((f) => f.file), ['src/later.js'], 'the range starts at the first task of the milestone');
+  assert.deepStrictEqual(sabotage.plan(w.ctx).files.map((f) => f.file), ['src/audit.js', 'src/calc.js', 'src/later.js'], 'code before the first task stays in the range');
 });
 
 test('sabotage: a guard fault is due when the milestone adds such a guard, and once only', () => {
@@ -310,6 +310,7 @@ test('sabotage: phase finish asks for faults only in the code changed after the 
 
 test('sabotage: a milestone with no changed code file records the proof with no fault file; tier S still refuses', async () => {
   const w = world();
+  approveFixture(w.ctx, 'plan', ['docs/feat/plan.md#contract'], { milestones: 2 });
   w.ctx.append('task.started', { task: 'T-001', milestone: 1, enabling: false, checkout: 'main' });
   w.repo.write('notes.txt', 'no code\n');
   w.repo.commit('chore: notes');

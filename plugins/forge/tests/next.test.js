@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { makeRepo } = require('./helpers/repo');
 const { armFixture, approveFixture, touchAlive, isolateGit, SESSION } = require('./helpers/store');
+const state = require('../scripts/lib/state');
 const store = require('../scripts/lib/store');
 const card = require('../scripts/lib/card');
 
@@ -117,7 +118,7 @@ test('next: a gate is awaited: the three lines of the spec sample, no guide', ()
   assert.strictEqual(r.err, '');
   assert.deepStrictEqual(r.lines, [
     'forge: inv-export | phase spec | waiting for the user',
-    'The user types: /forge:approve spec',
+    'The user types: /forge:approve spec ' + state.proposalId({ 'docs/inv-export/spec.md': store.hashKey(repo.top, 'docs/inv-export/spec.md') }, []),
     'Stop here. Do not edit code. Feedback from the user: change the document, then run forgectl propose spec again.',
   ]);
 });

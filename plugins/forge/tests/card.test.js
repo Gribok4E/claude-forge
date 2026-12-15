@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { makeRepo } = require('./helpers/repo');
 const { armFixture, approveFixture, ctxFor, isolateGit, SESSION } = require('./helpers/store');
+const state = require('../scripts/lib/state');
 const store = require('../scripts/lib/store');
 const check = require('../scripts/lib/check');
 const card = require('../scripts/lib/card');
@@ -223,7 +224,7 @@ test('nextLines: a waiting gate prints the three lines and no guide', () => {
   store.append(ctx, 'gate.proposed', { gate: 'spec', hashes: { 'docs/inv-export/spec.md': store.hashKey(repo.top, 'docs/inv-export/spec.md') }, tree: null });
   assert.deepStrictEqual(card.nextLines(ctx), [
     'forge: inv-export | phase spec | waiting for the user',
-    'The user types: /forge:approve spec',
+    'The user types: /forge:approve spec ' + state.proposalId({ 'docs/inv-export/spec.md': store.hashKey(repo.top, 'docs/inv-export/spec.md') }, []),
     'Stop here. Do not edit code. Feedback from the user: change the document, then run forgectl propose spec again.',
   ]);
 });
@@ -246,7 +247,7 @@ test('nextLines: a waiting milestone gate does not talk about documents', () => 
   store.append(ctx, 'gate.proposed', { gate: 'm1', hashes: {}, tree });
   assert.deepStrictEqual(card.nextLines(ctx), [
     'forge: feat | phase build | waiting for the user',
-    'The user types: /forge:approve m1',
+    'The user types: /forge:approve m1 ' + state.proposalId({}, []),
     'Stop here. Feedback from the user: run forgectl rework, change the code, run verify, then run forgectl propose m1 again.',
   ]);
 });
@@ -422,7 +423,7 @@ test('card modules: a waiting gate shows the next lines too; a damaged record sh
   const { repo, ctx } = armed({ plugin: makePlugin(GUIDES, CARDS) });
   store.append(ctx, 'gate.proposed', { gate: 'spec', hashes: { 'docs/feat/spec.md': store.hashKey(repo.top, 'docs/feat/spec.md') }, tree: null });
   const waiting = card.nextLines(ctx);
-  assert.strictEqual(waiting[1], 'The user types: /forge:approve spec');
+  assert.strictEqual(waiting[1], 'The user types: /forge:approve spec ' + state.proposalId({ 'docs/feat/spec.md': store.hashKey(repo.top, 'docs/feat/spec.md') }, []));
   assert.strictEqual(waiting[waiting.length - 1], 'task: next step for feat');
   fs.appendFileSync(ctx.feature.paths.ledger, 'not json\n{"v":1,"seq":999}\n');
   ctx.reload();
