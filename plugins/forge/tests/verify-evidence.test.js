@@ -189,3 +189,12 @@ test('BK-015: a coverage report older than the check line is not merged; a run o
     made.repo.cleanup();
   }
 });
+
+test('BK-121: a test named "class.method" matches a TRX row whose display name differs', () => {
+  const evidence = require('../scripts/lib/evidence');
+  const row = { name: 'Adds two (1,2)', className: 'Tests.A.CalcTests', methodName: 'Adds_two_numbers', outcome: 'passed' };
+  assert.strictEqual(evidence.sameTest(row, 'Tests.A.CalcTests.Adds_two_numbers'), true);
+  assert.strictEqual(evidence.sameTest(row, 'Tests.A.CalcTests.Adds two'), true, 'the name without arguments still matches');
+  assert.strictEqual(evidence.sameTest(row, 'Tests.A.CalcTests.Other'), false);
+  assert.strictEqual(evidence.sameTest(Object.assign({}, row, { className: '' }), '.Adds_two_numbers'), false, 'no class: no method match');
+});

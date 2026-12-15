@@ -465,7 +465,7 @@ function withoutArgs(name) {
 }
 
 /**
- * True when the test row has this name: the full name, "class :: name", "class.name", or one of them without the argument list.
+ * True when the test row has this name: the full name, "class :: name", "class.name", "class.method" (TRX TestMethod name), or one of them without the argument list.
  * <remarks>A theory has one row per data set. Its name without the arguments matches every row, so all rows must pass.</remarks>
  */
 function sameTest(test, name) {
@@ -475,7 +475,7 @@ function sameTest(test, name) {
     const names = [base, className ? `${className} :: ${base}` : base, className ? `${className}.${base}` : base];
     if (names.includes(wanted)) return true;
   }
-  return false;
+  return Boolean(className && test.methodName) && `${className}.${test.methodName}` === wanted;
 }
 
 /** True when the test passed in the newest green, not stale record of the current code tree. The result files kept in the run folder are read. */
@@ -491,6 +491,6 @@ function testPassed(ctx, name) {
 // #endregion
 
 module.exports = {
-  newRun, read, list, findGreen, resumeSteps, markStale, isStale, acStatus, formatTrace, counts, testPassed, milestoneNumber,
+  newRun, read, list, findGreen, resumeSteps, markStale, isStale, acStatus, formatTrace, counts, testPassed, sameTest, milestoneNumber,
   planNote, ruleMilestones, KINDS, SCOPES,
 };

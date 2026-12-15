@@ -169,7 +169,8 @@ const ADAPTERS = {
     call: (mod, ctx, env) => {
       const first = env.lineState && env.lineState.firstStartedMs;
       const args = { scope: env.scope, task: scopeTask(env), verifyRun: true };
-      if (env.top === ctx.repo.top && Number.isFinite(first)) args.sinceMs = first;
+      if (env.top) args.reportTop = env.top;
+      if (Number.isFinite(first)) args.sinceMs = first;
       const r = mod.runFor(ctx, args);
       if (!r || r.measured === false) return r;
       const head = typeof mod.headLine === 'function' ? `coverage: ${mod.headLine(r)}` : null;

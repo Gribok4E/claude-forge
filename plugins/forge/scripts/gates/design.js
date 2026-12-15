@@ -7,6 +7,7 @@ const parts = require('../lib/gateparts');
 const NEEDS = 'Gate design needs the approved gates spec, ui-kit and ui-flows first.';
 const NEEDS_SPEC = 'Gate design needs the approved gate spec first.';
 const PROSE_LIMIT = 200;
+const MAX_REASONS = 5;
 
 function relOf(ctx) {
   return ctx.feature.docsRel + '/design.md';
@@ -107,6 +108,23 @@ function cannotRun(text) {
   return out;
 }
 
+/** The lines of the red lints, at most MAX_REASONS. A lint that throws is red too. */
+function redLines(lints) {
+  const out = [];
+  for (const lint of lints) {
+    let result;
+    try {
+      result = lint.run() || {};
+    } catch (err) {
+      result = { ok: false, lines: [`${lint.name} lint: ${err && err.message ? err.message : err}`] };
+    }
+    if (result.ok || result.warn === true) continue;
+    const lines = Array.isArray(result.lines) && result.lines.length > 0 ? result.lines : [`lint ${lint.name} is red`];
+    out.push(...lines.map((line) => String(line).replace(/\s+/g, ' ').trim()));
+  }
+  return out.slice(0, MAX_REASONS);
+}
+
 /** Gate "design": design.md as a whole. */
 module.exports = {
   documents(ctx) {
@@ -141,11 +159,17 @@ module.exports = {
     };
   },
 
-  canApprove(ctx) {
+  /**
+   * May the user approve the gate now: { ok, reason }. options go to lints (tests).
+   * @remarks Runs the lints of the gate again, as propose does: a document or a state that turned red after the proposal refuses.
+   */
+  canApprove(ctx, options) {
     const ui = ctx.feature.control.ui === true;
     const needed = ui ? ['spec', 'ui-kit', 'ui-flows'] : ['spec'];
     const open = needed.filter((gate) => parts.ownState(ctx, gate) !== 'approved');
-    return open.length === 0 ? { ok: true, reason: '' } : { ok: false, reason: ui ? NEEDS : NEEDS_SPEC };
+    if (open.length > 0) return { ok: false, reason: ui ? NEEDS : NEEDS_SPEC };
+    const red = redLines(module.exports.lints(ctx, options));
+    return red.length === 0 ? { ok: true, reason: '' } : { ok: false, reason: red.join('; ') };
   },
 
   /** A feature of a program stores the hashes of the program documents it was designed against (rule D10). */

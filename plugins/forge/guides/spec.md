@@ -23,7 +23,7 @@ Words for the user: "size" for tier. An ID always goes with its title, for examp
     - not valid: `forgectl note "closed <severity> <kind> <ID>: <reason>"`. The gate shows each such note under "Weakened". Never close a contradiction or a blocker with a note: ask the user.
     After the second gap round the rest becomes `A-` or `N-` and is shown at the gate. An accepted risk about money, personal data or another tenant is asked one by one. Other risks go into one list.
 13. Run `forgectl lint all` again. Size M and L: commit the changed documents. Then run `forgectl propose spec`.
-14. Show the output of `forgectl propose spec` unchanged and stop. Say: `To approve, type /forge:approve spec alone on one line. To change something, just write it.`
+14. Show the output of `forgectl propose spec` unchanged and stop. Say: `To approve, repeat the exact line that propose printed, /forge:approve spec <id>, alone on one line. To change something, just write it.`
 15. Feedback in place of an approval: record it as in "Any phase, any channel" of the discover guide, change the documents, and run `forgectl propose spec` again. It lists the changed IDs. After 3 rejections stop patching and ask what is wrong at the root.
 
 The gate hashes `spec.md` and the blocks of the touched rules in the domain file. A later edit of one of them closes the gate again. The decisions are not hashed: an answered `A-` or `N-` does not close it.

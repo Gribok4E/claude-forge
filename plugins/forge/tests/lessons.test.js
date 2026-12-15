@@ -495,3 +495,26 @@ test('a lesson whose text changed after the typed accept is not loaded: the prot
   require('../scripts/lib/protected').recordLesson(personal, [{ sub: 'leveled', ids: [user.id], level: 'block' }]);
   assert.strictEqual(L.typedState(personal).get(user.id).hash, L.textHash(user), 'a later row keeps the hash');
 });
+
+test('lessons list records the shown candidates with markShown; a refused record never breaks the list', () => {
+  const write = require('../scripts/lib/lesson-write');
+  const T = require('../scripts/lib/lessons-typed');
+  const c14 = { id: '14', text: '[build] when a test is slow, do measure it', kind: 'lesson', stack: 'all', role: 'main', cause: 'none', origin: 'retro', date: '2026-12-06', slot: '2', src: 'run' };
+  const ctx = bare({ 'lessons.md': L.HEADERS.lessons, 'lessons.pending.md': L.HEADERS.pending(15) + L.formatLine(c14) + '\n' });
+  const empty = bare({ 'lessons.md': L.HEADERS.lessons });
+  const real = write.markShown;
+  const seen = [];
+  try {
+    write.markShown = (c, records) => seen.push(records.map((record) => record.id));
+    const lines = T.listLines(ctx);
+    assert.deepStrictEqual(seen, [['14']]);
+    T.listLines(empty);
+    assert.deepStrictEqual(seen, [['14']], 'no pending candidate: nothing is recorded');
+    write.markShown = () => {
+      throw new Error('sandbox');
+    };
+    assert.deepStrictEqual(T.listLines(ctx), lines);
+  } finally {
+    write.markShown = real;
+  }
+});

@@ -67,7 +67,7 @@ async function waveTest(ctx, cwd) {
   const resultsDir = fs.mkdtempSync(path.join(ctx.tempRoot, 'wave-results-'));
   const logFile = logFileOf(ctx);
   try {
-    const run = await runner.runLine(argv, { cwd: runCwd, env: Object.assign({}, process.env, ctx.env), resultsDir, logFile, scope: 'task' });
+    const run = await runner.runLine(argv, { cwd: runCwd, env: Object.assign({}, process.env, ctx.env), resultsDir, logFile, scope: 'task', contract });
     const files = runner.collectResults(contract, { cwd: runCwd, resultsDir, sinceMs: run.startedMs });
     if (files.length === 0) return { status: verdict.judgeExit(run.exit) === 'green' ? 'green' : 'red', total: 0, failed: [], logFile };
     const set = verdict.readRun(files, { pluginRoot: ctx.pluginRoot });

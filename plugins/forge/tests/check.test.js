@@ -146,6 +146,21 @@ test('K03 while a change is open: the line names the change and the next command
   assert.match(runCheck(repo).list[0].line, /changed after the approval of gate spec\. Code is locked\./);
 });
 
+test('K03 while a change is open and its impact run is fresh: the line names only forgectl propose', () => {
+  const repo = newRepo();
+  const ctx = open(repo);
+  const file = path.join(ctx.feature.dir, 'change.json');
+  fs.writeFileSync(file, JSON.stringify({ id: 'C-001', state: 'open' }));
+  repo.write(SPEC, '# Spec\n\nnew rule\n');
+  const docHashes = require('../scripts/lib/changeimpact').docHashes(runCheck(repo).ctx);
+  fs.writeFileSync(file, JSON.stringify({ id: 'C-001', state: 'open', computedAt: '2026-12-09T10:00:00.000Z', docHashes }));
+  const got = runCheck(repo);
+  assert.strictEqual(got.list[0].line, `${SPEC} differs from the approved text of gate spec: change C-001 is open. Next: forgectl propose spec`);
+  assert.strictEqual(got.list[0].action, 'forgectl propose spec');
+  repo.write(SPEC, '# Spec\n\nnew rule, edited again\n');
+  assert.match(runCheck(repo).list[0].line, /Next: forgectl change impact, then forgectl propose spec$/);
+});
+
 test('K03 and K04 are not reported in an agent worktree before wt sync', () => {
   const repo = newRepo();
   open(repo);

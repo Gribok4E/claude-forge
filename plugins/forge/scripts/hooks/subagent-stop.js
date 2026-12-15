@@ -1,4 +1,5 @@
 'use strict';
+const fs = require('node:fs');
 const changed = require('../lib/changed');
 const resume = require('../lib/resume');
 const roles = require('../lib/roles');
@@ -15,6 +16,77 @@ function append(ctx, type, data) {
   } catch (err) {
     void err;
   }
+}
+
+const MAX_ROWS = 20;
+const MAX_CELL = 300;
+const MAX_TRANSCRIPT = 8 * 1024 * 1024;
+const ROW = /^\s*(?:[-*]\s+|\|\s*)?`?(blocker|default|note)\s*\|/i;
+
+/** The text of the last assistant message in a JSONL transcript, or ''. */
+function lastFromTranscript(file) {
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > MAX_TRANSCRIPT) return '';
+    const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).reverse();
+    for (const line of lines) {
+      if (line.trim() === '') continue;
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch (err) {
+        continue;
+      }
+      const message = entry && entry.type === 'assistant' ? entry.message : null;
+      const content = message && Array.isArray(message.content) ? message.content : [];
+      const text = content.filter((part) => part && part.type === 'text' && typeof part.text === 'string').map((part) => part.text).join('\n');
+      if (text.trim() !== '') return text;
+    }
+  } catch (err) {
+    return '';
+  }
+  return '';
+}
+
+/** The final message of the agent: last_assistant_message, else the last text of agent_transcript_path. null when neither is there. */
+function finalText(input) {
+  if (typeof input.last_assistant_message === 'string') return input.last_assistant_message;
+  if (typeof input.agent_transcript_path === 'string' && input.agent_transcript_path !== '') return lastFromTranscript(input.agent_transcript_path);
+  return null;
+}
+
+/** The output rows of a spec-checker: [{ severity, kind, ids, scenario, ask }], at most MAX_ROWS. */
+function checkerRows(text) {
+  const out = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const m = ROW.exec(line);
+    if (!m) continue;
+    const cells = line.trim().replace(/^[-*]\s+/, '').replace(/^\|/, '').replace(/\|\s*$/, '').split('|').map((cell) => cell.trim().replace(/^`|`$/g, '').slice(0, MAX_CELL));
+    out.push({ severity: m[1].toLowerCase(), kind: cells[1] || '', ids: cells[2] || '', scenario: cells[3] || '', ask: cells.slice(4).join(' | ') });
+    if (out.length === MAX_ROWS) break;
+  }
+  return out;
+}
+
+/** The first gate of the feature that is not approved, or null. */
+function openGate(ctx) {
+  try {
+    const row = ctx.state().gates.find((item) => item.own !== 'approved');
+    return row ? row.gate : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
+ * Store the rows of a finished spec-checker as the event "checker.rows". The gate spec reads them.
+ * @remarks No final text (an old Claude Code) stores nothing. A run with no row stores an empty list: it clears the rows of an older run.
+ */
+function storeRows(h, ctx, role) {
+  if (role !== 'spec-checker') return;
+  const text = finalText(h.input || {});
+  if (text === null) return;
+  append(ctx, 'checker.rows', { role, gate: openGate(ctx), agentId: h.input.agent_id || null, rows: checkerRows(text) });
 }
 
 function taskIn(text) {
@@ -58,7 +130,7 @@ function changedStep(h, ctx) {
   return changed.message(ctx, result);
 }
 
-/** SubagentStop: block a builder without a green record once; report changed files before code unlocks. */
+/** SubagentStop: block a builder without a green record once; report changed files before code unlocks; store the rows of a spec-checker. */
 function run(h, load) {
   if (!h.armed || h.armed.state !== 'armed') return h.out.pass();
   const ctx = resume.ctxOf(h, 'subagent-stop');
@@ -70,6 +142,7 @@ function run(h, load) {
   const stopped = (status, blocked) => {
     if (role) append(ctx, 'agent.stopped', { role, task: builder ? builder.task : null, status, blocked });
   };
+  storeRows(h, ctx, role);
   if (again) {
     stopped(builder ? 'no-green' : 'ok', false);
     return h.out.pass();
@@ -87,4 +160,4 @@ function run(h, load) {
   return h.out.pass();
 }
 
-module.exports = { blocking: false, scope: 'armed', run, noGreen };
+module.exports = { blocking: false, scope: 'armed', run, noGreen, checkerRows };

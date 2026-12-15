@@ -60,7 +60,7 @@ Do the steps in order. Nothing touches code after the last final verify.
 11. Run `forgectl propose finish`. Show the summary as printed. Stop.
     - `REFUSED P07`: the reason names what is missing (final verify, review loop, cleanup). Do that step, then propose again.
     - `REFUSED P06`: a lint is red. Open the log that the line names. Fix what it says, then propose again.
-12. The user types `/forge:approve finish`. Feedback in place of the approval: make the change, then go back to the step the change touches. A code change: back to step 6.
+12. The user repeats the exact line that propose prints: `/forge:approve finish <id>`. Feedback in place of the approval: make the change, then go back to the step the change touches. A code change: back to step 6.
 13. After the approval: commit `verify.md` (the approval wrote it again). Run `forgectl pr`, then `forgectl pr --body`. Show the push command and the pull request text, each in one code block. Do not type the push command into the shell. Stop.
 
 What the gate checks before it shows the proposal:

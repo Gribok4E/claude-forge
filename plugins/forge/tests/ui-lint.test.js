@@ -145,3 +145,34 @@ test('L21: kit/looks/axes.json, written by forgectl ui init, belongs in the UI f
   assert.strictEqual(hits.length, 1);
   assert.ok(JSON.stringify(hits[0]).includes('kit/looks/notes.json'));
 });
+
+test('ui-lint L26: the approved kit copy is read only when it matches the ui-kit approval', () => {
+  const os = require('node:os');
+  const path = require('node:path');
+  const uiHasher = require('../scripts/hashers/ui');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-l26-'));
+  try {
+    const put = (base, rel, text) => {
+      const file = path.join(base, ...rel.split('/'));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    };
+    const approvedRoot = path.join(tmp, 'feature', 'approved');
+    const copy = path.join(approvedRoot, 'ui-kit');
+    const uiDir = path.join(tmp, 'repo', 'docs', 'f', 'ui');
+    put(copy, 'docs/f/ui/kit/kit.json', '{"v":1}\n');
+    put(uiDir, 'kit/kit.json', '{"v":1}\n');
+    const key = 'docs/f/ui/#ui:kit';
+    const hashes = { [key]: uiHasher.hash(copy, 'docs/f/ui/', 'kit') };
+    const ctx = { feature: { docsRel: 'docs/f', paths: { approved: approvedRoot }, control: { gates: { 'ui-kit': { approved: { hashes } } } } } };
+    const env = { ctx, uiDir };
+    assert.deepEqual(uiLint.CHECKS.L26(env), []);
+    put(copy, 'docs/f/ui/kit/kit.json', '{"v":2}\n');
+    put(uiDir, 'kit/kit.json', '{"v":2}\n');
+    const got = uiLint.CHECKS.L26(env);
+    assert.equal(got.length, 1);
+    assert.match(got[0].msg, /^the approved copy of a kit file does not match the ui-kit approval: kit\/kit\.json/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

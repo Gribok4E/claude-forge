@@ -28,4 +28,5 @@ results: TestResults/**/*.trx trx
 
 ### Tasks
 
+<!-- A reopened card that covers no IDs passes task red with "restart" when the behaviour did not change. -->
 - [ ] T-001 <title> (files: <globs>)

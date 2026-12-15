@@ -118,6 +118,8 @@ test('steps: the adapters give the argument shapes and read the result shapes of
 
   const cover = await run('coverage', { coverage: { runFor: (c, o) => { seen.cover = o; return { ok: false, pass: false, measured: true, notVerified: null, pct: 50, total: 10, min: 90, mode: 'gate' }; }, headLine: () => '50% of 10 added lines (need 90%): RED' } });
   assert.deepStrictEqual(seen.cover, { scope: 'milestone', task: 'M2', verifyRun: true });
+  await run('coverage', { coverage: { runFor: (c, o) => { seen.finalCover = o; return { ok: true, measured: true }; } } }, { scope: 'final', milestone: null, top: '/tmp/clean-checkout', lineState: { firstStartedMs: 123 } });
+  assert.deepStrictEqual(seen.finalCover, { scope: 'final', task: undefined, verifyRun: true, reportTop: '/tmp/clean-checkout', sinceMs: 123 }, 'verify --final searches the reports in the clean checkout, newer than its check line');
   assert.deepStrictEqual([cover.status, cover.reasons], ['red', ['coverage: 50% of 10 added lines (need 90%): RED']]);
   const noReport = await run('coverage', { coverage: { runFor: () => ({ ok: false, measured: false, notVerified: 'no-result-files', line: 'coverage: no report found for coverage/*.xml.' }) } });
   assert.deepStrictEqual([noReport.status, noReport.notVerified], ['skipped', ['the step "coverage" did not measure: coverage: no report found for coverage/*.xml.']]);

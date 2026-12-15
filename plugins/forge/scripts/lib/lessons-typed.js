@@ -63,7 +63,7 @@ function factLines(ctx, all) {
   return [`forge facts: ${facts.length} in this repo`].concat(facts.map((fact) => `  ${fact.id} ${fact.text}${held(fact) ? '  (in CLAUDE.md)' : ''}`));
 }
 
-/** The lines of "lessons list". options = { all, facts }. Never throws for a damaged personal folder. */
+/** The lines of "lessons list". options = { all, facts }. Records the shown pending candidates (markShown). Never throws for a damaged personal folder. */
 function listLines(ctx, options) {
   const opts = options || {};
   const all = lessons.readAll(ctx);
@@ -81,7 +81,14 @@ function listLines(ctx, options) {
     for (const lesson of all.personal) lines.push(`  ${lesson.id} ${lesson.text}${lesson.state ? `  (${lesson.state})` : ''}`);
     for (const lesson of all.seed) lines.push(`  ${lesson.id} ${lesson.text}${all.muted.includes(lesson.id) ? '  (muted)' : ''}`);
   }
-  if (all.pending.length > 0) lines.push(TEXT.foot);
+  if (all.pending.length > 0) {
+    lines.push(TEXT.foot);
+    try {
+      write.markShown(ctx, all.pending);
+    } catch (err) {
+      return lines;
+    }
+  }
   return lines;
 }
 

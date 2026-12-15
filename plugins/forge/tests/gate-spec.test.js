@@ -6,6 +6,8 @@ const path = require('node:path');
 const { isolateGit, ctxFor, approveFixture } = require('./helpers/store');
 const live = require('../scripts/lib/live');
 const store = require('../scripts/lib/store');
+const baseline = require('../scripts/lib/baseline');
+const plandoc = require('../scripts/lib/plandoc');
 const speclint = require('../scripts/lib/speclint');
 const propose = require('../scripts/commands/propose');
 const gate = require('../scripts/gates/spec');
@@ -45,10 +47,21 @@ function checked(w) {
   return w;
 }
 
-function smallWorld() {
+/** Store a green baseline that fits the verify block of spec.md now, as forgectl baseline run does for tier S. */
+function writeBaseline(repo, rel) {
+  const ctx = ctxFor(repo);
+  baseline.write(ctx, {
+    kind: 'run', status: 'ok', baseSha: ctx.feature.control.base.sha, commands: ['./dev test'],
+    verifyHash: baseline.verifyHash(plandoc.verifyBlock(repo.read(rel || SPEC))), runs: 2, total: 10, passed: 10,
+    failed: [], skipped: [], flaky: [], mutates: [], level: 'full', cannotRun: [], durationMs: [10, 10], warnings: 0, reason: null,
+  });
+}
+
+function smallWorld(options) {
   const w = world({ tier: 'S', ticket: null });
   const text = w.repo.read(SPEC);
   w.repo.write(SPEC, text.slice(0, text.indexOf('## Plan')) + PLAN_PART);
+  if (!(options && options.noBaseline)) writeBaseline(w.repo);
   return w;
 }
 
@@ -479,7 +492,7 @@ test('propose spec through the real CLI: a red lint refuses with P06 and names t
 
 test('tier S: the plan part is linted, the summary adds the plan lines, the gate after spec is finish', async () => {
   const bare = checked(world({ tier: 'S', ticket: null }));
-  assert.deepStrictEqual(red(await runLints(fresh(bare))), ['P3', 'P4'], 'the sample has no verify block and no coverage row');
+  assert.deepStrictEqual(red(await runLints(fresh(bare))), ['P3', 'P4', 'baseline'], 'the sample has no verify block, no coverage row and no baseline');
   const w = checked(smallWorld());
   assert.deepStrictEqual(red(await runLints(fresh(w))), []);
   assert.ok(!fs.existsSync(path.join(w.repo.top, 'docs', mutations.FEATURE, 'decisions.md')), 'tier S has one document');
@@ -490,6 +503,22 @@ test('tier S: the plan part is linted, the summary adds the plan lines, the gate
   assert.ok(s.extra.some((line) => /^Plan verify: task /.test(line)));
   const can = gate.canApprove(fresh(w));
   assert.deepStrictEqual([can.ok, can.extras.tier, can.extras.gates, can.extras.ui], [true, 'S', ['finish'], false]);
+});
+
+test('BK-080: tier S runs the baseline lint of the gate plan on the plan part of spec.md', async () => {
+  const w = checked(smallWorld({ noBaseline: true }));
+  const none = await runLints(fresh(w));
+  assert.deepStrictEqual(red(none), ['baseline']);
+  assert.deepStrictEqual(none.baseline.lines, ['Gate spec needs a baseline for this verify block. Run forgectl baseline run. (no baseline is recorded)']);
+  assert.strictEqual(gate.canApprove(fresh(w)).ok, false);
+  assert.ok(gate.lintNames(fresh(w)).includes('baseline'));
+  assert.ok(!gate.lintNames(fresh(world())).includes('baseline'), 'tier M has the baseline lint at the plan gate');
+  writeBaseline(w.repo);
+  assert.deepStrictEqual(red(await runLints(fresh(w))), []);
+  w.repo.write(SPEC, w.repo.read(SPEC).replace('final: ./dev verify', 'final: ./dev verify --all'));
+  const changed = await runLints(fresh(w));
+  assert.deepStrictEqual(red(changed), ['baseline']);
+  assert.match(changed.baseline.lines[0], /\(the verify block changed after the baseline run\)$/);
 });
 
 test('tier S: a manifest file in the plan part is red at the spec gate (lint "tier") and in lint all, before any code', async () => {
@@ -538,6 +567,7 @@ test('scenario s-rounding: check, arm, one document, lint, propose through the r
 
   const spec = fs.readFileSync(path.join(__dirname, 'fixtures', '03-intake-discover-spec', 'sample-s', 'spec.md'), 'utf8');
   repo.write(`docs/${slug}/spec.md`, spec.slice(0, spec.indexOf('## Plan')) + PLAN_PART);
+  writeBaseline(repo, `docs/${slug}/spec.md`);
   const red = forgectl(w, ['propose', 'spec']);
   assert.strictEqual(red.code, 1, red.out);
   assert.match(red.out, /^REFUSED P06: lint failed: L04\. /m);
@@ -577,4 +607,43 @@ test('extras.ui: an intake shape with UI starts the UI track at spec approval, e
   assert.strictEqual(gate.canApprove(withScreen).extras.ui, false);
   withScreen.feature.control.extra = { shape: { ui: 'new' }, ui: { mode: 'none' } };
   assert.strictEqual(gate.canApprove(withScreen).extras.ui, false, 'the mode of ui init wins');
+});
+
+test('BK-101: propose spec is refused while a blocker row of the spec-checker has no D-, question or note', async () => {
+  const DECISIONS = `docs/${mutations.FEATURE}/decisions.md`;
+  const w = checked(world());
+  const rows = [
+    { severity: 'blocker', kind: 'contradiction', ids: 'AC-001.1, BR-014.3', scenario: 'A voided invoice is both in and out of the file.', ask: 'Which one wins?' },
+    { severity: 'blocker', kind: 'untestable', ids: 'AC-002.1', scenario: 'The rounding is not named.', ask: 'Half up?' },
+    { severity: 'note', kind: 'blank', ids: 'R-003', scenario: 'No owner.', ask: 'none' },
+  ];
+  store.append(fresh(w), 'checker.rows', { role: 'spec-checker', gate: 'spec', agentId: 'a-1', rows });
+  const results = await runLints(fresh(w));
+  assert.deepStrictEqual(red(results), ['checker']);
+  assert.strictEqual(results.checker.lines.length, 2, results.checker.lines.join('\n'));
+  assert.match(results.checker.lines[0], /^spec-checker blocker AC-001\.1, BR-014\.3 \(contradiction\) has no D-, question or note: A voided invoice/);
+  const refused = await proposeSpec(w);
+  assert.strictEqual(refused.code, 1, refused.lines.join('\n'));
+  assert.ok(refused.lines.some((line) => /^REFUSED P06: lint failed: checker\./.test(line)), refused.lines.join('\n'));
+  assert.strictEqual(gate.canApprove(fresh(w)).ok, false);
+
+  const old = '- D-090 scope decided 2000-01-01 round-1\n  Q: Old question on AC-002.1? A: yes.\n  picked: free; basis: none; check: n/a; carrier: AC-002.1\n';
+  w.repo.write(DECISIONS, w.repo.read(DECISIONS) + old);
+  store.append(fresh(w), 'note.added', { text: 'about BR-014.30 and XAC-001.1, not the row' });
+  assert.strictEqual((await runLints(fresh(w))).checker.lines.length, 2, 'an item older than the run, and a longer or other ID, do not count');
+
+  const today = new Date().toISOString().slice(0, 10);
+  const asked = `- D-091 scope decided ${today} round-3\n  Q: Is VAT of AC-002.1 rounded half up? A: Yes.\n  picked: recommended; basis: none; check: n/a; carrier: AC-002.1\n`;
+  w.repo.write(DECISIONS, w.repo.read(DECISIONS) + asked);
+  store.append(fresh(w), 'note.added', { text: 'closed spec-checker blocker BR-014.3: the rule row is right, AC-001.1 was fixed' });
+  w.repo.commit('docs');
+  const done = await runLints(fresh(w));
+  assert.deepStrictEqual(red(done), [], JSON.stringify(done));
+
+  store.append(fresh(w), 'checker.rows', { role: 'spec-checker', gate: 'spec', agentId: 'a-2', rows: [Object.assign({}, rows[1], { ids: 'R-004' })] });
+  assert.deepStrictEqual(red(await runLints(fresh(w))), ['checker'], 'the last run counts');
+  store.append(fresh(w), 'checker.rows', { role: 'spec-checker', gate: 'design', agentId: 'a-3', rows: [] });
+  assert.deepStrictEqual(red(await runLints(fresh(w))), ['checker'], 'a run of another gate does not count');
+  store.append(fresh(w), 'checker.rows', { role: 'spec-checker', gate: 'spec', agentId: 'a-4', rows: [] });
+  assert.deepStrictEqual(red(await runLints(fresh(w))), []);
 });

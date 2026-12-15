@@ -110,9 +110,25 @@ function runSpec(ctx, argv) {
     return problems.length === 0 ? 0 : 1;
   }
   const result = checkSpec(ctx);
-  ctx.out.line(result.head);
-  ctx.out.lines(problemLines(result.problems));
-  return result.ok ? 0 : 1;
+  const verify = verifyProblems(ctx, result.docs);
+  const problems = result.problems.concat(verify);
+  const ok = result.ok && !isRed(verify);
+  const shape = result.head.replace(/^lint spec: (OK|FAIL) {2}(\d+ problems? {2})?/, '');
+  ctx.out.line(`lint spec: ${ok ? 'OK' : 'FAIL'}  ${problems.length > 0 ? count(problems.length, 'problem') + '  ' : ''}${shape}`);
+  ctx.out.lines(problemLines(problems));
+  return ok ? 0 : 1;
+}
+
+/** Tier S: the verify block of the plan part of spec.md, as problems P3. Other tiers: none (the gate plan checks plan.md). */
+function verifyProblems(ctx, docs) {
+  if (ctx.feature.control.tier !== 'S') return [];
+  const plandoc = require('../lib/plandoc');
+  const part = typeof docs.spec.planText === 'string' ? docs.spec.planText : '';
+  const head = String(docs.texts.spec || '').split(/\r?\n/).findIndex((line) => /^## Plan\s*$/.test(line));
+  const offset = head < 0 ? 0 : head + 1;
+  return plandoc.parseVerify(part).errors.map((error) => ({
+    code: 'P3', level: 'error', msg: error.line > 0 ? `plan part, verify block at spec.md line ${error.line + offset}: ${error.msg}` : `plan part, verify block: ${error.msg}`,
+  }));
 }
 
 function runDecisions(ctx, argv) {

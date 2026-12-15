@@ -1,6 +1,6 @@
 ---
 description: Approve the gate you name.
-argument-hint: "<gate: spec | ui-kit | ui-flows | design | plan | m1.. | finish | product | adopt>"
+argument-hint: "<gate: spec | ui-kit | ui-flows | design | plan | m1.. | finish | product | adopt> [<id from the proposal>]"
 disable-model-invocation: true
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/typed.js" approve *), Bash(forgectl *)
 ---

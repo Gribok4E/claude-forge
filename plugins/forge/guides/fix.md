@@ -16,7 +16,7 @@ The feature is finished and nothing came back: there is nothing to do. Else:
    - `<code>` is a cause code of `rules/causes.json` of the plugin, for example `review.missed`.
 6. Run `forgectl verify --final`. Then one review round on the fix diff: `forgectl review-check pack --scope fix` and the steps of `forgectl guide review`.
 7. Run `forgectl retro --scope fix`: lessons from human comments and from bugs that escaped. Commit the docs folder.
-8. Run `forgectl propose finish`. It shows only what changed since the last approval. The user types `/forge:approve finish`.
+8. Run `forgectl propose finish`. It shows only what changed since the last approval. The user repeats the exact line that propose prints: `/forge:approve finish <id>`.
 9. Commit `verify.md`. Run `forgectl pr --update`. Show the printed push command and the reply table to the user. Never push. Never post a comment.
 
 Rules:

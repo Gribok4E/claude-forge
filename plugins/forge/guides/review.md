@@ -15,7 +15,7 @@ The loop. One round is steps 1 to 8. `<scope>` is `branch`, `milestone` (with `-
 8. Run `forgectl review-check round`. It prints one decision:
    - `CONTINUE`: do what its `next:` line says, then step 1 again. The next brief holds only the new diff and the open findings.
    - `READY`: the review is done. Go back to the guide that sent you here.
-   - `ASK`: stop. Show the open findings to the user. The user accepts or defers each one (a decision `D-nnn`: tiers M and L in `decisions.md`, tier S in the part "Decisions" of `spec.md`, which changes the approved `spec.md`: run `forgectl propose spec`, the user types `/forge:approve spec`; then `forgectl review-check close FD-nnn --accepted D-nnn` or `--deferred D-nnn`), or grants one more round (`forgectl review-check round --more D-nnn`).
+   - `ASK`: stop. Show the open findings to the user. The user accepts or defers each one (a decision `D-nnn`: tiers M and L in `decisions.md`, tier S in the part "Decisions" of `spec.md`, which changes the approved `spec.md`: run `forgectl propose spec`, the user repeats the exact line that propose prints, `/forge:approve spec <id>`; then `forgectl review-check close FD-nnn --accepted D-nnn` or `--deferred D-nnn`), or grants one more round (`forgectl review-check round --more D-nnn`).
 
 Agents per round (`pack` prints exactly these; do not start more):
 
@@ -37,6 +37,10 @@ Rules:
 - A finding that was closed is not reopened: `add` records the repeat as `duplicate`.
 - A fixed blocker or major counts as open until its test is passed in a green verify of the current tree.
 - A blocker or major is closed as rejected only after a verifier refuted it. Without that, only the user closes it (`--accepted D-nnn`).
+- `refuted` counts only when the finding was in the refute brief (`--part FD-nnn`) and the verifier names a real `file:line` at HEAD.
+- A `D-nnn` names each `FD-nnn` it accepts or defers. A finding the decision does not name stays open.
+- One `D-nnn` grants only one more round. A second extra round needs a new decision.
+- A rejected item keeps its lens unreported until the reviewer's repaired answer is added with `forgectl review-check add <path>`.
 - You do not rule on your own code. You do not count rounds: `forgectl review-check round` reads them from the ledger.
 - More than 2,500 changed code lines (branch, standard): `pack` splits the lens correctness+tests into at most 3 reviewers.
 - The format of both JSON files is in `templates/findings.example.json` of the plugin. `forgectl review-check list --open` shows what is open.

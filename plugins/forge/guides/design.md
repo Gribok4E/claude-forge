@@ -16,7 +16,7 @@ Exit: forgectl propose design
 9. Fill DS-11 "Tools and downloads": every tool, image, browser and package that the design needs, each with a pinned version. Run `forgectl baseline env`. Show the user the missing rows and their install commands. Forge installs nothing. A missing optional row is listed as "not verified".
 10. In one message start `forge:attacker` on the boundaries (DS-04, DS-09, DS-10) and `forge:spec-checker` on the design against the spec. Take the briefs from `forgectl brief attacker --gate design` and `forgectl brief spec-checker --gate design`. Fix what is valid. A question for the user is a new `D-nnn` row.
 11. Commit the documents: `git add docs/<feature>` and `git commit -m "docs: design"` (the subject form of `forgectl guide git`, at most 72 characters; never the feature name in the subject). The gate refuses a document that is not committed.
-12. Run `forgectl propose design`. A `REFUSED` line names the lint and its log: fix and run it again. A proposal: show the summary and stop (`forgectl guide approval`). The user types `/forge:approve design`.
+12. Run `forgectl propose design`. A `REFUSED` line names the lint and its log: fix and run it again. A proposal: show the summary and stop (`forgectl guide approval`). The user repeats the exact line that propose prints: `/forge:approve design <id>`.
 13. Three proposals without an approval: stop changing details. Ask the user what is wrong at the root.
 
 Differences:

@@ -96,6 +96,7 @@ test('change impact: the list of documents, IDs, tasks, frozen tests, milestones
   w.run(['open', 'D-014']);
   store.append(w.ctx, 'task.red', { task: 'T-003', milestone: 2, tests: { [TEST_FILE]: 'sha256:' + 'a'.repeat(64) }, run: 'r1', failed: [], acs: ['AC-002.1'] });
   store.append(w.ctx, 'task.green', { task: 'T-003', verdict: 'pass', ok: true, tree: 'tree-1', run: 'r2' });
+  store.append(w.ctx, 'task.committed', { task: 'T-003', commit: 'abc1234', tree: 'tree-1' });
   w.edit('spec', AC, AC_NEW + '\n- AC-002.3: Given two filters, when the accountant exports, then both count.');
   w.edit('plan', '| AC-002.1 | e2e | |', '| AC-002.1 | integration | |');
   assert.deepStrictEqual(w.run(['impact']).lines, [
@@ -235,7 +236,7 @@ test('guides/small.md: the docs and the domain file are committed with one docs 
 
 test('guides/small.md: the finish step names test-guide.md and its section Final', () => {
   const guide = require('node:fs').readFileSync(path.join(__dirname, '..', 'guides', 'small.md'), 'utf8');
-  const step = guide.split('\n').find((line) => line.startsWith('8. Finish'));
+  const step = guide.split('\n').find((line) => line.startsWith('7. After the last task: finish'));
   assert.ok(step.includes('`test-guide.md` from `templates/test-guide.md` (section `## Final`)'), step);
   assert.ok(step.indexOf('test-guide.md') < step.indexOf('forgectl propose finish'));
 });

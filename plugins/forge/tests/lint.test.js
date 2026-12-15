@@ -249,3 +249,27 @@ test('the real CLI: at most 40 lines, the log path, exit codes 1, 2 and 3', () =
   assert.strictEqual(off.code, 3);
   assert.match(off.err, /no forge feature on branch "plain"/);
 });
+
+test('BK-123: lint spec of tier S checks the verify block of the plan part', () => {
+  const PLAN_PART = [
+    '## Plan', '', '### Design notes', '', 'none', '', '### Coverage', '',
+    '| Covers | Level | Note |', '|---|---|---|', '| AC-001.1..2 | unit | |', '',
+    '### Verify commands', '', '```forge-verify', 'task: ./dev test', 'milestone: ./dev verify', 'final: ./dev verify',
+    'results: TestResults/**/*.trx trx', '```', '', '### Tasks', '', '- [ ] T-001 Round per line (files: src/Reports/**)', '',
+  ].join('\n');
+  const w = world({ tier: 'S', ticket: null });
+  const text = w.repo.read(SPEC);
+  w.repo.write(SPEC, text.slice(0, text.indexOf('## Plan')) + PLAN_PART);
+  const ctx = ctxFor(w.repo);
+  for (const role of ['spec-checker', 'attacker']) store.append(ctx, 'agent.stopped', { role, task: null, status: 'done', blocked: false });
+  const good = runCommand(w, 'lint', ['spec']);
+  assert.strictEqual(good.code, 0, good.lines.join('\n'));
+  assert.ok(!good.lines.some((line) => line.startsWith('P3 ')), good.lines.join('\n'));
+  w.repo.write(SPEC, w.repo.read(SPEC).replace('task: ./dev test', 'tsk: ./dev test'));
+  const line = w.repo.read(SPEC).split('\n').indexOf('tsk: ./dev test') + 1;
+  const bad = runCommand(w, 'lint', ['spec']);
+  assert.strictEqual(bad.code, 1, bad.lines.join('\n'));
+  assert.match(bad.lines[0], /^lint spec: FAIL {2}2 problems {2}\(/);
+  assert.ok(bad.lines.includes(`P3 plan part, verify block at spec.md line ${line}: unknown key tsk`), bad.lines.join('\n'));
+  assert.ok(bad.lines.includes('P3 plan part, verify block: missing key task'), bad.lines.join('\n'));
+});

@@ -73,6 +73,8 @@ function print(ctx, result) {
   if (files.length > MAX_FILES) ctx.out.line(`  ${files.length - MAX_FILES} more files: see the full result`);
   if (result.outside.length > 0) ctx.out.line(`outside the repo, not counted: ${result.outside.length} paths, first ${result.outside[0]}`);
   ctx.out.line(reportLine(ctx, result));
+  if (result.source === 'manual' && result.reports.length > 1) ctx.out.line(`manual run: not proof; reports merged: ${result.reports.join(', ')}`);
+  if (result.ignored && result.ignored.length > 0) ctx.out.line(`reports ignored (older than the run): ${result.ignored.join(', ')}`);
   ctx.out.line('full result: ' + path.join(ctx.feature.paths.evidence, `coverage-${result.scope}.json`));
 }
 

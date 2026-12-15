@@ -56,7 +56,8 @@ function recordChecks(ctx, list) {
 function openChange(ctx) {
   try {
     const changeimpact = require('./changeimpact');
-    return changeimpact.isOpen(ctx) ? changeimpact.current(ctx) : null;
+    if (!changeimpact.isOpen(ctx)) return null;
+    return Object.assign({}, changeimpact.current(ctx), { fresh: changeimpact.isFresh(ctx).ok });
   } catch (err) {
     return null;
   }
@@ -73,12 +74,13 @@ function documentChecks(ctx, list) {
     const own = state.own(gate, hashes[name]);
     if (own === 'stale') {
       const doc = pathOfKey(firstDiff(gate.approved.hashes, hashes[name]));
-      const dir = path.join(ctx.feature.paths.approved, name);
+      const dir = require('./approved').dir(ctx, name);
       if (change === undefined) change = openChange(ctx);
       if (change) {
+        const next = change.fresh ? `forgectl propose ${name}` : `forgectl change impact, then forgectl propose ${name}`;
         list.push(item('K03', 'warn',
-          `${doc} differs from the approved text of gate ${name}: change ${change.id || '(no id)'} is open. Next: forgectl change impact, then forgectl propose ${name}`,
-          'forgectl change impact', { gate: name, path: doc, approvedDir: dir, change: change.id || null }));
+          `${doc} differs from the approved text of gate ${name}: change ${change.id || '(no id)'} is open. Next: ${next}`,
+          change.fresh ? `forgectl propose ${name}` : 'forgectl change impact', { gate: name, path: doc, approvedDir: dir, change: change.id || null }));
         continue;
       }
       const locked = c.kind === 'program' ? '' : ' Code is locked.';

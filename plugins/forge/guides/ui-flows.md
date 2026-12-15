@@ -26,7 +26,7 @@ Start agents only with `forgectl brief <role> --mode <mode> [--part <x>]` and th
 7. Business points you are not sure of become "Business questions" on the page: at most 5, each with a recommended answer.
 8. Run `forgectl ui page`. Print its output and the step line. Stop. Rounds work as in `forgectl guide ui-kit`, steps 9 and 10.
    - A comment of the kind "our business works differently": give it to the spec-checker. It may need `/forge:change` on the spec.
-9. The user is happy: commit the UI sources with explicit paths. Run `forgectl propose ui-flows`. Show the summary. Stop. The user types `/forge:approve ui-flows`.
+9. The user is happy: commit the UI sources with explicit paths. Run `forgectl propose ui-flows`. Show the summary. Stop. The user repeats the exact line that propose prints: `/forge:approve ui-flows <id>`.
 10. After the approval: `forgectl ui gen --handoff --check`, then `forgectl next`.
 
 Rules:

@@ -254,3 +254,23 @@ test('wavemerge: waveTest gives green and red by the exit code of the task row',
   assert.match(fs.readFileSync(red.logFile, 'utf8'), /check\.js/);
   assert.deepStrictEqual(fs.readdirSync(ctx.tempRoot).filter((name) => name.startsWith('wave-results-')), []);
 });
+
+test('BK-003: waveTest gives the contract to runner.runLine, so result files from before the line never count', async (t) => {
+  const runner = require('../scripts/lib/runner');
+  const w = makeWaveWorld(t);
+  const ctx = w.mainCtx();
+  const real = runner.runLine;
+  const seen = [];
+  runner.runLine = (argv, options) => {
+    seen.push(options);
+    return real(argv, options);
+  };
+  try {
+    const green = await wavemerge.waveTest(ctx, w.repo.top);
+    assert.strictEqual(green.status, 'green');
+  } finally {
+    runner.runLine = real;
+  }
+  assert.strictEqual(seen.length, 1);
+  assert.ok(seen[0].contract && seen[0].contract.verify, 'the contract with its verify block is passed');
+});

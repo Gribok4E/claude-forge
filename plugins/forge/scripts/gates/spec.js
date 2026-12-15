@@ -12,7 +12,9 @@ const tracelib = require('../lib/tracelib');
 const TRACE_CODES = ['T01', 'T02', 'T10', 'T15', 'T21', 'T25', 'T30', 'T60'];
 const BUDGET_CODES = ['B01', 'B02'];
 const CITE_CODES = ['C01', 'C02', 'C03', 'C04', 'C05'];
-const PLAN_PART_CODES = ['P2', 'P3', 'P4', 'tier'];
+const PLAN_PART_CODES = ['P2', 'P3', 'P4', 'tier', 'baseline'];
+const CHECKER = 'checker';
+const ROW_ID = /\b[A-Z]{1,3}-\d{3}(?:\.\d+)?\b/g;
 const SIGNALS = 'signals';
 const RULES = 'rules';
 const BR = /^BR-\d{3}$/;
@@ -148,6 +150,50 @@ function planPartProblems(ctx) {
   }
   const result = require('../lib/tiercheck').recheck(ctx);
   if (!result.ok) out.push(problem('tier', 'plan part', result.message));
+  const base = require('./plan').baselineLint(ctx).run();
+  if (!base.ok) out.push(...base.lines.map((line) => problem('baseline', 'plan part', line)));
+  return out;
+}
+
+/** The rows of the last spec-checker run of the gate spec since the last spec approval: { event, rows }, or null. */
+function lastCheckerRows(ctx) {
+  const list = store.events(ctx, { type: ['checker.rows', 'gate.approved'] });
+  const last = list.map((event) => event.type === 'gate.approved' && event.data && event.data.gate === 'spec').lastIndexOf(true);
+  const runs = list.slice(last + 1).filter((event) => event.type === 'checker.rows' && event.data && Array.isArray(event.data.rows)
+    && /^(forge:)?spec-checker$/.test(String(event.data.role)) && (event.data.gate === 'spec' || event.data.gate === null || event.data.gate === undefined));
+  return runs.length === 0 ? null : { event: runs[runs.length - 1], rows: runs[runs.length - 1].data.rows };
+}
+
+/** True when text names the needle as a whole word: "R-001" is not found in "BR-001" or in "R-0012". */
+function names(text, needle) {
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^a-z0-9])${escaped}(?![0-9])`).test(text);
+}
+
+function itemText(item) {
+  return [item.q, item.text, item.resolved, item.checked].concat(Object.values(item.f || {})).filter((part) => typeof part === 'string').join(' ');
+}
+
+/**
+ * The lint "checker": a blocker row of the last spec-checker run needs a D-, a question or a note.
+ * @remarks A row counts as handled when one of its IDs is named by an item of the decisions dated on or after the run, or by a note after the run. A row with no ID matches on its IDs cell, else on its kind.
+ */
+function checkerProblems(ctx, docs) {
+  const found = lastCheckerRows(ctx);
+  if (found === null) return [];
+  const day = String(found.event.t || '').slice(0, 10);
+  const items = docs.decisions.items.filter((item) => item.id && (!item.date || item.date >= day)).map((item) => itemText(item).toLowerCase());
+  const notes = store.events(ctx, { type: 'note.added', since: found.event.seq }).map((event) => String((event.data || {}).text || '').toLowerCase());
+  const out = [];
+  for (const row of found.rows.filter((item) => item && String(item.severity).toLowerCase() === 'blocker')) {
+    const cell = String(row.ids || '').trim();
+    const ids = cell.match(ROW_ID) || [];
+    const needles = (ids.length > 0 ? ids : [cell !== '' && !/^(none|n\/a|-)$/i.test(cell) ? cell : String(row.kind || '')]).map((id) => id.toLowerCase()).filter(Boolean);
+    const handled = needles.some((needle) => items.concat(notes).some((text) => names(text, needle)));
+    if (handled) continue;
+    const name = ids.length > 0 ? ids.join(', ') : cell || row.kind || 'no ID';
+    out.push(problem(CHECKER, ids[0] || 'checker', `spec-checker blocker ${name} (${row.kind || 'no kind'}) has no D-, question or note: ${cut(row.scenario || '', 120)}. Ask the user, record a D-, or run forgectl note naming ${ids[0] || 'the row'}.`));
+  }
   return out;
 }
 
@@ -236,6 +282,7 @@ function collect(ctx) {
   problems.push(...signalProblems(ctx, problems));
   problems.push(...ruleProblems(ctx, problems));
   problems.push(...planPartProblems(ctx));
+  problems.push(...checkerProblems(ctx, docs));
   problems.push(...committedProblems(ctx));
   return { fatal: null, docs, cite, stats: spec.stats, problems };
 }
@@ -262,6 +309,7 @@ function lintNames(ctx) {
   const names = ['docs'].concat(speclint.CODES, TRACE_CODES, rows, BUDGET_CODES, CITE_CODES);
   if (signalsLib(ctx)) names.push(SIGNALS);
   if (rulesLib(ctx)) names.push(RULES);
+  names.push(CHECKER);
   if (ctx.feature.control.tier === 'S') names.push(...PLAN_PART_CODES);
   else names.push('committed');
   return [...new Set(names)];
@@ -279,7 +327,7 @@ function runOne(ctx, name, names) {
 }
 
 /**
- * The lints of the gate: lintSpec, the joins, the budget, the cite check, "signals" and "rules" (when areas 09a and 09b are built), the plan part of tier S and "committed" (tier M and L).
+ * The lints of the gate: lintSpec, the joins, the budget, the cite check, "signals" and "rules" (when areas 09a and 09b are built), "checker", the plan part of tier S (baseline included) and "committed" (tier M and L).
  * @remarks A lint whose name is not in the lint set of the last approval gives a warning, not a failure. The lint "change" runs first and is never a warning.
  */
 function lints(ctx) {

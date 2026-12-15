@@ -132,3 +132,43 @@ test('hook process with the library of area 05 in the plugin: the builder is blo
     copy.cleanup();
   }
 });
+
+const CHECKER_TEXT = [
+  'blocker | contradiction | AC-001.1, BR-014.3 | A voided invoice is both in and out of the file. | Which one wins?',
+  '- default | untestable | `AC-002.1` | The rounding is not named. | half up',
+  '| note | blank | R-003 | No owner. | none |',
+  'Questions: none',
+].join('\n');
+
+const CHECKER_ROWS = [
+  { severity: 'blocker', kind: 'contradiction', ids: 'AC-001.1, BR-014.3', scenario: 'A voided invoice is both in and out of the file.', ask: 'Which one wins?' },
+  { severity: 'default', kind: 'untestable', ids: 'AC-002.1', scenario: 'The rounding is not named.', ask: 'half up' },
+  { severity: 'note', kind: 'blank', ids: 'R-003', scenario: 'No owner.', ask: 'none' },
+];
+
+test('BK-101: a spec-checker stores its output rows as the event checker.rows; other roles and a missing text store nothing', () => {
+  const item = armed();
+  assert.strictEqual(call(item, { agent_type: 'forge:spec-checker', last_assistant_message: CHECKER_TEXT }).name, 'pass');
+  const stored = events(item, 'checker.rows');
+  assert.strictEqual(stored.length, 1);
+  assert.deepStrictEqual(stored[0].rows, CHECKER_ROWS);
+  assert.deepStrictEqual([stored[0].role, stored[0].agentId, stored[0].gate], ['spec-checker', 'a-1', 'spec']);
+  call(item, { agent_type: 'forge:reviewer', last_assistant_message: CHECKER_TEXT });
+  call(item, { agent_type: 'forge:spec-checker' });
+  assert.strictEqual(events(item, 'checker.rows').length, 1);
+  call(item, { agent_type: 'forge:spec-checker', last_assistant_message: 'No finding.\nQuestions: none' });
+  assert.deepStrictEqual(events(item, 'checker.rows')[1].rows, [], 'a run with no row clears the older rows');
+});
+
+test('BK-101: without last_assistant_message the rows come from the last assistant text of agent_transcript_path', () => {
+  const item = armed();
+  const file = path.join(item.repo.root, 'agent-transcript.jsonl');
+  const lines = [
+    { type: 'user', message: { content: [{ type: 'text', text: 'brief: x' }] } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: CHECKER_TEXT }] } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read' }] } },
+  ];
+  fs.writeFileSync(file, lines.map((line) => JSON.stringify(line)).join('\n') + '\n');
+  call(item, { agent_type: 'forge:spec-checker', agent_transcript_path: file });
+  assert.deepStrictEqual(events(item, 'checker.rows')[0].rows, CHECKER_ROWS);
+});

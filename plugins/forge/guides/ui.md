@@ -29,7 +29,7 @@ Start every agent with `forgectl brief <role> --mode <mode> [--part <x>]` and th
 5. The gate `ui-kit` is not approved: follow `forgectl guide ui-kit`. Else follow `forgectl guide ui-flows`.
 6. Run `forgectl next`.
 
-Stops for the user in mode M: (1) the brief card, (2) the map card, (3) sitting 1 and `/forge:approve ui-kit`, (4) sitting 2 and `/forge:approve ui-flows`. End the turn when a round is ready, so the user gets a notice.
+Stops for the user in mode M: (1) the brief card, (2) the map card, (3) sitting 1 and `/forge:approve ui-kit <id>`, (4) sitting 2 and `/forge:approve ui-flows <id>`. The user repeats the exact line that propose prints. End the turn when a round is ready, so the user gets a notice.
 
 Cases:
 - `ui init` prints a heavier mode than you expected (more than 3 screens, a new component or a new flow in tier S): the tier must go up. Ask the user, then `forgectl change tier M`.

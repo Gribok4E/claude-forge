@@ -869,6 +869,7 @@ function start(ctx, id) {
   if (problems.length > 0) throw refuse(`the card of ${id} is not complete: ${problems.join('; ')}`);
   const locked = lockProblem(ctx);
   if (locked) throw refuse(locked);
+  tierProblem(ctx);
   milestoneLock(ctx, card);
   const added = ignoreResults(ctx);
   const dirty = dirtyCode(ctx.repo.top, docsOf(ctx));
@@ -1031,7 +1032,7 @@ function frozenProblem(ctx, st, checkout) {
 }
 
 function scopeProblem(ctx, card, st, changed) {
-  if (!Array.isArray(card.files) || card.files.length === 0) return null;
+  if (!Array.isArray(card.files) || card.files.length === 0) return `card ${card.id} has no files line: add it below the plan marker`;
   const own = new Set(Object.values(st.frozen).filter((item) => item.task === card.id && item.kind === 'held').map((item) => lower(item.path)));
   const tests = new Set(testFiles(card, changed));
   const outside = changed.filter((file) => !globMatch(file, card.files) && !tests.has(file) && !own.has(lower(file)));
@@ -1044,12 +1045,16 @@ function scopeProblem(ctx, card, st, changed) {
   return `files outside the card: ${listed(outside, 8)}. Remove the change, ${way}.`;
 }
 
-function otherChecks(ctx, id) {
+function tierProblem(ctx) {
   const tiercheck = guarded('./tiercheck');
   if (tiercheck && typeof tiercheck.recheck === 'function') {
     const tier = tiercheck.recheck(ctx);
     if (tier && tier.ok === false) throw refuse(tier.message);
   }
+}
+
+function otherChecks(ctx, id) {
+  tierProblem(ctx);
   const diffcheck = guarded('./diffcheck');
   if (diffcheck && typeof diffcheck.run === 'function') {
     const found = diffcheck.run(ctx, { scope: 'task', task: id }) || {};
@@ -1089,9 +1094,34 @@ function refusedCheck(ctx, id, t, reason, text) {
   return refuse(text);
 }
 
-/** forgectl task green <T>: { ok, lines }. Checks the failure count, frozen tests, scope, tier and diff, then runs the task line. */
+/**
+ * The change that hit a red task after its red run, while no frozen test of the task was reopened since: { change, files } or null.
+ * @remarks Such a red run proves the old text of the changed IDs, so task green must not count it.
+ */
+function changedSinceRed(ctx, id) {
+  let hit = null;
+  for (const event of store.events(ctx, { type: ['change.assessed', 'test.reopened'] })) {
+    const d = event.data || {};
+    if (event.type === 'change.assessed' && Array.isArray(d.redTasks) && d.redTasks.includes(id)) hit = d.id || '(no id)';
+    else if (event.type === 'test.reopened' && d.task === id) hit = null;
+  }
+  if (hit === null) return null;
+  const task = ctx.feature && ctx.feature.control.tasks ? ctx.feature.control.tasks[id] : null;
+  return { change: hit, files: Object.keys((task && task.tests) || {}).sort() };
+}
+
+/** The refusal text for a task whose red run is older than a change of its IDs. */
+function changedText(id, found) {
+  const file = found.files[0] || '<file>';
+  return `forgectl task green ${id}: change ${found.change} changed the IDs of ${id} after its red run. The old red test is no proof. `
+    + `Rewrite the test: forgectl task reopen-test ${file} --reason "change ${found.change}: <why>", then forgectl task red ${id} again.`;
+}
+
+/** forgectl task green <T>: { ok, lines }. Checks a change since the red run, the failure count, frozen tests, scope, tier and diff, then runs the task line. */
 async function green(ctx, id) {
   needFeature(ctx);
+  const hit = changedSinceRed(ctx, id);
+  if (hit) throw refuse(changedText(id, hit));
   const card = cardOf(ctx, id);
   const { st, t } = openOwn(ctx, id);
   if (t.state === 'stopped' || t.fails >= MAX_FAILS) throw refuse(stopText(id));
@@ -1144,7 +1174,7 @@ async function green(ctx, id) {
   const set = result.set;
   const lines = [
     `${id} green (run ${result.run.run}, ${Math.round(result.r.seconds)} s)   total ${set.total}, passed ${set.passed}${set.skipped > 0 ? `, skipped ${set.skipped} (baseline)` : ''}${set.failed > 0 ? `, failed ${set.failed} (baseline)` : ''}`,
-    card.files.length > 0 ? `scope: ${changed.length} ${changed.length === 1 ? 'file' : 'files'}, all in the card` : `scope: ${changed.length} files (the card names no files)`,
+    `scope: ${changed.length} ${changed.length === 1 ? 'file' : 'files'}, all in the card`,
   ];
   if (later.length > 0) lines.push(`expected to fail: ${later.length} held tests of later cards of ${card.milestone} (${listed(later.map((name) => cut(name, NAME_CHARS)), 3)})`);
   if (flaky.length > 0) lines.push(`flaky: ${listed(flaky.map((name) => cut(name, NAME_CHARS)), 3)} (listed at the gate)`);
@@ -1642,6 +1672,6 @@ function nextStep(ctx) {
 module.exports = {
   TEST_GLOBS, EVENT_TYPES, MAX_FAILS,
   globMatch, testGlobsOf, testFiles, fold, state, openTask, checkoutId, cards, automatedIds,
-  start, red, green, hold, reopenTest, retry, settleCommit,
+  start, red, green, hold, reopenTest, retry, settleCommit, changedSinceRed, changedText,
   milestoneBase, range, isFrozen, commitCheck, builderStop, testAuthorMayWrite, testAuthorGlobs, resumeLine, nextStep,
 };

@@ -6,7 +6,7 @@ const state = require('../lib/state');
 const gates = require('../commands/propose').lib;
 
 const ALL_GATES = 'spec, ui-kit, ui-flows, design, plan, m<N>, finish, product, adopt';
-const EXAMPLE = '/forge:approve design';
+const EXAMPLE = '/forge:approve <gate> [<id>]';
 const REGISTRY_DAMAGED = 'the forge registry of this repository is damaged. Nothing changed. Claude runs: forgectl doctor --repair';
 const AMBIGUOUS = 'more than one forge feature fits this branch. Nothing changed. Run /forge:doctor.';
 const damaged = (feature) => `the forge record of feature ${feature} is damaged. Nothing changed. Claude runs: forgectl propose adopt ${feature}, then you type /forge:approve adopt.`;
@@ -22,7 +22,7 @@ function oneLine(text) {
 }
 
 function usage(list) {
-  return `usage: /forge:approve <gate>. Gates: ${list || 'none'}`;
+  return `usage: /forge:approve <gate> [<id>]. Gates: ${list || 'none'}`;
 }
 
 function precheck(args) {

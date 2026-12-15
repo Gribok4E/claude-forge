@@ -137,6 +137,16 @@ test('gate plan: canApprove refuses on a missing design approval and on a missin
   });
 });
 
+test('note 45: canApprove runs the lints of the gate again; a red plan lint after the proposal refuses', () => {
+  const w = ready();
+  assert.strictEqual(gate.canApprove(w.ctx).ok, true);
+  w.edit('plan', '| AC-002.1 | e2e | |', '');
+  writeBaseline(w);
+  const can = gate.canApprove(w.ctx);
+  assert.strictEqual(can.ok, false);
+  assert.match(can.reason, /plan lint P4: AC-002.1 has no coverage row/);
+});
+
 test('gate plan: an empty baseline of a new product is accepted', () => {
   const w = world();
   w.approve('spec', 'spec');

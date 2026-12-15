@@ -104,23 +104,26 @@ function trxClassNames(root) {
   const definitions = childNamed(root, 'TestDefinitions');
   for (const unit of definitions ? childrenNamed(definitions, 'UnitTest') : []) {
     const method = childNamed(unit, 'TestMethod');
-    if (unit.attrs.id && method) byTestId.set(unit.attrs.id, method.attrs.className || '');
+    if (unit.attrs.id && method) byTestId.set(unit.attrs.id, { className: method.attrs.className || '', methodName: method.attrs.name || '' });
   }
   return byTestId;
 }
 
 function trxTest(node, classNames) {
+  const method = classNames.get(node.attrs.testId) || { className: '', methodName: '' };
   const output = childNamed(node, 'Output');
   const info = output && childNamed(output, 'ErrorInfo');
   const message = info && childNamed(info, 'Message');
   const trace = info && childNamed(info, 'StackTrace');
-  return {
+  const test = {
     name: node.attrs.testName || '',
-    className: classNames.get(node.attrs.testId) || '',
+    className: method.className,
     outcome: trxOutcome(node.attrs.outcome),
     durationMs: trxDurationMs(node.attrs.duration),
     message: joinMessage(message ? message.text : '', trace ? trace.text : ''),
   };
+  if (method.methodName) test.methodName = method.methodName;
+  return test;
 }
 
 function trxRunMs(root, tests) {

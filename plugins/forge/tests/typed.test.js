@@ -108,23 +108,23 @@ test('T00: usage errors are refused before anything is read, with exit 0', async
   const usage = 'usage: /forge:approve <gate>, /forge:pause or /forge:lessons [list | accept <ids> | retire <ids>]';
   refused(await run([]), 'T00', usage);
   refused(await run(['adopt', '--session', SESSION]), 'T00', usage);
-  refused(await run(['approve', 'spec']), 'T00', `usage: /forge:approve <gate>. Gates: ${ALL}`);
-  refused(await run(['approve', '--session', 'bad id!', 'spec']), 'T00', `usage: /forge:approve <gate>. Gates: ${ALL}`);
+  refused(await run(['approve', 'spec']), 'T00', `usage: /forge:approve <gate> [<id>]. Gates: ${ALL}`);
+  refused(await run(['approve', '--session', 'bad id!', 'spec']), 'T00', `usage: /forge:approve <gate> [<id>]. Gates: ${ALL}`);
   refused(await run(['pause', '--session']), 'T00', 'usage: /forge:pause');
-  refused(await call(w, ['approve']), 'T00', `usage: /forge:approve <gate>. Gates: ${ALL}`);
-  refused(await call(w, ['approve', 'desing']), 'T00', `usage: /forge:approve <gate>. Gates: ${ALL}`);
+  refused(await call(w, ['approve']), 'T00', `usage: /forge:approve <gate> [<id>]. Gates: ${ALL}`);
+  refused(await call(w, ['approve', 'desing']), 'T00', `usage: /forge:approve <gate> [<id>]. Gates: ${ALL}`);
   assert.deepStrictEqual(approvals(w), []);
 });
 
 test('T00: a gate that this feature does not have names the gates of the feature', async () => {
   const w = build({ tier: 'S' });
-  refused(await call(w, ['approve', 'design']), 'T00', 'usage: /forge:approve <gate>. Gates: spec, finish');
-  refused(await call(w, ['approve', 'm1']), 'T00', 'usage: /forge:approve <gate>. Gates: spec, finish');
+  refused(await call(w, ['approve', 'design']), 'T00', 'usage: /forge:approve <gate> [<id>]. Gates: spec, finish');
+  refused(await call(w, ['approve', 'm1']), 'T00', 'usage: /forge:approve <gate> [<id>]. Gates: spec, finish');
 });
 
 test('T10: more than one gate or a bad token', async () => {
   const w = build();
-  const text = 'takes only names and IDs. Example: /forge:approve design';
+  const text = 'takes only names and IDs. Example: /forge:approve <gate> [<id>]';
   refused(await call(w, ['approve', ...samples.data.typedTokens.twoGates]), 'T10', text);
   for (const token of samples.data.typedTokens.bad) refused(await call(w, ['approve', token]), 'T10', text);
   refused(await call(w, ['pause', 'now']), 'T10', 'pause takes no argument. Type: /forge:pause');

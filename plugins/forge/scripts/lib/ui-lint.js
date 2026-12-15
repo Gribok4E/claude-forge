@@ -609,20 +609,24 @@ CHECKS.L25 = (env, scope) => {
   return out;
 };
 
-function approvedKitDir(env) {
-  if (env.ctx.approvedKitDir) return env.ctx.approvedKitDir;
+/** The approved kit copy: { dir, sealed }. sealed(rel) is false when the copy of a kit file does not match the ui-kit approval. */
+function approvedKit(env) {
+  if (env.ctx.approvedKitDir) return { dir: env.ctx.approvedKitDir, sealed: () => true };
   try {
-    const dir = require('./approved').dir(env.ctx, 'ui-kit');
-    return path.join(dir, ...env.ctx.feature.docsRel.split('/'), 'ui');
+    const approved = require('./approved');
+    const docsRel = env.ctx.feature.docsRel;
+    const dir = path.join(approved.dir(env.ctx, 'ui-kit'), ...docsRel.split('/'), 'ui');
+    return { dir, sealed: (rel) => approved.text(env.ctx, 'ui-kit', docsRel + '/ui/' + rel) !== null };
   } catch (err) {
     return null;
   }
 }
 
 CHECKS.L26 = (env) => {
-  const dir = approvedKitDir(env);
-  if (!dir || !fs.existsSync(dir)) return [];
-  return uiHash.manifest(dir, 'ui-kit').filter((file) => file.path.startsWith('kit/')).flatMap((file) => {
+  const kit = approvedKit(env);
+  if (!kit || !fs.existsSync(kit.dir)) return [];
+  return uiHash.manifest(kit.dir, 'ui-kit').filter((file) => file.path.startsWith('kit/')).flatMap((file) => {
+    if (!kit.sealed(file.path)) return [hit(file.path, 0, 'the approved copy of a kit file does not match the ui-kit approval: ' + file.path + '. Run /forge:doctor')];
     const now = fs.existsSync(abs(env, file.path)) ? uiHash.fileHash(abs(env, file.path)) : null;
     return now === file.hash ? [] : [hit(file.path, 0, 'an approved kit file ' + (now ? 'changed' : 'was removed') + ': ' + file.path)];
   });

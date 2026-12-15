@@ -821,6 +821,53 @@ test('taskloop: tier S short tasks need a red record and no held tests', async (
   assert.deepStrictEqual(taskloop.nextStep(ctx), { guide: 'build', line: 'All tasks are done. Next: forgectl verify --final' });
 });
 
+function tierS(card) {
+  const spec = `${loop.SPEC}\n## Plan\n\n### Coverage\n\n| covers | level | note |\n|---|---|---|\n| AC-001.1 | unit | |\n\n### Verify commands\n\n\`\`\`forge-verify\ntask: ./dev check\nmilestone: ./dev check\nfinal: ./dev check\nresults: out/**/*.xml junit\n\`\`\`\n\n### Tasks\n\n${card}\n`;
+  const toy = make({ plan: false, tier: 'S', docs: false });
+  const rel = 'docs/toy/spec.md';
+  toy.write(rel, spec);
+  const copy = path.join(toy.ctx.feature.paths.approved, 'spec', ...rel.split('/'));
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  fs.writeFileSync(copy, spec);
+  require('./helpers/store').approveFixture(toy.ctx, 'spec', [rel]);
+  toy.ctx.reload();
+  return toy;
+}
+
+test('BK-010: task green refuses a card with no files line', async () => {
+  const toy = tierS('- [ ] T-001 Store the value');
+  const { ctx } = toy;
+  taskloop.start(ctx, 'T-001');
+  toy.write('tests/value.cases', 'AC-001.1 stores the value | src/value.txt | new\n');
+  await taskloop.red(ctx, 'T-001');
+  toy.write('src/value.txt', 'new\n');
+  assert.strictEqual(await message(() => taskloop.green(ctx, 'T-001')), 'card T-001 has no files line: add it below the plan marker');
+  assert.strictEqual(store.lastEvent(ctx, 'task.green').data.reason, 'scope');
+});
+
+test('BK-060: task start refuses when the tier no longer fits', async () => {
+  const toy = tierS('- [ ] T-001 Store the value (files: src/**, tests/**)');
+  const tiercheck = require('../scripts/lib/tiercheck');
+  const real = tiercheck.recheck;
+  tiercheck.recheck = () => ({ tier: 'S', ok: false, reasons: [], suggest: 'M', message: 'Tier S does not fit: 13 acceptance criteria (at most 12). Ask the user, then run forgectl change tier M.' });
+  try {
+    assert.strictEqual(await message(() => taskloop.start(toy.ctx, 'T-001')), 'Tier S does not fit: 13 acceptance criteria (at most 12). Ask the user, then run forgectl change tier M.');
+  } finally {
+    tiercheck.recheck = real;
+  }
+  assert.strictEqual(store.lastEvent(toy.ctx, 'task.started'), null, 'no task starts');
+  assert.match(taskloop.start(toy.ctx, 'T-001').lines[0], /^T-001 started/);
+});
+
+test('BK-044: taskloop green refuses a red task that a change hit after its red run', async () => {
+  const toy = await redSecond();
+  writeCode(toy);
+  store.append(toy.ctx, 'change.assessed', { id: 'D-014', redTasks: ['T-002'] });
+  toy.ctx.reload();
+  assert.match(await message(() => taskloop.green(toy.ctx, 'T-002')), /^forgectl task green T-002: change D-014 changed the IDs of T-002 after its red run\. .*forgectl task reopen-test tests\/value\.cases /);
+  assert.strictEqual(taskloop.state(toy.ctx).tasks['T-002'].state, 'red');
+});
+
 test('taskloop: tier S fix cards live in fixes.md, and task start refuses while gate spec is stale', async () => {
   const spec = `${loop.SPEC}\n## Plan\n\n### Coverage\n\n| covers | level | note |\n|---|---|---|\n| AC-001.1 | unit | |\n\n### Verify commands\n\n\`\`\`forge-verify\ntask: ./dev check\nmilestone: ./dev check\nfinal: ./dev check\nresults: out/**/*.xml junit\n\`\`\`\n\n### Tasks\n\n- [ ] T-001 Store the value (files: src/**, tests/**)\n`;
   const toy = make({ plan: false, tier: 'S', docs: false });

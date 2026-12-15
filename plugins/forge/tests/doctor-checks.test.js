@@ -230,6 +230,39 @@ test('control-folder: fail on a damaged ledger, a missing ledger and a broken re
   });
 });
 
+test('control-folder: the folder is there but the ledger is empty: fail with the adopt fix, not "folder is missing"', () => {
+  withRepo((repo) => {
+    const ctx = armFixture(repo);
+    fs.writeFileSync(ctx.feature.paths.ledger, '');
+    const r = check('control-folder').run(ctx);
+    assert.strictEqual(r.status, 'fail');
+    assert.strictEqual(r.line, `feature "feat": the feature folder is there, but its ledger is missing or empty, and the protected store holds it as armed on branch "${ctx.branch}". Code writes there stay locked`);
+    assert.strictEqual(r.fix, 'the user types: /forge:approve adopt');
+  });
+});
+
+test('control-folder: warn when an approved copy does not give its approved text', () => {
+  withRepo((repo) => {
+    const helper = require('./helpers/store');
+    const approved = require('../scripts/lib/approved');
+    const ctx = armFixture(repo);
+    const spec = 'docs/feat/spec.md';
+    repo.write(spec, '# Spec\n');
+    helper.approveFixture(ctx, 'spec', [spec]);
+    const fresh = ctxFor(repo);
+    const copy = path.join(approved.dir(fresh, 'spec'), 'docs', 'feat', 'spec.md');
+    let r = check('control-folder').run(fresh);
+    assert.strictEqual(r.status, 'warn');
+    assert.strictEqual(r.line, 'feature "feat": the approved copy of docs/feat/spec.md (gate spec) is missing or does not match the approval');
+    assert.strictEqual(r.fix, 'forgectl propose spec, then the user types: /forge:approve spec');
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.writeFileSync(copy, '# Spec\n');
+    assert.strictEqual(check('control-folder').run(fresh).status, 'ok');
+    fs.writeFileSync(copy, '# Spec, edited in the copy\n');
+    assert.strictEqual(check('control-folder').run(fresh).status, 'warn');
+  });
+});
+
 test('control-folder: warn on a stale lock, a temp file and a branch that is gone; an unsealed approval is left to the sandbox check', () => {
   withRepo((repo) => {
     const ctx = armFixture(repo);

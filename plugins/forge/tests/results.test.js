@@ -492,3 +492,14 @@ test('findIds: an ID named like an object member is safe', () => {
   assert.deepStrictEqual(ids.constructor, [{ name: 'constructor works', outcome: 'passed' }]);
   assert.deepStrictEqual(Object.keys(ids).sort(), ['__proto__', 'constructor']);
 });
+
+test('BK-121: TRX keeps the TestMethod name as methodName next to className', () => {
+  const defs = '<TestDefinitions><UnitTest id="u1" name="Adds two"><TestMethod className="Tests.A.CalcTests" name="Adds_two_numbers"/></UnitTest><UnitTest id="u2" name="Old"><TestMethod className="Tests.A.CalcTests"/></UnitTest></TestDefinitions>';
+  const r = parseTrx(trx('<UnitTestResult testId="u1" testName="Adds two (1,2)" outcome="Passed"/><UnitTestResult testId="u2" testName="Old" outcome="Passed"/><UnitTestResult testName="Free" outcome="Passed"/>', defs));
+  checkShape(r, 'trx');
+  assert.deepStrictEqual(r.tests.map((t) => [t.name, t.className, t.methodName]), [
+    ['Adds two (1,2)', 'Tests.A.CalcTests', 'Adds_two_numbers'],
+    ['Old', 'Tests.A.CalcTests', undefined],
+    ['Free', '', undefined],
+  ]);
+});

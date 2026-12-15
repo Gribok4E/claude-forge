@@ -139,13 +139,14 @@ function strictBaseline(baseline, tightened) {
 /**
  * The verdict of a line with result files: judge(set, exit, baseline, { tightened }) -> { status: 'green'|'red', reasons, newFailed, newSkipped }.
  * baseline: the record of baseline.read(ctx) or null. tightened: baseline tests that passed in a green record and must pass from then on.
+ * With a baseline of level none (no test suite yet), zero tests is not a reason for red.
  */
 function judge(set, exit, baseline, options) {
   const reasons = [];
   const base = strictBaseline(baseline, options && options.tightened);
   if (!set || set.files.length === 0) return { status: 'red', reasons: ['no result file'], newFailed: [], newSkipped: [] };
   for (const problem of set.problems) reasons.push(`broken result file: ${problem}`);
-  if (set.total === 0 && set.problems.length === 0) reasons.push('zero tests ran');
+  if (set.total === 0 && set.problems.length === 0 && !(baseline && baseline.level === 'none')) reasons.push('zero tests ran');
   const outside = baselineLib.outside(set.result, base);
   if (outside.failed.length > 0) reasons.push(`${outside.failed.length} failed`);
   if (outside.skipped.length > 0) reasons.push(`${outside.skipped.length} skipped outside the baseline`);

@@ -9,8 +9,9 @@ const plandoc = require('../lib/plandoc');
 const tiercheck = require('../lib/tiercheck');
 
 const NEEDS_DESIGN = 'Gate plan needs the approved gate design first.';
-const NEEDS_BASELINE = 'Gate plan needs a baseline for this verify block. Run forgectl baseline run.';
+const NEEDS_BASELINE = 'needs a baseline for this verify block. Run forgectl baseline run.';
 const MAX_NAMES = 3;
+const MAX_REASONS = 5;
 
 function relOf(ctx) {
   return ctx.feature.docsRel + '/plan.md';
@@ -35,10 +36,24 @@ function names(list) {
   return list.length > MAX_NAMES ? `${shown} (+${list.length - MAX_NAMES} more)` : shown;
 }
 
-/** The baseline against the verify block of the working plan: { ok, reason }. */
+/** The text that holds the verify block: spec.md for tier S (its plan part), else plan.md. */
+function verifyText(ctx) {
+  if (ctx.feature.control.tier !== 'S') return textOf(ctx);
+  try {
+    return fs.readFileSync(path.join(ctx.feature.docsAbs, 'spec.md'), 'utf8');
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
+ * The baseline against the verify block of the working plan: { ok, reason }.
+ * @remarks Tier S has no gate plan: the gate spec runs this check on the plan part of spec.md.
+ */
 function baselineState(ctx) {
-  const fresh = baseline.isFresh(ctx, plandoc.verifyBlock(textOf(ctx) || ''));
-  if (!fresh.ok) return { ok: false, reason: `${NEEDS_BASELINE} (${fresh.reason})` };
+  const gate = ctx.feature.control.tier === 'S' ? 'spec' : 'plan';
+  const fresh = baseline.isFresh(ctx, plandoc.verifyBlock(verifyText(ctx) || ''));
+  if (!fresh.ok) return { ok: false, reason: `Gate ${gate} ${NEEDS_BASELINE} (${fresh.reason})` };
   const record = baseline.read(ctx);
   if (record.status !== 'ok') return { ok: false, reason: `The baseline is red: ${record.reason || 'no reason recorded'}. Fix the verify block and run it again.` };
   return { ok: true, reason: '' };
@@ -176,6 +191,23 @@ function ruleSpanLines(ctx, text) {
   return lines;
 }
 
+/** The lines of the red lints, at most MAX_REASONS. A lint that throws is red too. */
+function redLines(lints) {
+  const out = [];
+  for (const lint of lints) {
+    let result;
+    try {
+      result = lint.run() || {};
+    } catch (err) {
+      result = { ok: false, lines: [`${lint.name} lint: ${err && err.message ? err.message : err}`] };
+    }
+    if (result.ok || result.warn === true) continue;
+    const lines = Array.isArray(result.lines) && result.lines.length > 0 ? result.lines : [`lint ${lint.name} is red`];
+    out.push(...lines.map((line) => String(line).replace(/\s+/g, ' ').trim()));
+  }
+  return out.slice(0, MAX_REASONS);
+}
+
 function milestoneCount(text) {
   const numbers = plandoc.parseMilestones(text).map((item) => Number(/^M(\d+)$/.exec(item.id)[1]));
   return numbers.length > 0 ? Math.max(...numbers) : 0;
@@ -219,13 +251,20 @@ module.exports = {
     };
   },
 
+  /**
+   * May the user approve the gate now: { ok, reason, extras }.
+   * @remarks Runs the lints of the gate again, as propose does: a document or a state that turned red after the proposal refuses.
+   */
   canApprove(ctx) {
     if (parts.ownState(ctx, 'design') !== 'approved') return { ok: false, reason: NEEDS_DESIGN };
     const state = baselineState(ctx);
     if (!state.ok) return { ok: false, reason: state.reason };
+    const red = redLines(module.exports.lints(ctx));
+    if (red.length > 0) return { ok: false, reason: red.join('; ') };
     return { ok: true, reason: '', extras: { milestones: milestoneCount(textOf(ctx) || '') } };
   },
 
+  baselineLint,
   baselineState,
   cardWeakened,
   removedCards,

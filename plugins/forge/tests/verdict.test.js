@@ -223,3 +223,10 @@ test('verdict: output limit of failed names', () => {
   assert.strictEqual(verdict.failedNames(set, 5).length, 5);
   assert.deepStrictEqual(verdict.judge(set, 1, null).reasons, ['500 failed']);
 });
+
+test('verdict: zero tests is not red when the baseline level is none (no test suite yet)', () => {
+  const none = { kind: 'run', level: 'none', failed: [], skipped: [], flaky: [] };
+  assert.deepStrictEqual([verdict.judge(read('junit-empty'), 0, none).status, verdict.judge(read('junit-empty'), 0, none).reasons], ['green', []]);
+  assert.deepStrictEqual(verdict.judge(read('junit-empty'), 0, Object.assign({}, none, { level: 'full' })).reasons, ['zero tests ran']);
+  assert.deepStrictEqual(verdict.judge(read('junit-empty'), 0, Object.assign({}, none, { level: 'empty' })).reasons, ['zero tests ran']);
+});

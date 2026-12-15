@@ -133,6 +133,17 @@ test('diffcheck: task scope', () => {
   });
 });
 
+test('BK-010: diffcheck task scope: a card with no files line puts every code file out of scope', () => {
+  const plan = ['# Plan', '', '### T-001 Price rule', '- milestone: M1', '- covers: AC-001', '- tests: PriceTests.Price_is_rounded', '- size: S', '- risk: low', '- parallel-safe: yes', ''].join('\n');
+  withFeature({ plan }, ({ repo, fresh }) => {
+    repo.write('src/Orders/Price.cs', 'class Price\n{\n    int a;\n    int b;\n}\n');
+    repo.write('tests/PriceTests.cs', '[Fact]\npublic void Price_is_rounded() {}\n');
+    const result = diffcheck.run(fresh(), { scope: 'task', task: 'T-001' });
+    assert.deepStrictEqual(result.red.filter((item) => item.kind === 'out-of-scope').map((item) => item.file).sort(), ['src/Orders/Price.cs', 'tests/PriceTests.cs']);
+    assert.strictEqual(result.ok, false);
+  });
+});
+
 test('diffcheck: case clash and binary file', () => {
   withFeature({}, ({ repo, fresh }) => {
     const blob = repo.git(['hash-object', '-w', 'src/Orders/Price.cs']);

@@ -7,10 +7,10 @@ Forge keeps its record in the local git folder. A clone does not have it. Adopti
 1. Check: `forgectl status` says "not armed" and the branch has `docs/<feature>/spec.md`. You are on the feature branch, not on the base.
 2. Run `forgectl propose adopt`. Several candidates: `forgectl propose adopt <feature>`.
 3. It prints which approvals of `verify.md` still match the documents, and which do not. Show it as printed. Stop.
-4. The user types `/forge:approve adopt`.
+4. The user repeats the exact line that propose prints: `/forge:approve adopt <id>`.
 5. Then, in this order: `forgectl targets`; the user confirms the data targets; `forgectl baseline`; `forgectl status`.
 6. Evidence is not taken over. `forgectl verify` runs again before any gate.
-7. A gate whose document changed since its approval stays closed: `forgectl propose <gate>`, then the user types a new approval for it.
+7. A gate whose document changed since its approval stays closed: `forgectl propose <gate>`, then the user repeats the exact line that propose prints: `/forge:approve <gate> <id>`.
 
 Refusals of `forgectl propose adopt` and what to do:
 

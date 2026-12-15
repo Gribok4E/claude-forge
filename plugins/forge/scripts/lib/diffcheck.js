@@ -390,10 +390,11 @@ function dependencies(w, out) {
 
 function outOfScope(w, out) {
   const card = w.card;
-  if (!card || !Array.isArray(card.files) || card.files.length === 0) return;
+  if (!card) return;
+  const globs = Array.isArray(card.files) ? card.files : [];
   let inCard = null;
   try {
-    inCard = diff.anyGlob(card.files);
+    inCard = globs.length > 0 ? diff.anyGlob(globs) : () => false;
   } catch (err) {
     return;
   }

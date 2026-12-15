@@ -37,7 +37,7 @@ Start agents only with `forgectl brief <role> --mode <mode> [--part <x>]` and th
    - 2 rounds on one cell: the designer shows 2 alternatives.
    - All looks rejected: new axes from the comments. After 2 such rounds ask the user for a reference (a URL or a picture).
    - 3 rejected rounds of the gate: ask one root question: is it the look, the layout or the content?
-11. The user is happy: commit the UI sources with explicit paths (`git add docs/<feature>/ui/...`, one docs commit). Run `forgectl propose ui-kit`. Show the summary. Stop. The user types `/forge:approve ui-kit`.
+11. The user is happy: commit the UI sources with explicit paths (`git add docs/<feature>/ui/...`, one docs commit). Run `forgectl propose ui-kit`. Show the summary. Stop. The user repeats the exact line that propose prints: `/forge:approve ui-kit <id>`.
 
 Rules:
 - Only the user closes a user comment: on the page, or by his word in chat with `forgectl ui feedback withdraw <FD> --reason "<his words>"`. A withdrawn `must` comment is printed under "Weakened".

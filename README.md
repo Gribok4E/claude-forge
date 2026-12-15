@@ -91,7 +91,7 @@ You type every command. Claude cannot start one.
 | Command | What it does |
 |---|---|
 | `/forge:start <idea>` | Starts a feature. With no text it resumes the feature of the branch. |
-| `/forge:approve <gate>` | Approves the gate that was proposed. `/forge:approve adopt` adopts a feature from a clone. |
+| `/forge:approve <gate> [<id>]` | Approves the gate that was proposed. Type the exact line that propose printed, with its id. `/forge:approve adopt` adopts a feature from a clone. |
 | `/forge:change <text>` | Changes an approved document. The gate closes until you approve again. |
 | `/forge:pause` | Switches the gate off for the feature of this branch. `/forge:start` resumes it. |
 | `/forge:status` | Prints the phase, the open gate and the next step. |

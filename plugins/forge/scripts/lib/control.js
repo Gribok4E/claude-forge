@@ -55,7 +55,6 @@ function approve(c, e, d) {
   if (d.ui !== undefined) c.ui = d.ui;
   if (d.milestones !== undefined) c.milestones = d.milestones;
   if (d.gate === 'finish') c.state = 'done';
-  c.change = null;
 }
 
 function arm(c, d) {
@@ -104,6 +103,9 @@ const FOLD = {
   },
   'playback.confirmed'(c, e) { c.playback = e.seq; },
   'change.requested'(c, e, d) { c.change = { seq: e.seq, text: d.text === undefined ? null : d.text, id: d.id === undefined ? null : d.id }; },
+  'change.closed'(c, e, d) {
+    if (c.change && (d.id === undefined || c.change.id === null || c.change.id === d.id)) c.change = null;
+  },
   'gate.proposed'(c, e, d) {
     if (typeof d.gate !== 'string') return;
     const g = gateOf(c, d.gate);
@@ -130,9 +132,6 @@ const FOLD = {
     const t = taskOf(c, d.task);
     if (d.verdict === 'pass') {
       t.state = 'green';
-      for (const file of Object.keys(t.tests)) {
-        if (!listOf(t.held).includes(file)) delete t.tests[file];
-      }
       c.evidence.task[d.task] = { verdict: 'green', tree: d.tree || null, seq: e.seq };
     } else if (d.refused !== true) {
       t.fails += 1;
@@ -140,7 +139,11 @@ const FOLD = {
   },
   'task.committed'(c, e, d) {
     const t = c.tasks[d.task];
-    if (t) t.state = 'done';
+    if (!t) return;
+    t.state = 'done';
+    for (const file of Object.keys(t.tests)) {
+      if (!listOf(t.held).includes(file)) delete t.tests[file];
+    }
   },
   'task.retried'(c, e, d) {
     const t = c.tasks[d.task];

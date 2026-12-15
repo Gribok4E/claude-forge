@@ -229,17 +229,19 @@ function staleCheck(top, reports, files) {
 
 /**
  * Diff coverage of the added lines of a range:
- * run(top, { from, to, docsPath, reports, min, include, exclude, tests, checkStale })
+ * run(top, { from, to, docsPath, reports, min, include, exclude, tests, checkStale, reportTop })
  * -> { covered, total, pct, min, pass, files: [{ file, state, added, coverable, covered, missed }], outside, reports }.
+ * reportTop: the checkout the reports come from (default top). Report paths and the stale check use it; the diff uses top.
  * Throws ENOREPORT (no report file) and ESTALE.
  */
 function run(top, options) {
   const opts = options || {};
   const reports = (opts.reports || []).map(slash);
   if (reports.length === 0) throw fail('ENOREPORT', 'coverage: no report found. Run the check step first (./dev check). Result: not verified.');
+  const reportTop = opts.reportTop || top;
   const added = addedLines(top, opts);
-  if (opts.checkStale !== false) staleCheck(top, reports, [...added.keys()]);
-  const merged = mergeReports(top, reports);
+  if (opts.checkStale !== false) staleCheck(reportTop, reports, [...added.keys()]);
+  const merged = mergeReports(reportTop, reports);
   const lower = new Map([...merged.hits.keys()].map((name) => [name.toLowerCase(), name]));
   const files = [];
   let total = 0;
@@ -309,10 +311,11 @@ function splitByAge(top, reports, sinceMs) {
 }
 
 /**
- * Diff coverage of a scope of the feature: runFor(ctx, { scope, task, reports, record, sinceMs, verifyRun })
+ * Diff coverage of a scope of the feature: runFor(ctx, { scope, task, reports, record, sinceMs, verifyRun, reportTop })
  * -> the object of run() plus { scope, task, milestone, tree, ok, mode, measured, notVerified, line, ignored, source }.
  * mode 'gate': ok = pass. mode 'report' (tier S): ok is true. No report or mode none: measured is false and nothing is recorded.
  * sinceMs: the start of the check line of a verify run. A found report older than it is not merged; it is listed in ignored.
+ * reportTop: the checkout the check line ran in (default ctx.repo.top). The report globs are searched there and report paths map against it.
  * Throws ESTALE and the errors of the range (ENOMILESTONE).
  * @remarks Without verifyRun the record has source 'manual': the done list never takes it as proof, because no check run of forge wrote the reports.
  */
@@ -329,9 +332,10 @@ function runFor(ctx, options) {
     return notMeasured(scope, row, mode, 'coverage-mode-none', `coverage: the profile row "coverage" has mode none (${row.reason}). Result: not verified.`, true);
   }
   const range = require('./diffcheck').rangeOf(ctx, scope, opts.task);
-  const named = (opts.reports || []).map((file) => relReport(top, ctx.cwd || top, file));
-  const missing = named.find((file) => !fs.existsSync(path.isAbsolute(file) ? file : path.join(top, file)));
-  const split = splitByAge(top, findReports(top, row.reports), opts.sinceMs);
+  const reportTop = opts.reportTop || top;
+  const named = (opts.reports || []).map((file) => relReport(reportTop, ctx.cwd || top, file));
+  const missing = named.find((file) => !fs.existsSync(path.isAbsolute(file) ? file : path.join(reportTop, file)));
+  const split = splitByAge(reportTop, findReports(reportTop, row.reports), opts.sinceMs);
   const reports = [...new Set(split.fresh.concat(missing ? [] : named))];
   if (reports.length === 0 || missing) {
     const globs = missing || row.reports.join(', ') || '(no report glob in the profile)';
@@ -340,7 +344,7 @@ function runFor(ctx, options) {
   }
   const data = quality.data();
   const result = run(top, {
-    from: range.from, to: range.to, docsPath: ctx.feature.docsRel, reports, min: row.min, include: row.include, exclude: row.exclude, tests: data.testGlobs,
+    from: range.from, to: range.to, docsPath: ctx.feature.docsRel, reports, min: row.min, include: row.include, exclude: row.exclude, tests: data.testGlobs, reportTop,
   });
   Object.assign(result, {
     scope, task: scope === 'task' ? opts.task : null, milestone: range.milestone, tree: ctx.live.tree(), mode, measured: true, notVerified: null,

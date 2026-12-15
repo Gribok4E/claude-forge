@@ -170,3 +170,54 @@ test('coverage: no report, mode none, tier S, task scope', () => {
     small.repo.cleanup();
   }
 });
+
+test('BK-015: reportTop searches the reports in the checkout of the check line and maps their paths against it', () => {
+  const made = build({});
+  const other = fs.realpathSync(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'forge coverage checkout ')));
+  try {
+    for (const [name, text] of Object.entries(FILES)) {
+      fs.mkdirSync(path.dirname(path.join(other, name)), { recursive: true });
+      fs.writeFileSync(path.join(other, name), text);
+    }
+    fs.mkdirSync(path.join(other, 'TestResults'), { recursive: true });
+    fs.mkdirSync(path.join(other, 'coverage'), { recursive: true });
+    fs.writeFileSync(path.join(other, 'TestResults', 'coverage.xml'), cobertura(other));
+    fs.writeFileSync(path.join(other, 'coverage', 'lcov.info'), lcov(other, []));
+    const here = coverage.runFor(made.fresh(), { scope: 'milestone', record: false });
+    assert.deepStrictEqual([here.measured, here.notVerified], [false, 'no-result-files'], 'the main checkout has no report');
+    const there = coverage.runFor(made.fresh(), { scope: 'milestone', record: false, reportTop: other, sinceMs: Date.now() - 60000, verifyRun: true });
+    assert.deepStrictEqual([there.measured, there.reports, there.ignored, there.outside.length], [true, ['TestResults/coverage.xml', 'coverage/lcov.info'], [], 2]);
+    assert.strictEqual(byFile(there)['src/Orders/Price.cs'].state, 'measured');
+    assert.strictEqual(byFile(there)['src/Orders/Refund.cs'].state, 'measured');
+  } finally {
+    fs.rmSync(other, { recursive: true, force: true });
+    made.repo.cleanup();
+  }
+});
+
+test('BK-015: forgectl coverage names the merged reports of a manual run and the ignored reports', () => {
+  const command = require('../scripts/commands/coverage');
+  const libCoverage = require('../scripts/lib/coverage');
+  const made = build({});
+  try {
+    reports(made, []);
+    const out = [];
+    const ctx = Object.assign(made.fresh(), { out: { line: (text) => out.push(text) } });
+    command.run(ctx, []);
+    assert.ok(out.includes('manual run: not proof; reports merged: TestResults/coverage.xml, coverage/lcov.info'), out.join('\n'));
+    assert.ok(!out.some((line) => line.startsWith('reports ignored')), 'nothing was ignored');
+    const real = libCoverage.runFor;
+    const seen = [];
+    try {
+      libCoverage.runFor = (c, o) => Object.assign(real(c, Object.assign({}, o, { record: false })), { ignored: ['scratch/lcov.info'], source: undefined });
+      ctx.out = { line: (text) => seen.push(text) };
+      command.run(ctx, []);
+    } finally {
+      libCoverage.runFor = real;
+    }
+    assert.ok(seen.includes('reports ignored (older than the run): scratch/lcov.info'), seen.join('\n'));
+    assert.ok(!seen.some((line) => line.startsWith('manual run')), 'a verify run is no manual run');
+  } finally {
+    made.repo.cleanup();
+  }
+});

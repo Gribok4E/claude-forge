@@ -216,12 +216,22 @@ test('gateparts: a provider that throws gives a red lint, and a problem without 
 
 test('gate design: canApprove needs the approved gate spec, and a spec that still holds its approved text', () => {
   const w = world();
-  assert.deepStrictEqual(gate.canApprove(w.ctx), { ok: false, reason: 'Gate design needs the approved gate spec first.' });
+  assert.deepStrictEqual(gate.canApprove(w.ctx, asWritten), { ok: false, reason: 'Gate design needs the approved gate spec first.' });
   w.approve('spec', 'spec');
-  assert.deepStrictEqual(gate.canApprove(w.ctx), { ok: true, reason: '' });
+  assert.deepStrictEqual(gate.canApprove(w.ctx, asWritten), { ok: true, reason: '' });
   w.edit('spec', 'An accountant can export', 'An accountant may export');
   w.ctx.reload();
-  assert.strictEqual(gate.canApprove(w.ctx).ok, false);
+  assert.strictEqual(gate.canApprove(w.ctx, asWritten).ok, false);
+});
+
+test('note 45: canApprove runs the lints of the gate again; a red lint after the proposal refuses', () => {
+  const w = world();
+  w.approve('spec', 'spec');
+  assert.deepStrictEqual(gate.canApprove(w.ctx, asWritten), { ok: true, reason: '' });
+  w.edit('design', '| D-006 | storage of an export |', '| D-008 | storage of an export |');
+  const can = gate.canApprove(w.ctx, asWritten);
+  assert.strictEqual(can.ok, false);
+  assert.match(can.reason, /design lint D3: DS-02: D-008 is not answered by the user/);
 });
 
 test('gate design: with UI it needs the gates ui-kit and ui-flows too', () => {
@@ -270,7 +280,7 @@ test('fixture: the good documents are green in the document lints of the real ga
     if (err.code !== 'MODULE_NOT_FOUND') throw err;
   }
   if (!spec) return t.skip('scripts/gates/spec.js is not in this copy');
-  const state = ['L03', 'L04'];
+  const state = ['L03', 'L04', 'baseline'];
   for (const tier of ['M', 'S']) {
     const w = world({ tier });
     const red = [];
