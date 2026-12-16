@@ -128,7 +128,28 @@ test('trace T21 at tier S: a task card of spec.md carries a scope decision, not 
   assert.deepStrictEqual(run('scope', 'T-001, R-001'), []);
   assert.deepStrictEqual(run('scope', 'T-009'), ['D-029: carrier T-009 does not exist']);
   assert.deepStrictEqual(run('rule', 'T-001'), ['D-029: carrier T-001 is a task card. A rule decision needs an R, AC, BR or A']);
-  assert.deepStrictEqual(run('scope', 'T-001', 'M'), ['D-029: carrier T-001 does not exist']);
+  assert.deepStrictEqual(run('scope', 'T-001', 'M'), ['D-029: carrier T-001 does not exist'], 'tier M before plan.md is written');
+});
+
+test('trace T21 at tier M and L: a task card of plan.md carries a scope decision; a missing, a withdrawn and a fenced card carry nothing', (t) => {
+  const docs04 = require('./fixtures/04-design-plan-tiers/docs');
+  const { makeWorld } = require('./fixtures/04-design-plan-tiers/world');
+  const row = (kind, carrier) => `${docs04.DECISIONS}- D-029 ${kind} decided 2026-12-15 change\n  Q: Which files? A: src.\n  picked: free; rec: none; basis: none; check: n/a; carrier: ${carrier}\n`;
+  const w = makeWorld({ texts: { plan: docs04.PLAN + '\n### T-004 (withdrawn)\n- merged-into: T-003\n\n```\n### T-005 An example\n```\n' } });
+  t.after(() => w.repo.cleanup());
+  const run = (kind, carrier, tier) => {
+    w.write('decisions', row(kind, carrier));
+    const docs = specdoc.loadDocs(w.ctx);
+    return tracelib.traceSpec(Object.assign(docs, { tier: tier || 'M' }), {}).filter((item) => item.id === 'D-029').map((item) => item.msg);
+  };
+  for (const tier of ['M', 'L']) {
+    assert.deepStrictEqual(run('scope', 'T-003', tier), [], tier);
+    assert.deepStrictEqual(run('scope', 'T-003, R-001', tier), []);
+    assert.deepStrictEqual(run('scope', 'T-009', tier), ['D-029: carrier T-009 does not exist']);
+    assert.deepStrictEqual(run('scope', 'T-005', tier), ['D-029: carrier T-005 does not exist']);
+    assert.deepStrictEqual(run('scope', 'T-004', tier), ['D-029: carrier T-004 is withdrawn']);
+    assert.deepStrictEqual(run('rule', 'T-003', tier), ['D-029: carrier T-003 is a task card. A rule decision needs an R, AC, BR or A']);
+  }
 });
 
 test('task diffcheck: a fresh rule file written while a task is open passes, a file of nobody does not', (t) => {

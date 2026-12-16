@@ -107,6 +107,24 @@ function deadRecords(worktrees, entries) {
     .map((wt) => ({ path: wt.path, branch: wt.branch, locked: wt.locked }));
 }
 
+function recordMark(wtPath) {
+  return unknownId('record', paths.canon(wtPath));
+}
+
+/** The records that the user keeps for later: [{ id, path, branch, locked, reason }]. Without an entry, the id is a mark. */
+function keptRecordsOf(ctx, w, entries, drop) {
+  if (drop.has('prune')) return [];
+  const marks = created.marks(ctx);
+  const out = [];
+  for (const record of deadRecords(w.worktrees, entries)) {
+    const entry = entries.find((item) => item.kind === 'worktree' && paths.same(item.ref, record.path));
+    const id = entry ? entry.id : recordMark(record.path);
+    const mark = entry || marks[id];
+    if (mark && mark.kept && !drop.has(id)) out.push(Object.assign({ id, reason: mark.reason }, record));
+  }
+  return out;
+}
+
 function readRegistry(ctx) {
   try {
     return registry.read(ctx.controlRoot);
@@ -515,6 +533,10 @@ function sized(entry, wanted) {
 /** Kinds that stay when the user wants them, although forge could remove them without a loss. */
 const KEEPABLE = ['worktree', 'branch'];
 
+function isKeptRecord(cleanPlan, record) {
+  return (cleanPlan.keptRecords || []).some((item) => paths.same(item.path, record.path));
+}
+
 /** Plan a cleanup without changing anything. options: { drop: [ids], images, docker: false to skip Docker, sizes: false to skip sizes }. */
 function plan(ctx, options) {
   needRepo(ctx);
@@ -525,7 +547,7 @@ function plan(ctx, options) {
   const entries = created.list(ctx).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
   const out = {
     phase: w.phase, remove: [], gone: [], keep: [], wait: [], stay: [], unknown: [], images: [], refused: [], notKept: [],
-    doneFeatures: doneFeatures(w), records: [], prunable: 0, foreignWorktrees: 0,
+    doneFeatures: doneFeatures(w), records: [], keptRecords: keptRecordsOf(ctx, w, entries, drop), prunable: 0, foreignWorktrees: 0,
     launcher: Boolean(launcherUp(ctx)), docker: null, bytes: 0,
   };
   const dropIt = (entry) => {
@@ -540,6 +562,7 @@ function plan(ctx, options) {
   for (const entry of entries) {
     let found = gate(ctx, w, entry) || judge(ctx, w, entry, { force: entry.kind === 'image' && opts.images === true });
     if (found.action === 'remove' && entry.kept && KEEPABLE.includes(entry.kind) && !drop.has(entry.id)) found = { action: 'keep', reason: 'the user keeps it' };
+    if (found.action === 'gone' && out.keptRecords.some((item) => item.id === entry.id)) found = { action: 'keep', reason: 'the folder is gone, its git record stays' };
     if (found.action === 'remove' || found.action === 'gone') drop.delete(entry.id);
     if (found.action === 'remove') {
       if (entry.kind === 'worktree') w.removing.add(paths.canon(entry.ref));
@@ -556,8 +579,9 @@ function plan(ctx, options) {
     if (drop.has(entry.id)) dropIt(entry);
     else out.unknown.push(entry);
   }
+  out.records = deadRecords(w.worktrees, out.gone.concat(out.remove)).filter((item) => !isKeptRecord(out, item));
+  if (out.records.length > 0) drop.delete('prune');
   out.notKept = Array.from(drop);
-  out.records = deadRecords(w.worktrees, out.gone.concat(out.remove));
   out.prunable = out.records.length;
   out.foreignWorktrees = foreignCount(ctx, w, entries);
   out.docker = w.docker();
@@ -662,7 +686,7 @@ async function apply(ctx, cleanPlan) {
   for (const item of kept.slice(cleanPlan.keep.length)) {
     item.locked = item.entry.kind === 'worktree' && now.some((wt) => wt.locked && paths.same(wt.path, item.entry.ref));
   }
-  const records = deadRecords(now, cleanPlan.gone.concat(cleanPlan.remove));
+  const records = deadRecords(now, cleanPlan.gone.concat(cleanPlan.remove)).filter((item) => !isKeptRecord(cleanPlan, item));
   const result = { removed, kept, unknown: cleanPlan.unknown, images: cleanPlan.images, wait: cleanPlan.wait, bytes, notes, records };
   record(ctx, { removed: removed.length, kept: kept.length, unknown: cleanPlan.unknown.length, bytes, check: false });
   return result;
@@ -684,6 +708,72 @@ function leftoversOf(cleanPlan) {
 function check(ctx, options) {
   const leftovers = leftoversOf(plan(ctx, Object.assign({ sizes: false }, options)));
   return { ok: leftovers.length === 0, leftovers };
+}
+
+/**
+ * The ids that --keep writes for one id of a plan: a list, or null when the id is not open for a decision.
+ * <remarks>"prune" stands for every dead worktree record of the plan.</remarks>
+ */
+function keepIds(ctx, cleanPlan, id) {
+  if (id === 'prune') {
+    const entries = created.list(ctx).filter((entry) => entry.kind === 'worktree');
+    const ids = cleanPlan.records.map((record) => (entries.find((entry) => paths.same(entry.ref, record.path)) || { id: recordMark(record.path) }).id);
+    return ids.length > 0 ? ids : null;
+  }
+  const held = cleanPlan.gone.some((entry) => entry.id === id && cleanPlan.records.some((record) => entry.kind === 'worktree' && paths.same(record.path, entry.ref)));
+  const open = held || cleanPlan.keep.some((item) => item.entry.id === id) || cleanPlan.unknown.some((entry) => entry.id === id)
+    || cleanPlan.images.some((image) => image.id === id) || cleanPlan.remove.some((entry) => entry.id === id && KEEPABLE.includes(entry.kind));
+  return open ? [id] : null;
+}
+
+function quote(text) {
+  return "'" + String(text).replace(/'/g, "'\\''") + "'";
+}
+
+/** A short form of a path without the folders of this machine. git finds a worktree by the last parts of its path. */
+function shortRef(ctx, ref) {
+  if (!path.isAbsolute(String(ref))) return String(ref);
+  return (paths.isInside(ref, ctx.repo.top) && paths.toRel(ctx.repo.top, ref)) || slash(ref).split('/').slice(-2).join('/');
+}
+
+/**
+ * What the user keeps for later: { items: [{ id, kind, ref, reason }], commands, losing, other }.
+ * <remarks>The commands run in the repository folder. losing: the commands that delete work which is not merged or not committed.
+ * other: the number of items that are no worktree and no branch; "forgectl clean --drop" takes them. No side effect.</remarks>
+ */
+function kept(ctx) {
+  const view = plan(ctx, { docker: false, sizes: false });
+  const w = world(ctx, { docker: false });
+  const items = view.keptRecords.map((item) => ({ id: item.id, kind: 'worktree', ref: shortRef(ctx, item.path), reason: item.reason }));
+  const add = (entry) => {
+    if (!items.some((item) => item.id === entry.id)) items.push({ id: entry.id, kind: entry.kind, ref: shortRef(ctx, entry.ref), reason: entry.reason });
+  };
+  const entries = view.keep.filter((item) => item.decided).map((item) => item.entry).concat(view.unknown.filter((entry) => entry.kept));
+  entries.forEach(add);
+  for (const image of view.images) if (image.kept) items.push({ id: image.id, kind: 'image', ref: image.ref, reason: 'kept by the user' });
+  const unlock = view.keptRecords.filter((item) => item.locked).map((item) => item.path);
+  const safe = { remove: [], branch: [] };
+  const lost = { unlock: [], remove: [], branch: [] };
+  for (const entry of entries.filter((item) => item.kind === 'worktree' && fs.existsSync(item.ref))) {
+    const clean = judge(ctx, w, entry).action === 'remove';
+    const wt = worktreeAt(w, entry.ref);
+    if (!wt) continue;
+    if (wt.locked) (clean ? unlock : lost.unlock).push(entry.ref);
+    (clean ? safe : lost).remove.push(entry.ref);
+    if (clean) w.removing.add(paths.canon(entry.ref));
+  }
+  for (const entry of entries.filter((item) => item.kind === 'branch')) {
+    const found = judge(ctx, w, entry);
+    if (!found.never) (found.action === 'remove' ? safe : lost).branch.push(entry.ref);
+  }
+  const each = (command, refs) => (refs.length > 0 ? [refs.map((ref) => `git worktree ${command} ${quote(shortRef(ctx, ref))}`).join(' && ')] : []);
+  const branches = (refs) => (refs.length > 0 ? ['git branch -D ' + refs.map(quote).join(' ')] : []);
+  return {
+    items,
+    commands: [].concat(each('unlock', unlock), each('remove --force', safe.remove), view.keptRecords.length > 0 ? ['git worktree prune'] : [], branches(safe.branch)),
+    losing: [].concat(each('unlock', lost.unlock), each('remove --force', lost.remove), branches(lost.branch)),
+    other: items.filter((item) => !KEEPABLE.includes(item.kind)).length,
+  };
 }
 
 /** Remove one entry now, without the owner and phase rules: { removed, bytes, reason }. Used by created.remove. */
@@ -715,7 +805,7 @@ function carryOver(ctx, entries) {
 
 /**
  * After the approval of finish: remove what the feature created and shrink its control folder to the kept files: { bytes }.
- * <remarks>The approved copies and baseline.json stay: /forge:fix reopens the feature, and verify and task start read them. acrows.json stays for the PR text.</remarks>
+ * <remarks>A worktree or a branch that the user keeps stays. The approved copies and baseline.json stay: /forge:fix reopens the feature, and verify and task start read them. acrows.json stays for the PR text.</remarks>
  */
 function shrink(ctx) {
   needRepo(ctx);
@@ -725,8 +815,10 @@ function shrink(ctx) {
   if (state !== 'done') throw fail('ESTATE', `the feature is "${state}", not "done"`);
   const name = ctx.feature.name;
   let bytes = 0;
+  const trees = listWorktrees(ctx.repo.top);
+  const stays = (entry) => entry.kept && (entry.kind === 'branch' || (entry.kind === 'worktree' && trees.some((wt) => paths.same(wt.path, entry.ref))));
   for (const entry of created.list(ctx, { feature: name }).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))) {
-    if (entry.kind !== 'image') bytes += removeEntry(ctx, entry).bytes;
+    if (entry.kind !== 'image' && !stays(entry)) bytes += removeEntry(ctx, entry).bytes;
   }
   const before = created.sizeOf(ctx.feature.dir);
   carryOver(ctx, created.list(ctx, { feature: name }).filter((entry) => entry.file !== path.join(ctx.controlRoot, 'created.jsonl')));
@@ -813,4 +905,4 @@ function machineClean(personal) {
   return { removed, bytes: removed.reduce((sum, item) => sum + item.bytes, 0) };
 }
 
-module.exports = { KEEPABLE, plan, apply, check, scanUnknown, shrink, machine, machineClean, removeEntry, pathCheck, leftoversOf };
+module.exports = { plan, apply, check, kept, keepIds, quote, scanUnknown, shrink, machine, machineClean, removeEntry, pathCheck, leftoversOf };

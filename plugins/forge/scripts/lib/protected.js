@@ -145,6 +145,12 @@ function recordLesson(personal, entry) {
   appendLines(path.join(personalDir(personal), LESSONS), list);
 }
 
+/** Append rows to a file of the personal protected folder. Throws like seal. */
+function appendPersonal(personal, name, list) {
+  refuseLink(linkOf([personalDir(personal)]));
+  appendLines(path.join(personalDir(personal), name), list);
+}
+
 /** Typed lessons decisions, oldest first: [{ sub, ids, session, t }]. */
 function lessonDecisions(personal) {
   if (linkOf([personalDir(personal)])) return [];
@@ -152,4 +158,4 @@ function lessonDecisions(personal) {
     .filter((row) => row.v === 1 && typeof row.sub === 'string' && Array.isArray(row.ids));
 }
 
-module.exports = { repoDir, personalDir, featureFile, repoFolders, linkOf, seal, size, seals, verifier, unsealed, recordLesson, lessonDecisions, REPO_DIR, PERSONAL_DIR };
+module.exports = { repoDir, personalDir, featureFile, repoFolders, linkOf, seal, size, seals, verifier, unsealed, recordLesson, lessonDecisions, appendPersonal, readLines, REPO_DIR, PERSONAL_DIR };

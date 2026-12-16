@@ -187,6 +187,23 @@ test('gate adopt: a healthy feature on the branch still refuses', async () => {
   assert.strictEqual(again.message, 'adopt: this branch already has a forge feature (pay).');
 });
 
+test('gate adopt: milestone and finish approvals of verify.md are refused without final evidence; the summary says what to run', async () => {
+  const w = world();
+  const file = 'docs/pay/verify.md';
+  const row = /docs\/pay\/spec\.md`=sha256:[0-9a-f]{64}/.exec(w.repo.read(file))[0].replace('`', '');
+  w.repo.write(file, w.repo.read(file) + `| m2 | ${row} | 2026-12-03 |\n| finish | ${row} | 2026-12-04 |\n`);
+  w.repo.commit('docs: verify');
+  const shown = await runPropose(w, []);
+  assert.strictEqual(shown.code, 0, shown.message);
+  assert.match(shown.text, /2 of 4 approvals of verify\.md are taken over/);
+  assert.match(shown.text, /^m2: approved 2026-12-03, not taken over: no fresh final evidence on this machine\. After the adoption: forgectl task start for each task of M2 \(a task with a commit counts as done\), forgectl verify --milestone 2, then forgectl propose m2$/m);
+  assert.match(shown.text, /^finish: approved 2026-12-04, not taken over: no fresh final evidence on this machine\. After the adoption: forgectl task start for each task \(a task with a commit counts as done\), forgectl verify --final, then forgectl propose finish$/m);
+  assert.strictEqual((await runApprove(w)).ok, true);
+  const control = w.ctx().feature.control;
+  assert.deepStrictEqual(Object.keys(control.gates).sort(), ['design', 'spec']);
+  assert.strictEqual(control.state, 'armed', 'the feature is not done');
+});
+
 test('BK-020 gate adopt: approval rows written by hand into proposal.json are not taken over', async () => {
   const w = world();
   w.repo.write('docs/pay/design.md', '# Design: refunds\n\nchanged\n');

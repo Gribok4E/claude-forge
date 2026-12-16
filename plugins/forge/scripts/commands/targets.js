@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const decisions = require('../lib/decisions');
 const targets = require('../lib/targets');
 
 const USAGE = 'forgectl targets | forgectl targets confirm [--accept "<name>"]... [--decision D-nnn] | forgectl targets check --kind unit|integration|app|e2e|attack';
@@ -122,33 +123,19 @@ function parseConfirm(argv) {
   return { accept, decision };
 }
 
-/** The text of one entry of decisions.md with its state and picked value, or null. */
-function readDecision(ctx, id) {
-  let text;
-  try {
-    text = fs.readFileSync(path.join(ctx.feature.docsAbs, 'decisions.md'), 'utf8').replace(/^\uFEFF/, '');
-  } catch (err) {
-    return null;
-  }
-  const lines = text.split(/\r?\n/);
-  const start = lines.findIndex((line) => new RegExp(`^- ${id}\\s`).test(line));
-  if (start < 0) return null;
-  const body = [lines[start]];
-  for (let i = start + 1; i < lines.length && /^\s+\S/.test(lines[i]); i += 1) body.push(lines[i]);
-  const picked = /(?:^|[\s;])picked:\s*([a-z-]+)/.exec(body.slice(1).join('\n'));
-  return { state: lines[start].split(/\s+/)[3] || '', picked: picked ? picked[1] : '', text: body.join('\n').toLowerCase() };
-}
-
 function namesTarget(text, name) {
   const escaped = name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(^|[^a-z0-9_.-])${escaped}(?![a-z0-9_-])(?!\\.[a-z0-9])`).test(text);
 }
 
 function checkDecision(ctx, id, names) {
-  const entry = ctx.feature.docsAbs ? readDecision(ctx, id) : null;
-  const answered = Boolean(entry && entry.state === 'decided' && USER_PICKS.has(entry.picked));
-  const missing = answered ? names.find((name) => !namesTarget(entry.text, name)) : names[0];
-  if (missing !== undefined) throw refusal(1, `targets confirm: ${id} in decisions.md must be answered and must name "${missing}". Ask the user first.`);
+  const row = ctx.feature.docsAbs ? decisions.find(ctx, id) : null;
+  const answered = Boolean(row && row.state === 'decided' && USER_PICKS.has(/^[a-z-]*/.exec(row.picked || '')[0]));
+  const text = row ? row.lines.join('\n').toLowerCase() : '';
+  const missing = answered ? names.find((name) => !namesTarget(text, name)) : names[0];
+  if (missing !== undefined) throw refusal(1, `targets confirm: ${id} in ${decisions.placeOf(ctx)} must be answered and must name "${missing}". Ask the user first.`);
+  const open = decisions.unrecorded(ctx, id);
+  if (open) throw refusal(1, `targets confirm: ${open}`);
 }
 
 function confirm(ctx, argv) {

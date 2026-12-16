@@ -135,6 +135,32 @@ function mapLint(ctx) {
   };
 }
 
+/** True when an event ui.findings-checked stands for a reviewer answer. An event of an older forge has no "reviewed": then the files on disk decide. */
+function isReview(ctx, data) {
+  if (Number.isInteger(data.reviewed)) return data.reviewed > 0;
+  const state = packet.reviewStatus(ctx, Number(data.round) || 1);
+  return state.packets.length > 0 && state.noFile.length < state.packets.length;
+}
+
+/**
+ * Red when no reviewer answer was recorded for this gate.
+ * <remarks>One review for each gate is enough: a later round of small user wishes does not need a new one, the summary names such a round under
+ * "Not verified". A review from before the first approval of ui-kit does not count for ui-flows.</remarks>
+ */
+function reviewLint(ctx, gate) {
+  return {
+    name: 'review',
+    run() {
+      const store = require('../lib/store');
+      const kit = gate === 'ui-flows' ? store.events(ctx, { type: 'gate.approved' }).find((event) => event.data && event.data.gate === 'ui-kit') : null;
+      const from = kit ? kit.seq : 0;
+      if (store.events(ctx, { type: 'ui.findings-checked' }).some((event) => event.seq > from && isReview(ctx, event.data || {}))) return { ok: true, lines: [] };
+      const first = gate === 'ui-flows' ? 'forgectl ui gen --handoff, ' : '';
+      return { ok: false, lines: [`review: no UI review is recorded for the gate ${gate}. Run: ${first}forgectl ui shots, start the forge:ui-reviewer agents, then forgectl ui check --findings ${packet.uiState(ctx).round || 1}`] };
+    },
+  };
+}
+
 function findingsLint(ctx) {
   return {
     name: 'findings',
@@ -381,7 +407,7 @@ function runLints(lints) {
 // #endregion
 
 const shared = {
-  uiRel, keyOf, setOf, documentsOf, checkLint, freshLint, mapLint, findingsLint, mustLint, browserLine, notRunOf, seenOf, seenLine, inventoryOf,
+  uiRel, keyOf, setOf, documentsOf, checkLint, freshLint, mapLint, reviewLint, findingsLint, mustLint, browserLine, notRunOf, seenOf, seenLine, inventoryOf,
   weakenedCommon, notVerifiedCommon, reviewLines, fit, runLints, lastCheck, list, count, cut, notBuilt, MAX_SUMMARY,
 };
 
@@ -402,6 +428,7 @@ module.exports = {
       mapLint(ctx),
       pilotLint(ctx),
       lookLint(ctx),
+      reviewLint(ctx, 'ui-kit'),
       findingsLint(ctx),
       mustLint(ctx),
       craftLint(ctx),

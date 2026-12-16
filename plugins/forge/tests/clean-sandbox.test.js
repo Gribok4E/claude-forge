@@ -5,21 +5,24 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { makeRepo } = require('./helpers/repo');
-const { ctxFor, envFor, isolateGit } = require('./helpers/store');
+const { approveFixture, armFixture, ctxFor, envFor, isolateGit } = require('./helpers/store');
 const created = require('../scripts/lib/created');
 const clean = require('../scripts/commands/clean');
+const cleaner = require('../scripts/lib/cleaner');
 
 isolateGit();
 const SKIP = process.platform === 'win32' || (process.getuid && process.getuid() === 0);
 const DEAD = spawnSync(process.execPath, ['-e', '']).pid;
 
-function world(t) {
+function world(t, options) {
   const repo = makeRepo({ files: { 'a.txt': 'a\n' } });
   const bin = path.join(repo.root, 'fake-bin');
   fs.mkdirSync(bin);
   const lines = [];
   const stream = { write(text) { lines.push(...String(text).split('\n').filter(Boolean)); return true; } };
-  const ctx = ctxFor(repo, { env: envFor(repo, { PATH: bin, HOME: path.join(repo.root, 'home') }), stream, origin: 'cli', command: 'clean' });
+  const arm = Boolean(options && options.arm);
+  if (arm) repo.git(['checkout', '-q', '-b', 'feature/x']);
+  const ctx = (arm ? (r, extra) => armFixture(r, { ctx: extra }) : ctxFor)(repo, { env: envFor(repo, { PATH: bin, HOME: path.join(repo.root, 'home') }), stream, origin: 'cli', command: 'clean' });
   const records = [];
   function open() {
     for (const dir of records) if (fs.existsSync(dir)) fs.chmodSync(dir, 0o755);
@@ -30,7 +33,7 @@ function world(t) {
     repo.cleanup();
   });
   return {
-    repo, ctx, lines,
+    repo, ctx, lines, open,
     steps: () => lines.filter((line) => line.startsWith('  git -C ')),
     /** An agent worktree with its branch. A read-only record folder plays the sandbox: git deletes the checkout, then stops at the record. */
     agent(name, options) {
@@ -91,7 +94,7 @@ test('tier M dead end: --drop deletes the folders, git cannot drop the records; 
   assert.strictEqual(w.repo.git(['branch', '--list', 'forge/*']), '');
 });
 
-test('tier M loop: after the failed run, clean, --check and --keep each print the same way out, and no removal is claimed', { skip: SKIP }, async (t) => {
+test('tier M loop: after the failed run, clean and --check each print the same way out, and no removal is claimed', { skip: SKIP }, async (t) => {
   const w = world(t);
   const a = w.agent('a1', { dirty: true });
   await w.run('--drop', a.wt);
@@ -100,7 +103,7 @@ test('tier M loop: after the failed run, clean, --check and --keep each print th
   assert.ok(w.lines.includes('removed 0'), 'the record is still there: ' + w.lines.join('\n'));
   const steps = w.steps();
   assert.strictEqual(steps.length, 2);
-  for (const argv of [['--check'], ['--keep', a.br, '--reason', 'later'], ['--keep', a.wt, '--reason', 'later']]) {
+  for (const argv of [['--check'], []]) {
     const r = await w.run(...argv);
     assert.strictEqual(r.code, 1, argv.join(' '));
     assert.deepStrictEqual(w.steps(), steps, argv.join(' ') + '\n' + w.lines.join('\n'));
@@ -180,4 +183,104 @@ test('a locked record that forge did not create is never unlocked or named', { s
   assert.strictEqual((await w.run('--check')).code, 0, w.lines.join('\n'));
   assert.strictEqual((await w.run()).code, 0);
   assert.match(w.repo.git(['worktree', 'list', '--porcelain']), /\nlocked/);
+});
+
+test('kept for later: --keep takes the records and the branches that the sandbox blocks, --check is green with no terminal command', { skip: SKIP }, async (t) => {
+  const w = world(t);
+  const a = w.agent('a1', { dirty: true });
+  const b = w.agent('b2', { lock: true });
+  fs.rmSync(b.dir, { recursive: true, force: true });
+  await w.run('--drop', a.wt);
+  const ids = ['prune', a.br, b.br].join(',');
+  const way = `or ask the user to keep them for now: forgectl clean --keep ${ids} --reason "<text>". The finish report then lists them with these commands.`;
+  assert.ok(w.lines.includes(way), w.lines.join('\n'));
+  assert.strictEqual((await w.run('--check')).code, 1);
+  assert.ok(w.lines.includes(way), w.lines.join('\n'));
+  const keep = await w.run('--keep', ids, '--reason', 'I do it after the merge');
+  assert.strictEqual(keep.code, 0, keep.message);
+  assert.strictEqual(w.lines[0], `clean: ${a.wt}, ${b.wt}, ${a.br}, ${b.br} are kept (I do it after the merge). The check no longer names them.`);
+  assert.strictEqual((await w.run('--check')).code, 0, w.lines.join('\n'));
+  assert.match(w.lines.join('\n'), /4 kept by the user/);
+  const again = await w.run();
+  assert.strictEqual(again.code, 0, w.lines.join('\n'));
+  assert.ok(!w.lines.some((line) => line.includes('outside Claude Code')), w.lines.join('\n'));
+
+  const kept = cleaner.kept(w.ctx);
+  assert.deepStrictEqual(kept.items.map((item) => [item.kind, item.ref]), [['worktree', '.claude/worktrees/a1'], ['worktree', '.claude/worktrees/b2'], ['branch', a.branch], ['branch', b.branch]]);
+  assert.ok(kept.items.every((item) => item.reason === 'user: I do it after the merge'));
+  assert.deepStrictEqual(kept.commands.slice(-2), ['git worktree prune', `git branch -D '${a.branch}' '${b.branch}'`]);
+  w.open();
+  for (const step of kept.commands) assert.strictEqual(spawnSync('/bin/sh', ['-c', step], { cwd: w.repo.top, encoding: 'utf8' }).status, 0, step);
+  assert.deepStrictEqual(cleaner.kept(w.ctx).items, [], 'nothing is left to list');
+  assert.strictEqual((await w.run('--check')).code, 0, w.lines.join('\n'));
+  assert.strictEqual(w.repo.git(['branch', '--list', 'forge/*']), '');
+});
+
+test('kept for later: one record alone; --drop prune takes a kept record again, and no record means nothing to keep', { skip: SKIP }, async (t) => {
+  const w = world(t);
+  const a = w.agent('a1', { dirty: true });
+  await w.run('--drop', a.wt);
+  assert.strictEqual((await w.run('--keep', a.wt, '--reason', 'later')).code, 0);
+  assert.strictEqual((await w.run('--check')).code, 1, 'the branch still needs a decision');
+  assert.strictEqual((await w.run('--drop', 'prune')).code, 1, 'the sandbox still blocks it');
+  w.open();
+  assert.strictEqual((await w.run('--drop', 'prune')).code, 0, w.lines.join('\n'));
+  assert.strictEqual(w.repo.git(['worktree', 'list', '--porcelain']).includes('worktrees/a1'), false);
+  assert.strictEqual((await w.run('--keep', 'prune', '--reason', 'later')).code, 1, 'no record is left');
+});
+
+test('kept for later: work that would be lost is named apart, and other kinds are never kept without a decision', { skip: SKIP }, async (t) => {
+  const w = world(t);
+  const a = w.agent('a1', { commit: true });
+  const b = w.agent('b2', { dirty: true });
+  await w.run();
+  assert.strictEqual((await w.run('--keep', ['prune', a.br, b.wt, b.br].join(','), '--reason', 'my work')).code, 0, w.lines.join('\n'));
+  assert.strictEqual((await w.run('--check')).code, 0, w.lines.join('\n'));
+  const kept = cleaner.kept(w.ctx);
+  assert.deepStrictEqual(kept.commands, ['git worktree prune']);
+  assert.deepStrictEqual(kept.losing, ["git worktree remove --force '.claude/worktrees/b2'", `git branch -D '${a.branch}' '${b.branch}'`]);
+  assert.ok(fs.existsSync(path.join(b.dir, 'left.txt')));
+  const temp = created.makeTemp(w.ctx, { purpose: 'x', pid: DEAD });
+  const refused = await w.run('--keep', temp.id + ',' + a.br, '--reason', 'x');
+  assert.deepStrictEqual([refused.code, refused.message], [1, `clean: ${temp.id} needs no decision of the user. Run forgectl clean, it removes the item.`]);
+});
+
+test('kept for later: the approval of finish leaves the kept branch and record alone', { skip: SKIP }, async (t) => {
+  const w = world(t, { arm: true });
+  const a = w.agent('a1', { dirty: true });
+  await w.run('--drop', a.wt);
+  assert.strictEqual((await w.run('--keep', 'prune,' + a.br, '--reason', 'later')).code, 0, w.lines.join('\n'));
+  w.ctx.origin = 'typed';
+  approveFixture(w.ctx, 'finish', { 'docs/feat/spec.md': 'sha256:x' });
+  w.ctx.reload();
+  cleaner.shrink(w.ctx);
+  assert.notStrictEqual(w.repo.git(['branch', '--list', a.branch]), '');
+  assert.deepStrictEqual(cleaner.kept(w.ctx).items.map((item) => item.kind), ['worktree', 'branch']);
+  assert.strictEqual(cleaner.check(w.ctx).ok, true);
+});
+
+test('the finish report lists what was kept and the commands to remove it later, without a path of this machine', () => {
+  const report = require('../scripts/lib/finalreport');
+  const { makeFinishWorld, clearFakes } = require('./fixtures/07-finish-review-git-cleanup/finish-world');
+  const w = makeFinishWorld();
+  try {
+    assert.ok(report.summary(w.ctx).extra.includes('Cleanup: clean'));
+    report.deps.cleaner.kept = () => ({
+      items: [{ id: 'c-1', kind: 'worktree', ref: '.claude/worktrees/a1', reason: 'user: later' }, { id: 'c-2', kind: 'branch', ref: 'forge/pay/T-1', reason: 'user: later' }],
+      commands: ['git worktree prune'], losing: ["git branch -D 'forge/pay/T-1'"], other: 0,
+    });
+    const extra = report.summary(w.ctx).extra;
+    const at = extra.indexOf('Cleanup: clean; 2 kept by the user');
+    assert.ok(at > 0, extra.join('\n'));
+    assert.deepStrictEqual(extra.slice(at + 1, at + 6), [
+      '  kept: worktree .claude/worktrees/a1 (user: later), branch forge/pay/T-1 (user: later)',
+      '  remove later, in a terminal outside Claude Code, in the repository folder:', '    git worktree prune',
+      '  these delete work that is not merged or not committed:', "    git branch -D 'forge/pay/T-1'",
+    ]);
+    const text = report.sections(w.ctx).find((section) => section.heading === 'Final report').lines.join('\n');
+    assert.match(text, /Cleanup: clean; 2 kept by the user \(worktree \.claude\/worktrees\/a1, branch forge\/pay\/T-1\)\. Remove later, in a terminal outside Claude Code: `git worktree prune`\. Deletes work that is not merged: `git branch -D 'forge\/pay\/T-1'`/);
+  } finally {
+    clearFakes();
+    w.repo.cleanup();
+  }
 });

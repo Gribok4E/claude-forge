@@ -278,7 +278,7 @@ test('check-proof: queue and accept use the proof, and the saved check runs', (t
   assert.strictEqual(queued.ok, true, JSON.stringify(queued));
   const typed = Object.create(ctx);
   typed.origin = 'typed';
-  const accepted = W.accept(typed, [queued.n]);
+  const accepted = require('./helpers/typed-lessons').acceptShown(typed, [queued.n]);
   assert.deepStrictEqual(accepted.refused, []);
   assert.strictEqual(accepted.saved[0].id, source.id);
 

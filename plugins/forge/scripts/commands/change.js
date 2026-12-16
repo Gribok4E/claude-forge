@@ -69,6 +69,16 @@ function milestoneText(ctx, id) {
   return gate && gate.approved ? `${id} (approved: verify it again)` : `${id} (open)`;
 }
 
+/** True when the plan was never approved: its first approval checks the new rows. */
+function rowLater(ctx, impact) {
+  return ctx.feature.control.tier !== 'S' && impact.unplanned.length === 0;
+}
+
+function rowLine(ctx, impact) {
+  const small = ctx.feature.control.tier === 'S';
+  return `before forgectl propose ${small ? 'spec' : 'plan'}: write the coverage row and the task of ${listText(impact.uncovered)} in ${small ? 'spec.md' : 'plan.md, commit it'}, run forgectl change impact again`;
+}
+
 /** The printed lines of `change impact`. */
 function impactLines(ctx, result) {
   const record = result.change;
@@ -79,7 +89,7 @@ function impactLines(ctx, result) {
     const doc = changeimpact.changedDocs(ctx).find((item) => item.rel.endsWith('/' + name) || item.rel === name);
     return doc ? `${name}${doc.part === 'contract' ? ' contract' : ''} (gate ${doc.gate})` : name;
   };
-  lines.push(`documents changed: ${impact.docs.map(gateOf).join(', ')}`);
+  lines.push(`documents changed: ${impact.docs.map(gateOf).join(', ') || 'none'}`);
   lines.push(`IDs changed: ${listText(impact.changed)}; added: ${listText(impact.added)}; removed: ${listText(impact.removed)}`);
   if (impact.editorial > 0) lines.push(`text without an ID changed: ${impact.editorial} ${impact.editorial === 1 ? 'part' : 'parts'}`);
   if (impact.cards.length > 0) lines.push(`cards changed (not under the hash): ${listText(impact.cards)}`);
@@ -94,11 +104,20 @@ function impactLines(ctx, result) {
   lines.push(`milestones affected: ${listText(impact.milestones.map((id) => milestoneText(ctx, id)))}`);
   if (impact.rebuild.length > 0) lines.push(`rebuild after the approvals: ${impact.rebuild.join(', ')}`);
   lines.push(`approve again, in this order: ${proposeOrder(impact.gates)}`);
-  lines.push('Each proposal shows only the delta. Stop after each one: the user types /forge:approve <gate> [<id>].');
+  if (impact.uncovered.length > 0 && !rowLater(ctx, impact)) lines.push(rowLine(ctx, impact));
+  lines.push('Each proposal shows only the delta. Stop after each one: the user types the line that propose prints.');
   return lines;
 }
 
-function waitingText(item) {
+/** The new IDs that hold gate plan. The stored impact run names them for a change of forge 1.1.0. */
+function openIds(ctx) {
+  const marked = state.uncoveredIds(ctx.feature.control, 'plan');
+  const record = changeimpact.current(ctx);
+  return marked.length > 0 ? marked : (record && record.impact && record.impact.uncovered) || [];
+}
+
+function waitingText(ctx, item) {
+  if (item.own === 'uncovered') return `${item.gate} (no coverage row for ${listText(openIds(ctx))})`;
   const words = { stale: 'changed after approval', redo: 'changed after it was presented', proposed: 'waiting for approval', none: 'not approved' };
   return `${item.gate} (${words[item.own] || item.own})`;
 }
@@ -107,7 +126,8 @@ function nextOf(ctx, info) {
   if (!info.fresh.ok) return 'forgectl change impact';
   const first = info.waiting[0];
   if (!first) return 'forgectl change impact';
-  return first.own === 'proposed' ? `the user types /forge:approve ${first.gate} [<id>]` : `forgectl propose ${first.gate}`;
+  if (first.own === 'uncovered') return state.rowText(openIds(ctx));
+  return first.own === 'proposed' ? `the user types ${state.approveLine(ctx.feature.control.gates[first.gate], first.gate)}` : `forgectl propose ${first.gate}`;
 }
 
 /** The printed lines of `change status`. */
@@ -117,7 +137,7 @@ function statusLines(ctx, info) {
   if (info.closedNow) return [`change ${record.id}: closed (every gate holds its approved text again)`, 'next: forgectl next'];
   if (!info.open) return [`change ${record.id}: closed (${record.reason || 'approved'})`, 'next: forgectl next'];
   const lines = [headLine(record), `state: open since ${String(record.openedAt || '').slice(0, 10)}`];
-  lines.push(`gates closed by a changed document: ${listText(info.waiting.map(waitingText))}`);
+  lines.push(`gates closed by a changed document: ${listText(info.waiting.map((item) => waitingText(ctx, item)))}`);
   if (!info.fresh.ok) lines.push(info.fresh.msg);
   const frozen = (record.impact && record.impact.frozenTests) || [];
   if (frozen.length > 0) lines.push(`tests to rewrite: ${listText(frozen)}`);

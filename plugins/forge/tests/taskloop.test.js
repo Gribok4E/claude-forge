@@ -444,6 +444,7 @@ test('taskloop: after a change that did not change behaviour, red --unchanged wi
   toy.write('tests/more.cases', 'Keeps a second value | src/second.txt | new\n');
   assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'no failing test for: AC-001.2. If code from before this task already does AC-001.2, ask the user, then: forgectl task red T-002 --unchanged AC-001.2 --decision D-nnn');
   assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.2'], decision: 'D-009' })), 'D-009 is not an answered decision in decisions.md');
+  require('./helpers/store').recordDecision(ctx, 'D-001');
   assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.1'], decision: 'D-001' })), '--unchanged names IDs that need no new failing test here: AC-001.1. New or changed IDs: AC-001.2');
   toy.write('src/refuse.txt', 'no\n');
   assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.2'], decision: 'D-001' })), '--unchanged needs a passing test for each ID. No passing test carries: AC-001.2');
@@ -623,6 +624,8 @@ test('taskloop: second failure prints the debug hint, third stops, retry needs a
   assert.strictEqual(await message(() => taskloop.retry(later, 'T-002', 'D-009')), 'D-009 is not an answered decision in decisions.md');
   assert.strictEqual(await message(() => taskloop.retry(later, 'T-002', 'D-002')), 'D-002 is not an answered decision in decisions.md', 'a default is not an answer of the user');
   assert.strictEqual(await message(() => taskloop.retry(later, 'T-002', 'D-003')), 'D-003 is not an answered decision in decisions.md', 'an open decision');
+  assert.match(await message(() => taskloop.retry(later, 'T-002', 'D-001')), /^D-001 is not recorded by the user\. Show the user its text and stop\. The user types alone on one line: \/forge:approve D-001 [0-9a-f]{6}$/);
+  require('./helpers/store').recordDecision(later, 'D-001');
   const retried = taskloop.retry(later, 'T-002', 'D-001');
   assert.strictEqual(retried.lines[1], 'next: forgectl task green T-002');
   assert.deepStrictEqual(store.lastEvent(later, 'task.retried').data, { task: 'T-002', decision: 'D-001' });
@@ -735,7 +738,7 @@ test('taskloop: task start takes a new test file of the card that is not committ
 test('taskloop: milestone N+1 is locked', async () => {
   const toy = make();
   const { ctx } = toy;
-  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-004')), 'T-004 belongs to M2. M1 is not approved. The user types: /forge:approve m1');
+  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-004')), 'T-004 belongs to M2. M1 is not approved. Run: forgectl propose m1, then the user types the line that it prints');
   assert.deepStrictEqual(typesOf(ctx), []);
   loop.approveMilestone(ctx, 1);
   loop.heldFixture(ctx, 2);
@@ -817,6 +820,8 @@ test('task reopen-test: not frozen, the reason, the open task goes back, the thi
   const third = { reason: 'the third reason is long enough' };
   assert.strictEqual(await message(() => taskloop.reopenTest(ctx, 'tests/value.cases', third)), 'STOP: third reopened test in M1. Ask the user. Then add: --decision D-nnn');
   assert.strictEqual(await message(() => taskloop.reopenTest(ctx, 'tests/value.cases', Object.assign({ decision: 'D-002' }, third))), 'D-002 is not an answered decision in decisions.md');
+  assert.match(await message(() => taskloop.reopenTest(ctx, 'tests/value.cases', Object.assign({ decision: 'D-001' }, third))), /^D-001 is not recorded by the user\. Show the user its text and stop\. The user types alone on one line: \/forge:approve D-001 [0-9a-f]{6}$/);
+  require('./helpers/store').recordDecision(ctx, 'D-001');
   taskloop.reopenTest(ctx, 'tests/value.cases', Object.assign({ decision: 'D-001' }, third));
   assert.strictEqual(store.lastEvent(ctx, 'test.reopened').data.decision, 'D-001');
   assert.strictEqual(taskloop.state(ctx).reopened.length, 3);
@@ -843,7 +848,7 @@ test('taskloop: the verify commands must be the approved ones', async () => {
   const file = path.join(toy.top, 'docs', 'toy', 'plan.md');
   const text = fs.readFileSync(file, 'utf8');
   fs.writeFileSync(file, text.replace('task: ./dev check', 'task: ./dev check --fast'));
-  assert.strictEqual(await message(() => taskloop.red(toy.fresh(), 'T-002')), 'docs/toy/plan.md (the part above the marker) changed after the approval of gate plan. Wanted: forgectl propose plan, the user types /forge:approve plan. By mistake: forgectl change revert docs/toy/plan.md');
+  assert.strictEqual(await message(() => taskloop.red(toy.fresh(), 'T-002')), 'docs/toy/plan.md (the part above the marker) changed after the approval of gate plan. Wanted: forgectl propose plan, then the user types the line that it prints. By mistake: forgectl change revert docs/toy/plan.md');
   fs.writeFileSync(file, text.replace('- tests: tests/**\n- size: S', '- tests: tests/**, more/**\n- size: S'));
   const red = await taskloop.red(toy.fresh(), 'T-002');
   assert.match(red.lines[0], /^T-002 red/, 'a card may change below the marker');
@@ -977,7 +982,7 @@ test('taskloop: tier S fix cards live in fixes.md, and task start refuses while 
   toy.write('tests/value.cases', 'AC-001.1 stores the value | src/value.txt | new\nFD-001 refuses empty | src/refuse.txt | yes\n');
   toy.write(rel, spec + '\n');
   assert.strictEqual(await message(() => taskloop.red(toy.fresh(), 'T-002')),
-    'docs/toy/spec.md changed after the approval of gate spec. Wanted: forgectl propose spec, the user types /forge:approve spec. By mistake: forgectl change revert docs/toy/spec.md');
+    'docs/toy/spec.md changed after the approval of gate spec. Wanted: forgectl propose spec, then the user types the line that it prints. By mistake: forgectl change revert docs/toy/spec.md');
   toy.write(rel, spec);
   toy.write('other/file.txt', 'x\n');
   const red = await loop.refusalOf(() => taskloop.red(toy.fresh(), 'T-002'));
@@ -1169,6 +1174,8 @@ test('task hold --unchanged: IDs that earlier code already does need a decision,
     'no failing test for: AC-001.3. If code that exists already does this, ask the user, then: forgectl task hold M1 --from <dir> --unchanged <IDs> --decision D-nnn',
   );
   assert.strictEqual(await message(() => taskloop.hold(ctx, 'M1', author, { unchanged: ['AC-001.3'], decision: 'D-009' })), 'D-009 is not an answered decision in decisions.md');
+  assert.match(await message(() => taskloop.hold(ctx, 'M1', author, { unchanged: ['AC-001.3'], decision: 'D-001' })), /^D-001 is not recorded by the user\. Show the user its text and stop\. The user types alone on one line: \/forge:approve D-001 [0-9a-f]{6}$/);
+  require('./helpers/store').recordDecision(ctx, 'D-001');
   assert.match(await message(() => taskloop.hold(ctx, 'M1', author, { unchanged: ['AC-001.1'], decision: 'D-001' })), /^--unchanged needs a passing test for each ID\. No passing test carries: AC-001\.1$/);
   const held = await taskloop.hold(ctx, 'M1', author, { unchanged: ['AC-001.3'], decision: 'D-001' });
   assert.ok(held.lines.includes('unchanged by decision D-001: AC-001.3. Their passing tests count; the IDs are listed at the gate.'), held.lines.join('\n'));

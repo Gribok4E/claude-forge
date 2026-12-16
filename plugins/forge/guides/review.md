@@ -15,7 +15,7 @@ The loop. One round is steps 1 to 8. `<scope>` is `branch`, `milestone` (with `-
 8. Run `forgectl review-check round`. It prints one decision:
    - `CONTINUE`: do what its `next:` line says, then step 1 again. The next brief holds only the new diff and the open findings.
    - `READY`: the review is done. Go back to the guide that sent you here.
-   - `ASK`: stop. Show the open findings to the user. The user accepts or defers each one (a decision `D-nnn`: tiers M and L in `decisions.md`, tier S in the part "Decisions" of `spec.md`, which changes the approved `spec.md`: run `forgectl propose spec`, the user repeats the exact line that propose prints, `/forge:approve spec <id>`; then `forgectl review-check close FD-nnn --accepted D-nnn` or `--deferred D-nnn`), or grants one more round (`forgectl review-check round --more D-nnn`).
+   - `ASK`: stop. Show the open findings to the user. The user accepts or defers each one (a decision `D-nnn`: tiers M and L in `decisions.md`, tier S in the part "Decisions" of `spec.md`, which changes the approved `spec.md`: run `forgectl propose spec`, the user repeats the exact line that propose prints, `/forge:approve spec <id>`; then `forgectl review-check close FD-nnn --accepted D-nnn` or `--deferred D-nnn`), or grants one more round (`forgectl review-check round --more D-nnn`). Each of these decisions needs the record of the user (`forgectl guide asking`, "Recorded decision").
 
 Agents per round (`pack` prints exactly these; do not start more):
 
@@ -34,7 +34,9 @@ Rules:
 - Severity: `blocker` = behaviour against an AC or BR, data loss, a security hole, a broken build. `major` = a likely bug on an edge case, a missing test for an AC, a broken design rule. `minor` = the rest. No layout or style findings.
 - At most 10 findings per lens file. `add` keeps the 10 most severe.
 - The practice table is part of the lens file in round 1 (scope branch) and in every milestone round. Each practice has one row: `ok` with file and line, `finding` with a finding that cites it, or `na` with a reason.
-- A finding that was closed is not reopened: `add` records the repeat as `duplicate`.
+- A finding that was closed as `fixed` and is reported again by a later round is reopened with the same ID. Fix it again with a new commit and a new card. A repeat of a finding with another end (`refuted`, `accepted`, `deferred`) is recorded as `duplicate` and stays closed. The same holds for an old report: an answer of the round in which it was closed, or an attack file without a new attacker run.
+- A reopened finding counts as new in its round, so the round limit still ends the loop. After the last round `round` says `READY` (all fixed) or `ASK` (the user decides).
+- Tiers M and L, standard depth: `round` judges no round without a recorded run of `forge:reviewer` that ended before its answer was added. Never write the answer file yourself. Depth deep: only a warning at the gate `finish`, because forge cannot prove that it sees the agents of a workflow.
 - A fixed blocker or major counts as open until its test is passed in a green verify of the current tree.
 - A blocker or major is closed as rejected only after a verifier refuted it. Without that, only the user closes it (`--accepted D-nnn`).
 - `refuted` counts only when the finding was in the refute brief (`--part FD-nnn`) and the verifier names a real `file:line` at HEAD.

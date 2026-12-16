@@ -290,10 +290,23 @@ function armedFromLedgers(controlRoot, branch, skip) {
 
 /**
  * Is this checkout armed, and for which feature: { armed, ambiguous, feature, kind, state, via, branch, record, recordBranch }.
- * <remarks>registry.json is not protected. The state and kind come from the fresh fold of the ledger and the seals. A branch with no armed row is checked against the ledgers too. A feature whose folder is gone but that the protected store holds as armed gives missing: true.</remarks>
+ * <remarks>registry.json is not protected. The state and kind come from the fresh fold of the ledger and the seals. A branch with no armed row is checked against the ledgers too. A feature whose folder is gone but that the protected store holds as armed gives missing: true.
+ * A control folder that is not the pinned one gives armed and moved: { pinned, now }. personal is the personal folder with the pins.</remarks>
  */
-function lookup(repo) {
+function lookup(repo, personal) {
   if (!repo) return none(null);
+  const found = lookupHere(repo);
+  const pin = require('./pins').broken(repo, found, personal);
+  if (!pin) return found;
+  const feature = found.feature || pin.feature;
+  const record = Object.assign({ feature, home: pin.home }, found.record, { kind: 'feature', state: 'armed' });
+  return Object.assign({}, found, {
+    armed: true, ambiguous: false, feature, kind: 'feature', state: 'armed', via: found.via || 'pinned', record,
+    recordBranch: found.recordBranch || found.branch, moved: { pinned: pin.pinned, now: pin.now, empty: pin.empty },
+  });
+}
+
+function lookupHere(repo) {
   const controlRoot = gitdir.controlRoot(repo);
   const registry = read(controlRoot);
   let branch = effectiveBranch(repo);

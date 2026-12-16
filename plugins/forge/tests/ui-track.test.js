@@ -100,3 +100,48 @@ test('BK-084: propose ui-kit and ui-flows say when no UI review was recorded', (
   assert.equal(lines.some((line) => line.startsWith('UI review:')), false);
   assert.equal(lines.includes(floor), true);
 });
+
+test('BK-084: the gates ui-kit and ui-flows refuse when no review was recorded; a kit review does not count for the flows', async (t) => {
+  const fs = require('node:fs');
+  const world = require('./fixtures/10-frontend-track/flow-world');
+  const { approveFixture } = require('./helpers/store');
+  const kitGate = require('../scripts/gates/ui-kit');
+  const flowsGate = require('../scripts/gates/ui-flows');
+  const packet = require('../scripts/lib/ui-packet');
+  const w = world.makeWorld(t);
+  const red = (gate) => w.red(gate).map((item) => item.name);
+  w.gen();
+  w.pick();
+  w.commit();
+  w.checked('kit');
+  assert.deepEqual(red(kitGate), ['review']);
+  assert.equal(w.red(kitGate)[0].result.lines[0], 'review: no UI review is recorded for the gate ui-kit. Run: forgectl ui shots, start the forge:ui-reviewer agents, then forgectl ui check --findings 1');
+  assert.equal(kitGate.canApprove(w.ctx).ok, false);
+  w.reviewed({ reviewed: 0 });
+  assert.deepEqual(red(kitGate), ['review'], 'a check that found no reviewer file is no review');
+
+  const round = path.join(w.ui, 'review', 'round-1');
+  fs.mkdirSync(path.join(round, 'packet-1'), { recursive: true });
+  fs.writeFileSync(path.join(round, 'packet-1', 'packet.json'), '{}');
+  assert.equal(packet.checkFindings(w.ctx, 1).reviewed, 0);
+  fs.writeFileSync(path.join(round, 'findings-rank-1.txt'), 'rank: X > Y > Z\n');
+  assert.equal(packet.checkFindings(w.ctx, 1).reviewed, 0, 'a rank file is no review');
+  fs.writeFileSync(path.join(round, 'findings-review-1.txt'), 'nothing\n');
+  assert.equal(packet.checkFindings(w.ctx, 1).reviewed, 1);
+  const old = new Date(Date.now() - 3600000);
+  fs.utimesSync(path.join(round, 'findings-review-1.txt'), old, old);
+  assert.equal(packet.checkFindings(w.ctx, 1).reviewed, 0, 'a findings file older than its packet is about older screens');
+  w.reviewed();
+  assert.deepEqual(red(kitGate), []);
+
+  approveFixture(w.ctx, 'ui-kit', [world.KIT_KEY]);
+  w.ctx.reload();
+  kitGate.onApproved(w.ctx, {});
+  require('../scripts/lib/ui-handoff').handoff(w.ctx);
+  w.commit();
+  w.checked('flows');
+  assert.deepEqual(red(flowsGate), ['review']);
+  assert.match(w.red(flowsGate)[0].result.lines[0], /for the gate ui-flows\. Run: forgectl ui gen --handoff, forgectl ui shots,/);
+  w.reviewed();
+  assert.deepEqual(red(flowsGate), []);
+});

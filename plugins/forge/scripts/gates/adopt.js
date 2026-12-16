@@ -11,6 +11,11 @@ function fail(code, message) {
   return Object.assign(new Error(message), { code });
 }
 
+function movedLine(ctx) {
+  const moved = ctx.lookup && ctx.lookup.moved;
+  return moved ? [`approve only if you moved or cloned the repository: ${require('../lib/pins').why(moved)}`] : [];
+}
+
 /** The plan for the arguments of this call: { plan } or { usage } for a bad argument. */
 function planOf(ctx) {
   let args;
@@ -36,9 +41,14 @@ function docOf(key) {
 
 function approvalLine(row) {
   const when = row.date ? `approved ${row.date}` : 'approved';
+  if (row.noEvidence) {
+    const n = row.gate === 'finish' ? null : row.gate.slice(1);
+    const tasks = `forgectl task start for each task${n ? ` of M${n}` : ''} (a task with a commit counts as done)`;
+    return `${row.gate}: ${when}, not taken over: no fresh final evidence on this machine. After the adoption: ${tasks}, forgectl verify ${n ? `--milestone ${n}` : '--final'}, then forgectl propose ${row.gate}`;
+  }
   return row.match
     ? `${row.gate}: ${when}, the documents match: the approval is taken over`
-    : `${row.gate}: ${when}, ${Object.keys(row.hashes).length === 0 ? 'no full hash in verify.md' : 'a document changed'}: needs a new typed approval`;
+    : `${row.gate}: ${when}, ${Object.keys(row.hashes).length === 0 ? 'no full hash in verify.md' : 'a document changed' + (Object.keys(row.hashes).some((key) => key.includes('#rules:')) ? ' or forge was updated' : '')}: needs a new typed approval`;
 }
 
 function sameJson(a, b) {
@@ -114,6 +124,7 @@ module.exports = {
       what: [
         `adopt ${plan.feature}: tier ${plan.tier}, depth ${plan.depth}, base ${plan.base.ref}, documents ${plan.docsRel}/`,
         `${taken} of ${plan.approvals.length} approvals of verify.md are taken over`,
+        ...movedLine(ctx),
       ],
       extra: plan.approvals.length > 0 ? plan.approvals.map(approvalLine).slice(0, 20) : ['verify.md names no approval: every gate needs a new typed approval'],
       sourcesNotChecked: [],

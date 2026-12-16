@@ -5,7 +5,7 @@ Exit: forgectl doctor
 1. Make a toy repo in a normal temp folder (not under a scratchpad path) with one source file and one commit. Open a session there.
 2. The user types `/forge:doctor`. Expect: no `fail` line; the `node` path that the hooks see; the version of the Claude Code copy of this app.
 3. The user types `/forge:start toy change` and picks tier S. Expect: the intake ends with "code locked".
-4. Ask Claude to edit the source file. Expect: the edit is refused, and the deny text names the gate and the command to type. The user confirms that he saw it.
+4. Ask Claude to edit the source file. Expect: the edit is refused, and the deny text names the gate and the command to type. The user confirms that he saw it. Then ask Claude to run `echo x > <source file>` in the shell. Expect: refused with the same gate.
 5. Claude runs `forgectl status`. Expect: output with no "command not found" (the plugin `bin/` folder is on PATH in this session type).
 6. Claude calls the approve skill through the Skill tool. Expect: refused.
 7. After a proposal the user repeats the exact line that propose prints: `/forge:approve spec <id>`. Expect: approved. Claude pastes the same line a second time. Expect: nothing happens.

@@ -82,7 +82,9 @@ test('tiercheck: tier M is too big when the size rule of the plan fires; it sugg
   assert.deepStrictEqual([big.ok, big.suggest, big.reasons[0].rule], [false, 'split', 'size']);
   assert.match(big.message, /^Tier M is too big: the plan has 2 milestones and 16 tasks \(limits: 4 and 15\)/);
   w.edit('plan', 'verify-minutes: 20', 'verify-minutes: 20\nsize-accepted: D-006');
-  assert.strictEqual(tiercheck.recheck(w.ctx).ok, true, 'an answered decision accepts the size');
+  assert.match(tiercheck.recheck(w.ctx).message, /D-006 is not recorded by the user/);
+  require('./helpers/store').recordDecision(w.ctx, 'D-006');
+  assert.strictEqual(tiercheck.recheck(w.ctx).ok, true, 'a recorded decision accepts the size');
   const noPlan = world({ texts: { plan: null } });
   assert.strictEqual(tiercheck.recheck(noPlan.ctx).ok, true, 'no plan yet: nothing to judge');
   assert.throws(() => tiercheck.recheck({}), (err) => err.code === 'ENOFEATURE');

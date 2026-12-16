@@ -56,7 +56,7 @@ test('done: not-done, ready, done on the walk fixture; a code change makes it no
   assert.strictEqual(final.code, 0, final.lines.join('\n') + (final.error || ''));
   const ready = await runDone(toy);
   assert.strictEqual(ready.code, 0, ready.lines.join('\n'));
-  const head = /^READY: (\d+) of (\d+) items proven for the current code, \d+ not verified\. Next: forgectl propose finish; then the user types \/forge:approve finish$/.exec(ready.lines[0]);
+  const head = /^READY: (\d+) of (\d+) items proven for the current code, \d+ not verified\. Next: forgectl propose finish; then the user types the line that it prints$/.exec(ready.lines[0]);
   assert.ok(head, ready.lines[0]);
   assert.ok(Number(head[1]) <= Number(head[2]), 'the proven count is never above the total');
   assert.deepStrictEqual(checked(toy).map((event) => event.data.state), ['not-done', 'ready']);
@@ -114,8 +114,8 @@ test('done: findings of the open fix, leftovers of forge and an unapproved weake
 });
 
 test('done: READY names the proposal first, and the approval only while finish is proposed', () => {
-  assert.match(done.headLine({ state: 'ready', total: 3, notVerified: 0, open: [], proposed: false }), /\. Next: forgectl propose finish; then the user types \/forge:approve finish$/);
-  assert.match(done.headLine({ state: 'ready', total: 3, notVerified: 0, open: [], proposed: true }), /\. The user decides: \/forge:approve finish$/);
+  assert.match(done.headLine({ state: 'ready', total: 3, notVerified: 0, open: [], proposed: false }), /\. Next: forgectl propose finish; then the user types the line that it prints$/);
+  assert.match(done.headLine({ state: 'ready', total: 3, notVerified: 0, open: [], proposed: true, approveLine: '/forge:approve finish a1b2c3' }), /\. The user decides: \/forge:approve finish a1b2c3$/);
 });
 
 test('done: a final run staled by a change is open, never READY', async () => {

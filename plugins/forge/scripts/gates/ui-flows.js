@@ -80,7 +80,7 @@ function kitBaseLint(ctx) {
     name: 'kit-base',
     run() {
       const approved = approvedKitHash(ctx);
-      if (!approved) return { ok: false, lines: ['kit-base: the gate ui-kit has no approval. The user types: /forge:approve ui-kit'] };
+      if (!approved) return { ok: false, lines: ['kit-base: the gate ui-kit has no approval. Run: forgectl propose ui-kit, then the user types the line that it prints'] };
       const set = shared.setOf(ctx, 'ui-kit');
       if (!set) return shared.notBuilt('kit-base', 'the UI hash module');
       if (set.hash === approved) return { ok: true, lines: [] };
@@ -218,6 +218,7 @@ module.exports = {
       countLint(ctx),
       pendingLint(ctx),
       kitBaseLint(ctx),
+      shared.reviewLint(ctx, 'ui-flows'),
       shared.findingsLint(ctx),
       shared.mustLint(ctx),
       businessLint(ctx),

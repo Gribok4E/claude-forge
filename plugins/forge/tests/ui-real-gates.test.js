@@ -38,14 +38,16 @@ function forgectl(w, args) {
 
 /** The user types /forge:approve <gate>: the skill hook writes the ticket, typed.js uses it. */
 function userApproves(w, gate) {
-  const command = `node "${PLUGIN.replace(/\\/g, '/')}/scripts/typed.js" approve --session "${helper.SESSION}" ${gate}`;
+  const line = new RegExp(`^next \\(user\\): /forge:approve (${gate} [0-9a-f]{6})$`, 'm').exec(forgectl(w, ['status']).stdout);
+  assert.ok(line, `status names the approve line of ${gate}`);
+  const command = `node "${PLUGIN.replace(/\\/g, '/')}/scripts/typed.js" approve --session "${helper.SESSION}" ${line[1]}`;
   const input = {
     hook_event_name: 'PreSkillShellCommand', command_name: 'forge:approve', invoked_by: 'user', session_id: helper.SESSION, prompt_id: 'p-user-' + gate,
     permission_mode: 'default', cwd: w.repo.top, tool_name: 'Bash', tool_input: { command },
   };
   const hook = node(w, [path.join(PLUGIN, 'scripts', 'hook-entry.js'), 'pre-skill-shell'], os.tmpdir(), JSON.stringify(input));
   assert.strictEqual(hook.status, 0, hook.stderr);
-  return node(w, [path.join(PLUGIN, 'scripts', 'typed.js'), 'approve', '--session', helper.SESSION, gate], w.repo.top);
+  return node(w, [path.join(PLUGIN, 'scripts', 'typed.js'), 'approve', '--session', helper.SESSION, ...line[1].split(' ')], w.repo.top);
 }
 
 test('ui-real-gates: no stub is in the world', (t) => {

@@ -354,12 +354,13 @@ function lintScreens(ctx, parsed, add) {
   }
 }
 
-function lintData(text, parsed, decisions, add) {
+function lintData(text, parsed, decisions, unrecorded, add) {
   const rows = dataChanges(text);
   for (const row of rows) {
     if (!CHANGE_KINDS.includes(row.kind)) add('D8', `DS-03 "${row.change}": the kind must be ${CHANGE_KINDS.join(', ')}`);
     const entry = row.d ? decisions.get(row.d) : null;
     if (row.kind === 'destructive' && !(entry && entry.answered)) add('D8', `DS-03 "${row.change}" is destructive: it needs a D-nnn that the user answered`);
+    else if (row.kind === 'destructive' && unrecorded(row.d)) add('D8', `DS-03 "${row.change.slice(0, 40)}" is destructive: ${unrecorded(row.d)}`);
   }
   if (rows.length === 0) return;
   const section = parsed.sections['DS-12'];
@@ -445,7 +446,7 @@ function lintDesign(ctx, options) {
   lintTools(parsed, text, { check: opts.check, env: ctx.env }, add);
   if (profile !== 'design') return problems;
   if (control.ui === true) lintScreens(ctx, parsed, add);
-  lintData(text, parsed, decisions, add);
+  lintData(text, parsed, decisions, (id) => require('./decisions').unrecorded(ctx, id), add);
   lintIds(ctx, add);
   lintProgram(ctx, add);
   if (control.repoType === 'existing') lintPatterns(ctx, parsed, add);

@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { makeRepo } = require('./helpers/repo');
-const { armFixture, ctxFor, envFor, isolateGit } = require('./helpers/store');
+const { armFixture, ctxFor, envFor, isolateGit, recordDecision } = require('./helpers/store');
 const store = require('../scripts/lib/store');
 const findings = require('../scripts/lib/findings');
 
@@ -12,15 +12,27 @@ isolateGit();
 
 const SPEC = '# Spec\n\n- R-001 refunds\n- AC-004.2 a refund above the paid amount is rejected\n- BR-012 total refund <= captured\n';
 const CODE = 'line 1\nline 2\nline 3\nline 4\nline 5\n';
+const DECISIONS = `# Decisions
+
+## Log
+
+- D-031 rule decided 2026-12-01 round-1
+  Q: Fix or accept? A: accept FD-001 FD-002 FD-003 FD-004 FD-005 FD-006.
+  picked: other; by: user
+- D-032 rule open 2026-12-01 round-1
+  Q: How to round?
+- D-033 rule decided 2026-12-01 round-1
+  Q: Which colour?
+  picked: default; by: forge
+`;
 
 function setup(t, options) {
   const opts = Object.assign({ tier: 'M', depth: 'standard' }, options);
-  const repo = makeRepo({ files: { 'src/Refund.cs': CODE, 'docs/feat/spec.md': SPEC, 'docs/feat/decisions.md': '# Decisions\n\n## D-031\n\nAccepted: FD-001 FD-002 FD-003 FD-004 FD-005 FD-006.\n', 'docs/domain.md': '- BR-099 shared rule\n' } });
+  const repo = makeRepo({ files: { 'src/Refund.cs': CODE, 'docs/feat/spec.md': SPEC, 'docs/feat/decisions.md': DECISIONS, 'docs/domain.md': '- BR-099 shared rule\n' } });
   const env = envFor(repo, { HOME: path.join(repo.root, 'home') });
   const ctx = armFixture(repo, { tier: opts.tier, depth: opts.depth, ctx: { env } });
   const passed = new Set();
   findings.deps.quality = null;
-  findings.deps.specdoc = null;
   findings.deps.evidence = { testPassed: (c, name) => passed.has(name) };
   t.after(() => {
     for (const key of Object.keys(findings.deps)) delete findings.deps[key];
@@ -38,6 +50,7 @@ function good(extra) {
 
 function startRound(ctx, round, extra) {
   ctx.append('review.started', Object.assign({ round, scope: 'branch', milestone: null, fix: null, range: { from: 'a', to: 'b' }, tree: ctx.live.tree(), lenses: ['all'], max: 3 }, extra));
+  ctx.append('agent.stopped', { role: 'reviewer', task: null, status: 'ok', blocked: false });
 }
 
 function green(ctx, scope) {
@@ -212,14 +225,15 @@ test('findings: close refusals', (t) => {
   findings.close(ctx, minor, { end: 'refuted', reason: 'a wish, not a fault' });
   refuse(minor, { end: 'fixed', commit: head }, 'FD-002 is already closed (refuted).');
   findings.close(ctx, human, { end: 'fixed', commit: fix, test: 'T', missedBy: 'review', cause: 'human-review' });
+  assert.throws(() => findings.close(ctx, major, { end: 'accepted', decision: 'D-031' }), { code: 'ECLOSE', message: /^D-031 is not recorded by the user\. .*: \/forge:approve D-031 [0-9a-f]{6}$/ });
+  recordDecision(ctx, 'D-031');
   findings.close(ctx, major, { end: 'accepted', decision: 'D-031' });
   assert.deepStrictEqual(store.lastEvent(ctx, 'finding.closed').data, { id: major, end: 'accepted', decision: 'D-031' });
   assert.deepStrictEqual(findings.list(ctx).map((f) => f.end), ['accepted', 'refuted', 'fixed']);
 
-  findings.deps.specdoc = { decisions: () => [{ id: 'D-031', state: 'decided', picked: 'default' }, { id: 'D-032', state: 'open' }, { id: 'D-033', state: 'decided', picked: 'B' }] };
-  assert.strictEqual(findings.decisionAnswered(ctx, 'D-031'), false, 'a default pick is not an answer of the user');
+  assert.strictEqual(findings.decisionAnswered(ctx, 'D-033'), false, 'a default pick is not an answer of the user');
   assert.strictEqual(findings.decisionAnswered(ctx, 'D-032'), false);
-  assert.strictEqual(findings.decisionAnswered(ctx, 'D-033'), true);
+  assert.strictEqual(findings.decisionAnswered(ctx, 'D-031'), true);
   assert.throws(() => findings.extend(ctx, 'D-032'), { code: 'EDECISION', message: 'D-032 is not an answered decision in decisions.md.' });
 });
 
@@ -309,6 +323,7 @@ test('findings: stop rule', async (t) => {
   await t.test('rule 4: the round limit: ASK; one more round with review.extended', (t1) => {
     const { ctx } = setup(t1);
     green(ctx);
+    recordDecision(ctx, 'D-031');
     for (const round of [1, 2, 3]) {
       startRound(ctx, round);
       findings.report(ctx, { lens: 'all', count: 4 - round });
@@ -366,6 +381,7 @@ test('findings: stop rule', async (t) => {
     findings.add(ctx, good());
     const second = findings.add(ctx, good({ title: 'Second fault' })).id;
     findings.recordRound(ctx, findings.roundState(ctx));
+    recordDecision(ctx, 'D-031');
     findings.close(ctx, second, { end: 'accepted', decision: 'D-031' });
     startRound(ctx, 2);
     findings.report(ctx, { lens: 'all', count: 0 });
@@ -386,6 +402,7 @@ test('findings: milestone and fix scopes have their own rounds and evidence', (t
   assert.deepStrictEqual([state.round, state.max, state.decision], [1, 2, 'CONTINUE']);
   assert.strictEqual(findings.roundState(ctx, { scope: 'milestone', milestone: 1 }).decision, 'NONE');
   assert.strictEqual(findings.roundState(ctx).decision, 'NONE', 'the branch scope has no round yet');
+  recordDecision(ctx, 'D-031');
   findings.close(ctx, 'FD-001', { end: 'accepted', decision: 'D-031' });
   state = findings.roundState(ctx, { scope: 'milestone', milestone: 2 });
   assert.deepStrictEqual([state.decision, state.next], ['CONTINUE', 'forgectl verify --milestone M2']);

@@ -49,7 +49,7 @@ function toBuild(ctx) {
 function save(ctx, cand) {
   const queued = W.queue(ctx, cand);
   assert.strictEqual(queued.ok, true, JSON.stringify(queued));
-  const done = W.accept(ctx, [String(queued.n)]);
+  const done = require('./helpers/typed-lessons').acceptShown(ctx, [String(queued.n)]);
   assert.strictEqual(done.saved.length, 1, JSON.stringify(done));
   return done.saved[0].id;
 }

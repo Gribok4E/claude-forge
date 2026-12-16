@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { makeRepo } = require('./helpers/repo');
-const { armFixture, envFor, isolateGit } = require('./helpers/store');
+const { armFixture, envFor, isolateGit, recordDecision } = require('./helpers/store');
 const findings = require('../scripts/lib/findings');
 const reviewpack = require('../scripts/lib/reviewpack');
 const brief = require('../scripts/commands/brief');
@@ -18,7 +18,7 @@ const SECTIONS = ['task', 'inputs', 'limits', 'output'];
 
 function setup(t, options) {
   const opts = Object.assign({ tier: 'M', depth: 'standard', files: 2 }, options);
-  const repo = makeRepo({ files: { 'src/Refund.cs': CODE, 'tests/OldTests.cs': 'old\n', 'docs/feat/spec.md': SPEC, 'docs/feat/design.md': '# Design\n', 'docs/feat/decisions.md': '## D-001\n\nAccepted: ' + Array.from({ length: 30 }, (x, n) => 'FD-' + String(n + 1).padStart(3, '0')).join(' ') + '\n', 'docs/domain.md': '- BR-099\n' } });
+  const repo = makeRepo({ files: { 'src/Refund.cs': CODE, 'tests/OldTests.cs': 'old\n', 'docs/feat/spec.md': SPEC, 'docs/feat/design.md': '# Design\n', 'docs/feat/decisions.md': '## Log\n\n- D-001 rule decided 2026-12-01 round-1\n  Q: Accept them? A: accept ' + Array.from({ length: 30 }, (x, n) => 'FD-' + String(n + 1).padStart(3, '0')).join(' ') + '\n  picked: other; by: user\n', 'docs/domain.md': '- BR-099\n' } });
   const env = envFor(repo, { HOME: path.join(repo.root, 'home'), CLAUDE_CONFIG_DIR: path.join(repo.root, 'home', '.claude') });
   repo.git(['checkout', '-q', '-b', 'feature/x']);
   const ctx = armFixture(repo, { tier: opts.tier, depth: opts.depth, ctx: { env } });
@@ -99,7 +99,7 @@ test('brief-reviewer: earlier findings are listed with their ends, open ones for
   findings.report(ctx, { lens: pack.agents[0].lens, count: 2 });
   reviewpack.open(ctx, { scope: 'branch' });
   const s = reviewer.build(ctx, { part: 'all' }).sections;
-  const at = s.inputs.indexOf('Earlier findings and their ends (do not report them again):');
+  const at = s.inputs.indexOf('Earlier findings and their ends (do not report them again; a "fixed" one only when the fault is still in the code: it is then reopened):');
   assert.ok(at > 0);
   assert.strictEqual(s.inputs[at + 1], `- ${closed.id} refuted: src/Refund.cs:3 A closed one`);
   const reopen = s.inputs.indexOf('Open findings to re-check (report one again only when it is still true):');
@@ -150,6 +150,7 @@ test('brief-reviewer: without an open round the brief still works', (t) => {
 test('brief-reviewer: forgectl brief composes both modes in at most 150 lines, also for a large change', (t) => {
   const { ctx } = setup(t, { files: 80 });
   reviewpack.open(ctx, { scope: 'branch' });
+  recordDecision(ctx, 'D-001');
   const ids = [];
   for (let n = 0; n < 30; n += 1) {
     const added = findings.add(ctx, finding({ title: `Finding number ${n} with a long title that goes on and on for a while to fill the line`, line: 1 + (n % 5) }), { source: 'review' });

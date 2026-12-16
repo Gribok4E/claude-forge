@@ -43,9 +43,29 @@ function taskOf(c, id, milestone) {
   return c.tasks[id];
 }
 
+/**
+ * Keep the new IDs that the approved plan does not cover: { id: seq of the first impact run that named it }.
+ * @remarks An ID keeps its first seq, so a second impact run after a proposal of the plan does not hold the gate again.
+ */
+function markNew(c, seq, ids) {
+  if (!c.change) return;
+  const old = c.change.uncovered || {};
+  delete c.change.uncovered;
+  if (ids.length > 0) c.change.uncovered = Object.fromEntries(ids.map((id) => [id, old[id] || seq]));
+}
+
+/** The plan proposed at seq is approved: its lint checked every ID named before. A newer ID stays open. */
+function coverNew(c, seq) {
+  const left = Object.entries((c.change && c.change.uncovered) || {}).filter(([, at]) => at > seq);
+  if (!c.change || !c.change.uncovered) return;
+  delete c.change.uncovered;
+  if (left.length > 0) c.change.uncovered = Object.fromEntries(left);
+}
+
 function approve(c, e, d) {
   if (typeof d.gate !== 'string') return;
   const g = gateOf(c, d.gate);
+  if (d.gate === 'plan') coverNew(c, g.proposed ? g.proposed.seq : e.seq);
   g.approved = {
     seq: e.seq, t: e.t, hashes: d.hashes || {}, tree: d.tree || null, forge: e.forge || null,
     lintSet: d.lintSet === undefined ? null : d.lintSet,
@@ -103,6 +123,7 @@ const FOLD = {
   },
   'playback.confirmed'(c, e) { c.playback = e.seq; },
   'change.requested'(c, e, d) { c.change = { seq: e.seq, text: d.text === undefined ? null : d.text, id: d.id === undefined ? null : d.id }; },
+  'change.assessed'(c, e, d) { markNew(c, e.seq, listOf(d.uncovered).filter((id) => typeof id === 'string')); },
   'change.closed'(c, e, d) {
     if (c.change && (d.id === undefined || c.change.id === null || c.change.id === d.id)) c.change = null;
   },

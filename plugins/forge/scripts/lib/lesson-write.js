@@ -28,6 +28,7 @@ const TEXT = {
   noChecks: 'lessons: checks are not part of this plugin version yet (forge stage 2)',
   changed: 'lessons: the incidents changed after the last "forgectl retro". Run forgectl retro again.',
   slotArmed: 'lessons: --slot needs an active forge feature on this branch',
+  notShown: (n) => `lessons: /forge:lessons list never showed candidate ${n}. Not saved. Type /forge:lessons list, read it, then accept.`,
   changedSince: (n) => `lessons: candidate ${n} changed after /forge:lessons list showed it. Not saved. Type /forge:lessons list, read it again, then accept.`,
 };
 
@@ -454,7 +455,11 @@ function accept(ctx, numbers) {
         out.refused.push({ n, msg: `lessons: no candidate ${n}` });
         continue;
       }
-      if (shown.has(n) && shown.get(n) !== lessons.candidateHash(cand)) {
+      if (!shown.has(n)) {
+        out.refused.push({ n, msg: TEXT.notShown(n) });
+        continue;
+      }
+      if (shown.get(n) !== lessons.candidateHash(cand)) {
         out.refused.push({ n, msg: TEXT.changedSince(n) });
         continue;
       }
@@ -481,7 +486,7 @@ function accept(ctx, numbers) {
 }
 
 /**
- * Record the pending candidates a typed list shows: one protected row "shown" with the full hash of each. accept refuses a candidate that differs from it.
+ * Record the pending candidates a typed list shows: one protected row "shown" with the full hash of each. accept refuses a candidate without one, or one that differs from it.
  * <remarks>Call it only from the typed list (a hook). It throws under the sandbox, so a Bash call cannot record what the user saw.</remarks>
  */
 function markShown(ctx, records) {

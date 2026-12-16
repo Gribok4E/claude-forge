@@ -65,6 +65,7 @@ function makeWorld(t) {
     ctx.append('ui.look-picked', Object.assign({ look: 'b', mix: {}, tweaks: 0, round: 1 }, data));
     packet.setUi(ctx, { look: 'b' });
   };
+  w.reviewed = (extra) => ctx.append('ui.findings-checked', Object.assign({ round: 1, raised: 0, kept: 0, dropped: 0, canaryMissed: 0, reviewed: 1 }, extra));
   w.sent = (comments) => {
     fs.mkdirSync(w.control, { recursive: true });
     fs.writeFileSync(path.join(w.control, 'feedback.json'), JSON.stringify({ round: 1, sent: true, comments }));
@@ -76,9 +77,10 @@ function makeWorld(t) {
   return w;
 }
 
-/** Everything the gate ui-kit asks for: generated files, a picked look, a green recorded check, one docs commit. */
+/** Everything the gate ui-kit asks for: generated files, a picked look, a green recorded check, a recorded review, one docs commit. */
 function kitGreen(w) {
   w.gen();
+  w.reviewed();
   w.pick();
   w.commit();
   w.checked('kit');
@@ -95,6 +97,7 @@ function flowsGreen(w) {
   handoff.handoff(w.ctx);
   w.commit();
   w.checked('flows');
+  w.reviewed();
   return w;
 }
 

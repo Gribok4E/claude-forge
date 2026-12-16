@@ -124,7 +124,7 @@ function approvedCopyFindings(ctx, out) {
       if (file !== null && approved.text(ctx, gate, file) !== null) continue;
       out.warn.push([
         `feature "${ctx.feature.name}": the approved copy of ${rel} (gate ${gate}) is missing or does not match the approval`,
-        `forgectl propose ${gate}, then the user types: /forge:approve ${gate} [<id>]`,
+        `forgectl propose ${gate}, then the user types the line that it prints`,
       ]);
     }
   }

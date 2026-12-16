@@ -261,7 +261,7 @@ test('selfwalk.walk: seven ok steps inside the work folder; a bad work folder gi
     assert.strictEqual(walked.ok, true);
     assert.strictEqual(walked.steps.length, 7);
     assert.ok(walked.top.startsWith(dir));
-    assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['walk']);
+    assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['forge-home', 'walk']);
     fs.writeFileSync(path.join(dir, 'a-file'), 'x');
     const bad = selfwalk.walk(path.join(dir, 'a-file'));
     assert.strictEqual(bad.ok, false);

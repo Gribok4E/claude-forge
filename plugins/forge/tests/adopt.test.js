@@ -116,17 +116,31 @@ test('adopt: a cut hash in verify.md never matches', () => {
   assert.deepStrictEqual(adopt.plan(w.ctx(), {}).approvals.map((row) => row.match), [false, false]);
 });
 
-test('adopt: a milestone approval is taken over only with its own hashes and matching document gates', () => {
+test('adopt: milestone and finish approvals need fresh final evidence on this machine, their own hashes and matching document gates', () => {
   const w = world();
   const file = 'docs/pay/verify.md';
   const specHash = /docs\/pay\/spec\.md`=(sha256:[0-9a-f]{64})/.exec(w.repo.read(file))[1];
   w.repo.write(file, w.repo.read(file) + `| m1 | | 2026-12-03 |\n| finish | docs/pay/spec.md=${specHash} | 2026-12-04 |\n`);
   w.repo.commit('docs: verify');
   const rows = adopt.plan(w.ctx(), {}).approvals;
-  assert.deepStrictEqual(rows.map((row) => [row.gate, row.match]), [['spec', true], ['design', true], ['m1', false], ['finish', true]]);
+  assert.deepStrictEqual(rows.map((row) => [row.gate, row.match, row.noEvidence]), [['spec', true, false], ['design', true, false], ['m1', false, true], ['finish', false, true]]);
+
+  const withEvidence = (final) => {
+    const ctx = w.ctx();
+    ctx.feature = { name: 'pay', docsRel: 'docs/pay', control: { damaged: { line: 2 }, evidence: { task: {}, milestone: {}, final } } };
+    return ctx;
+  };
+  const tree = withEvidence(null).live.tree();
+  const gatesOf = (ctx) => adopt.plan(ctx, { feature: 'pay' }).approvals.map((row) => [row.gate, row.match]);
+  const fresh = withEvidence({ verdict: 'green', tree });
+  assert.deepStrictEqual(gatesOf(fresh), [['spec', true], ['design', true], ['m1', false], ['finish', true]], 'the damaged record still holds a green final run of this code');
+  fresh.feature.control.damaged = { line: 0, code: 'moved' };
+  assert.deepStrictEqual(gatesOf(fresh).pop(), ['finish', false], 'the record of another git folder proves nothing');
+  assert.deepStrictEqual(gatesOf(withEvidence({ verdict: 'green', tree: 'other' })).pop(), ['finish', false], 'the code changed after the run');
+  assert.deepStrictEqual(gatesOf(withEvidence({ verdict: 'red', tree })).pop(), ['finish', false]);
   w.repo.write('docs/pay/design.md', 'changed\n');
   w.repo.commit('docs: design');
-  const after = adopt.plan(w.ctx(), {}).approvals;
+  const after = adopt.plan(withEvidence({ verdict: 'green', tree: withEvidence(null).live.tree() }), { feature: 'pay' }).approvals;
   assert.deepStrictEqual(after.map((row) => [row.gate, row.match]), [['spec', true], ['design', false], ['m1', false], ['finish', false]]);
 });
 

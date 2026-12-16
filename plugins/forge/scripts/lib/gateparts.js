@@ -213,7 +213,7 @@ function lastMilestoneSeq(ctx, count) {
 
 /**
  * Reopened tests and IDs accepted with --unchanged that no milestone gate has shown yet: lines for "Weakened".
- * before: a milestone number gives the rows of the milestones before it; null (the gate finish) gives the rows of every task.
+ * before: a milestone number gives the rows of the milestones before it; null (the gate finish) gives the reopened tests that no gate has shown and ALL the unchanged IDs.
  * @remarks A change after /forge:approve m1 reopens tasks of M1. The gate m1 is over, so the next gate lists what they recorded.
  */
 function lateProof(ctx, before) {
@@ -225,10 +225,11 @@ function lateProof(ctx, before) {
     const d = event.data || {};
     if (event.type === 'task.started') home[d.task] = d.milestone;
     const milestone = d.milestone === undefined ? home[d.task] : d.milestone;
-    if (event.seq <= after || (before !== null && !(Number.isInteger(milestone) && milestone < before))) continue;
+    const unchanged = Array.isArray(d.unchanged) && d.unchanged.length > 0;
+    if ((event.seq <= after && !(before === null && unchanged)) || (before !== null && !(Number.isInteger(milestone) && milestone < before))) continue;
     const where = `${d.task || 'task hold'}${Number.isInteger(milestone) ? `, M${milestone}` : ''}`;
     if (event.type === 'test.reopened') out.push(`reopened test ${d.file} (${where}): ${oneLine(d.reason || 'no reason').slice(0, 80)}${d.decision ? ` [${d.decision}]` : ''}`);
-    else if (Array.isArray(d.unchanged) && d.unchanged.length > 0) {
+    else if (unchanged) {
       out.push(`IDs without a new failing test, unchanged by decision${d.decision ? ' ' + d.decision : ''} (${where}): ${d.unchanged.join(', ')}`);
     }
   }

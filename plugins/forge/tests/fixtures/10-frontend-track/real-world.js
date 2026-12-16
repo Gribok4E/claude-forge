@@ -36,6 +36,7 @@ function makeWorld(t) {
     ctx.append('ui.look-picked', Object.assign({ look: 'b', mix: {}, tweaks: 0, round: 1 }, data));
     packet.setUi(ctx, { look: 'b' });
   };
+  w.reviewed = () => ctx.append('ui.findings-checked', { round: 1, raised: 0, kept: 0, dropped: 0, canaryMissed: 0, reviewed: 1 });
   w.red = (mod) => mod.lints(ctx).map((lint) => ({ name: lint.name, result: lint.run() })).filter((item) => item.result.ok !== true);
   w.commit();
   approveFixture(ctx, 'spec', ['docs/inv/spec.md']);
@@ -43,9 +44,10 @@ function makeWorld(t) {
   return w;
 }
 
-/** Everything the gate ui-kit asks for: generated files, a picked look, one docs commit, a recorded green check. */
+/** Everything the gate ui-kit asks for: generated files, a picked look, one docs commit, a recorded green check and a recorded review. */
 function kitGreen(w) {
   w.gen();
+  w.reviewed();
   w.pick();
   w.commit();
   w.checked('kit');
@@ -58,6 +60,7 @@ function flowsReady(w) {
   handoff.handoff(w.ctx);
   w.commit();
   w.checked('flows');
+  w.reviewed();
   return w;
 }
 

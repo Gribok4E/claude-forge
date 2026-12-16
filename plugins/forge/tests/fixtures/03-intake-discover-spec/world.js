@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { makeRepo } = require('../../helpers/repo');
-const { ctxFor, touchAlive } = require('../../helpers/store');
+const { ctxFor, touchAlive, recordDecision } = require('../../helpers/store');
 const store = require('../../../scripts/lib/store');
 const live = require('../../../scripts/lib/live');
 const mutations = require('./mutations');
@@ -20,7 +20,7 @@ function sampleFiles(tier) {
   return files;
 }
 
-/** A temp repo with the sample documents and an armed feature: { repo, ctx, docs(name), write(rel, text) }. options: { tier, files, sources, ticket, repoType, ctx }. */
+/** A temp repo with the sample documents and an armed feature: { repo, ctx, docs(name), write(rel, text) }. options: { tier, files, sources, ticket, repoType, ctx, recorded }. recorded: false leaves the risk decision D-007 without the record of the user. */
 function makeWorld(options) {
   const opts = Object.assign({ tier: 'M', ticket: 'FIN-1234', repoType: 'existing' }, options);
   const repo = makeRepo({ files: Object.assign(sampleFiles(opts.tier), opts.files) });
@@ -33,6 +33,7 @@ function makeWorld(options) {
   });
   touchAlive(repo);
   ctx.reload();
+  if (opts.recorded !== false && /risk D-007/.test(repo.read(`docs/${mutations.FEATURE}/spec.md`)) && require('../../../scripts/lib/decisions').find(ctx, 'D-007')) recordDecision(ctx, 'D-007');
   const docPath = (name) => (name === 'domain' ? 'docs/domain.md' : `docs/${mutations.FEATURE}/${name}.md`);
   return {
     repo,

@@ -11,7 +11,9 @@ const MARKERS = {
 const D_HEAD = /^- (D-\d{3}) (\S+) (\S+) (\d{4}-\d{2}-\d{2}) (\S+)$/;
 const AN_HEAD = /^- ([AN]-\d{3}) (\S+) (\d{4}-\d{2}-\d{2}) (\S+)(?:\s+(\S.*))?$/s;
 const BR_HEAD = /^- (BR-\d{3})(?: \[([^\]]*)\])? (.+)$/s;
-const TOP_ITEM = /^(?:[-*+]|\d+[.)])(?:\s|$)/;
+const TOP_ITEM = /^(?:[-*+]|0*1[.)])(?:\s|$)/;
+const HEADING = /^#{1,6}(?:\s|$)/;
+const INDENTED = /^(?: {2,}| ?\t)/;
 
 function linesOf(text) {
   return hash.normalize(typeof text === 'string' ? text : '').split('\n');
@@ -319,11 +321,12 @@ function readItemLine(item, text) {
   }
 }
 
-function newItem(fields) {
-  return Object.assign({ q: null, text: null, f: {}, checked: null, resolved: null }, fields);
+function newItem(fields, line) {
+  const item = Object.assign({ q: null, text: null, f: {}, checked: null, resolved: null }, fields);
+  return Object.defineProperty(item, 'lines', { value: [line], enumerable: false });
 }
 
-/** Parse decisions.md (or the "Decisions" part of a tier S spec). */
+/** Parse decisions.md (or the "Decisions" part of a tier S spec). Each entry holds its raw `lines` (not enumerable): exactly the lines that were read into it. */
 function parseDecisions(text) {
   const all = sections(text);
   const get = (name) => all.get(name) || [];
@@ -338,13 +341,14 @@ function parseDecisions(text) {
   for (const line of get('Log')) {
     let m;
     if ((m = D_HEAD.exec(line))) {
-      item = newItem({ id: m[1], kind: m[2], state: m[3], date: m[4], origin: m[5] });
+      item = newItem({ id: m[1], kind: m[2], state: m[3], date: m[4], origin: m[5] }, line);
       out.items.push(item);
     } else if ((m = AN_HEAD.exec(line))) {
-      item = newItem({ id: m[1], kind: m[1][0], state: m[2], date: m[3], origin: m[4] });
+      item = newItem({ id: m[1], kind: m[1][0], state: m[2], date: m[3], origin: m[4] }, line);
       out.items.push(item);
       if (m[5]) readItemLine(item, m[5].trim());
     } else if (item && /^ {2,}\S/.test(line)) {
+      item.lines.push(line);
       readItemLine(item, line.trim());
     } else if (line.startsWith('- ')) {
       item = null;
@@ -363,13 +367,20 @@ function readStatus(rule, line) {
   if ((m = /area: ([^;]+)/.exec(line))) rule.area = m[1].trim();
 }
 
-/** Parse docs/domain.md: glossary lines and BR- blocks. */
+/** True when Markdown joins the line to the list item above it: text right below it, or after a blank line text with an indent. */
+function joins(line, afterBlank) {
+  if (INDENTED.test(line)) return true;
+  return !afterBlank && !HEADING.test(line) && !TOP_ITEM.test(line) && !isComment(line);
+}
+
+/** Parse docs/domain.md: glossary lines and BR- blocks. under is the "### Area:" heading above the rule. */
 function parseDomain(text) {
   const out = { hasMarker: hasMarker(text, MARKERS.domain), glossary: [], rules: [] };
   let section = null;
   let area = null;
   let rule = null;
   let fence = false;
+  let blank = false;
   linesOf(text).forEach((line, index) => {
     let m;
     if (/^```/.test(line)) {
@@ -384,9 +395,13 @@ function parseDomain(text) {
       area = m[1].trim();
       rule = null;
     } else if ((m = BR_HEAD.exec(line))) {
-      rule = { id: m[1], tags: m[2] ? listOf(m[2], ',') : [], text: m[3].trim(), line: index + 1, block: [line.trimEnd()], status: null, statusRef: null, area };
+      rule = { id: m[1], tags: m[2] ? listOf(m[2], ',') : [], text: m[3].trim(), line: index + 1, block: [line.trimEnd()], status: null, statusRef: null, area, under: area };
+      blank = false;
       out.rules.push(rule);
-    } else if (rule && line.trim() !== '' && !/^#/.test(line) && !TOP_ITEM.test(line) && !isComment(line)) {
+    } else if (rule && line.trim() === '') {
+      blank = true;
+    } else if (rule && joins(line, blank)) {
+      blank = false;
       rule.block.push(line.trimEnd());
       readStatus(rule, line);
     } else {
@@ -430,14 +445,14 @@ function proseLines(text, options) {
   return count;
 }
 
-/** 'sha256:<hex>' over the blocks of the given BR- ids in domain.md. Another rule or the glossary does not change it. */
+/** 'sha256:<hex>' over the area names and the blocks of the given BR- ids in domain.md. Another rule or the glossary does not change it. */
 function rulesHash(domainText, ids) {
   const rules = parseDomain(domainText).rules;
   const parts = [];
   for (const id of [...new Set(ids)].sort()) {
     const blocks = rules.filter((rule) => rule.id === id);
     if (blocks.length === 0) parts.push(`${id} missing`);
-    for (const rule of blocks) parts.push(rule.block.join('\n'));
+    for (const rule of blocks) parts.push(`Area: ${rule.under || ''}`, rule.block.join('\n'));
   }
   return hash.docHash(parts.join('\n'));
 }
@@ -515,6 +530,8 @@ function loadDocs(ctx) {
     domain: path.join(ctx.repo.top, ...domainRel.split('/')),
   };
   const docs = fromTexts({ spec: readText(paths.spec), decisions: readText(paths.decisions), domain: readText(paths.domain) }, control.tier);
+  const plan = control.tier === 'S' ? null : readText(path.join(feature.docsAbs, 'plan.md'));
+  if (plan !== null) docs.texts.plan = plan;
   docs.paths = paths;
   docs.rel = { spec: feature.docsRel + '/spec.md', decisions: feature.docsRel + '/decisions.md', domain: domainRel };
   return docs;

@@ -366,7 +366,7 @@ module.exports = {
     extra.push(...lessonLines(record));
     extra.push(severityLine(ctx, n));
     extra.push(`Test it: ${guideRel(ctx)}, part M${n}`);
-    extra.push(`Then type the last line of this proposal (/forge:approve m${n} [<id>]), or write what is wrong.`);
+    extra.push(`Then type the last line of this proposal (/forge:approve m${n} and its id), or write what is wrong.`);
     return {
       what,
       extra: extra.slice(0, 20),

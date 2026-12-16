@@ -203,6 +203,13 @@ function matchOf(top, row, docGatesOk) {
   return keys.every((key) => live.hashKey(top, key) === row.hashes[key]);
 }
 
+/** True when the record of this machine holds a green final run of the code as it is now. The record of another git folder does not count. */
+function hasFinalEvidence(ctx) {
+  const control = ctx.feature && ctx.feature.control;
+  if (!control || !control.evidence || (control.damaged && control.damaged.code === 'moved')) return false;
+  return require('./store').evidenceState(ctx, { final: true }) === 'fresh';
+}
+
 function dirtyUnder(top, docsRel) {
   const r = gitlib.git(top, ['status', '--porcelain=v1', '-z', '-uall', '--', docsRel]);
   return r.code === 0 ? r.stdout.split('\0').filter((part) => part.length > 3) : ['?'];
@@ -244,7 +251,8 @@ function restoring(ctx, feature) {
 
 /**
  * The adopt plan of a branch without a record: { feature, docsRel, base, tier, depth, ui, milestones, approvals, docs, problems }.
- * <remarks>approvals[].match is true only when every stored hash equals the document now. Evidence is never part of the plan.</remarks>
+ * <remarks>approvals[].match is true only when every stored hash equals the document now. Evidence is never part of the plan.
+ * A milestone or finish approval also needs fresh final evidence in the record of this machine; else noEvidence is true and it does not match.</remarks>
  */
 function plan(ctx, options) {
   if (!ctx || !ctx.repo) throw fail('EREPO', 'not inside a git repository');
@@ -288,7 +296,11 @@ function plan(ctx, options) {
 
   const docRows = read.approvals.filter((row) => !BUILD_GATE.test(row.gate));
   const docGatesOk = docRows.length > 0 && docRows.every((row) => matchOf(top, row, true));
-  const approvals = read.approvals.map((row) => ({ gate: row.gate, hashes: row.hashes, date: row.date, match: matchOf(top, row, docGatesOk) }));
+  const proven = read.approvals.some((row) => BUILD_GATE.test(row.gate)) && hasFinalEvidence(ctx);
+  const approvals = read.approvals.map((row) => {
+    const noEvidence = BUILD_GATE.test(row.gate) && !proven;
+    return { gate: row.gate, hashes: row.hashes, date: row.date, match: !noEvidence && matchOf(top, row, docGatesOk), noEvidence };
+  });
   const docs = {};
   for (const rel of existingDocs(ctx, docsRel)) docs[rel] = live.hashKey(top, rel);
   for (const row of approvals) {

@@ -53,6 +53,7 @@ const COMMIT_VALUE_FLAGS = new Set([
 const messages = {
   'S-DENY': (v) => `forge: blocked: ${v.text} (${v.segment}). ${v.route ? 'Nothing ran. Do it now the way this text says.' : 'Do not try another command for the same effect. Tell the user.'}`,
   'S-ROLE': (v) => `forge: role ${v.role} may not run "forgectl ${v.cmd}". Allowed: ${v.list || 'none'}.`,
+  'S-LOCKED': (v) => `forge: blocked: this shell command writes ${v.file}. ${v.why.replace(/^forge: ([a-z])/, (all, c) => c.toUpperCase())} Nothing ran. A log or scratch file goes to a folder outside the repo.`,
   'S-NOWRITE': (v) => `forge: role ${v.role} writes no file (${v.segment}). Put what you found into your final message for the main thread.`,
   'S-NOSHELL': (v) => `forge: role ${v.role} runs no shell command here. Put what you need into your final message for the main thread.`,
   'S-INSIDE': () => 'forge: this shell is inside a folder of forge (control folder, personal folder or plugin files). Only forgectl reads and writes it. First run only: cd <the repo top>',
@@ -453,8 +454,8 @@ const TEXT_GREP_FLAG = /^-[nrRiEFGHhlLcwoqsvx]+$/;
 const TEXT_COMMIT_FLAG = /^(?:-q|--quiet|--amend|--allow-empty)$/;
 
 /**
- * The command with its pure text arguments emptied: the message of "git commit -m" and the quoted pattern of "grep".
- * @remarks The rules that look for a folder of forge read this form, so a text that only names such a folder is no hit. These two commands never open their
+ * The command with its pure text arguments emptied: the message of "git commit -m", the quoted pattern of "grep" and the quoted text of "forgectl note".
+ * @remarks The rules that look for a folder of forge read this form, so a text that only names such a folder is no hit. These commands never open their
  * text argument as a path and never run it. Any other flag, an operator, an expansion, a comment sign or a quote that is not ASCII gives the command back unchanged.
  */
 function withoutText(command) {
@@ -469,6 +470,10 @@ function withoutText(command) {
       else if (out[i].startsWith('-') && !TEXT_COMMIT_FLAG.test(out[i])) return command;
     }
     return out.join(' ');
+  }
+  if (plainWord(0, 'forgectl') && plainWord(1, 'note')) {
+    const at = plainWord(2, '--') ? 3 : 2;
+    return list.length === at + 1 && list[at].quoted ? out.slice(0, at).concat('""').join(' ') : command;
   }
   if (plainWord(0, 'grep')) {
     let at = 1;
@@ -491,6 +496,7 @@ function listsOf(rules, ctx) {
  * The guard verdict for a command: { hit: null | { id, class, decision, text, segment } }.
  * ctx: { armed, commonDir, pluginRoot, personalDir, rules, only: 'always' | 'rules', projects, startDir, cwd, home }. A deny wins over a guard.
  * cwd: the folder of the shell; relative paths are read from it too. home: the home folder for ~ and $HOME (default: os.homedir()).
+ * A rule with "plain": true reads the segments of the command without its pure text arguments (withoutText).
  * projects: Compose project names made by forge; a rule with "project" does not hit a command that names one of them.
  */
 function check(command, ctx) {
@@ -499,11 +505,12 @@ function check(command, ctx) {
   const segments = split(command);
   const all = placeForms(wide(command, given.startDir || given.cwd), given);
   const plain = withoutText(command);
+  const bare = plain === command ? segments : split(plain);
   const places = plain === command ? all : placeForms(wide(plain, given.startDir || given.cwd), given);
   let first = null;
   for (const list of listsOf(rules, given)) {
     for (const rule of list) {
-      const segment = matcher(rule, given)(segments, list === rules.always ? places : all);
+      const segment = matcher(rule, given)(rule.plain === true ? bare : segments, list === rules.always ? places : all);
       if (segment === null) continue;
       const text = rule.id === 'plugin-folder' ? messages['S-PLUGIN']({ root: pluginShown(given.pluginRoot) }) : rule.text;
       const hit = { id: rule.id, class: rule.class, decision: rule.decision === 'deny' ? 'deny' : 'guard', text, segment: shown(segment) };

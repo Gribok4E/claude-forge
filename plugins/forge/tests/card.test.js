@@ -117,7 +117,7 @@ test('statusLines: a locked feature says which gate and why; dead hooks are name
   lines = card.statusLines(ctx);
   assert.strictEqual(lines[1], 'phase: spec, waiting for the user | code: locked (spec waiting for approval) | hooks: not running');
   assert.strictEqual(lines[2], 'gates: spec proposed | design - | plan - | finish -');
-  assert.strictEqual(lines[lines.length - 1], 'next (user): /forge:approve spec');
+  assert.strictEqual(lines[lines.length - 1], 'next (user): /forge:approve spec ' + state.proposalId({ 'docs/feat/spec.md': store.hashKey(repo.top, 'docs/feat/spec.md') }, []));
 });
 
 test('statusLines: an edited approved document shows stale and blocked gates', () => {
@@ -173,7 +173,7 @@ test('resumeLines: a session that is not bound gets the two exact lines', () => 
   repo.write('docs/inv-export/spec.md', 'spec\n');
   store.append(ctx, 'gate.proposed', { gate: 'spec', hashes: { 'docs/inv-export/spec.md': store.hashKey(repo.top, 'docs/inv-export/spec.md') }, tree: null });
   assert.deepStrictEqual(card.resumeLines(ctx), [
-    'Forge feature "inv-export" is active on this branch (phase spec, waiting for /forge:approve spec).',
+    `Forge feature "inv-export" is active on this branch (phase spec, waiting for /forge:approve spec ${state.proposalId({ 'docs/inv-export/spec.md': store.hashKey(repo.top, 'docs/inv-export/spec.md') }, [])}).`,
     'Type /forge:start to continue it. Do not continue it on your own.',
   ]);
 });
@@ -213,7 +213,7 @@ test('resumeLines: at most 15 lines with limits and many check lines; paused and
   assert.ok(lines.length <= 15, String(lines.length));
   assert.ok(lines.includes('check: 6 more: run forgectl status'));
   assert.ok(lines.some((line) => line.startsWith('limits: gate spec: proposed 4 times')));
-  assert.strictEqual(lines[lines.length - 1], 'next (user): /forge:approve spec');
+  assert.strictEqual(lines[lines.length - 1], 'next (user): /forge:approve spec ' + state.proposalId({ 'docs/feat/spec.md': store.hashKey(repo.top, 'docs/feat/spec.md') }, []));
   store.setState(ctx, 'paused');
   assert.deepStrictEqual(card.resumeLines(ctx, { bound: true }), ['Forge feature "feat" is paused on this branch. The user resumes it with /forge:start']);
 });

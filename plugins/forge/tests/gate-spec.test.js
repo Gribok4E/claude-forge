@@ -241,6 +241,13 @@ test('rules: the green sample of the gate spec is green in the real rules lint o
   }
 });
 
+test('BK-025: an accepted risk whose decision the user did not record stops the gate spec and names the line to type', async () => {
+  const w = checked(world({ recorded: false }));
+  const results = await runLints(fresh(w));
+  assert.deepStrictEqual(red(results), ['rules']);
+  assert.match(results.rules.lines[0], /^AB-002 line \d+: accepted risk: D-007 is not recorded by the user\. .*: \/forge:approve D-007 [0-9a-f]{6}$/);
+});
+
 test('rules: an error that only the real rules lint finds is red at the gate spec; an L error is shown once', async () => {
   const second = [
     '<!-- forge:rule BR-016 -->', '- count: 0..0 | 1..', '', '| row | count | result | kind |', '|---|---|---|---|',
@@ -663,4 +670,64 @@ test('BK-101: propose spec is refused while a blocker row of the spec-checker ha
   assert.deepStrictEqual(red(await runLints(fresh(w))), ['checker'], 'a run of another gate does not count');
   store.append(fresh(w), 'checker.rows', { role: 'spec-checker', gate: 'spec', agentId: 'a-4', rows: [] });
   assert.deepStrictEqual(red(await runLints(fresh(w))), []);
+});
+
+function approvedWith(w, version, rulesHash) {
+  const ctx = fresh(w);
+  ctx.version = version;
+  const key = 'docs/domain.md#rules:BR-015';
+  const hashes = { [SPEC]: live.hashKey(w.repo.top, SPEC), [key]: rulesHash || live.hashKey(w.repo.top, key) };
+  approveFixture(ctx, 'spec', hashes, { lintSet: gate.lintNames(ctx) });
+}
+
+test('BK-059: an approval of 1.1.0 with the old rule hash closes once; the texts name the upgrade and the next command', async () => {
+  const w = checked(smallWorld());
+  approvedWith(w, '1.1.0', 'sha256:' + '0'.repeat(64));
+  const status = forgectl(w, ['status']);
+  assert.match(status.out, /^check: the rules in docs\/domain\.md need a new approval: forge was updated [^\n]*, or a rule changed\. Run: forgectl propose spec\. Then the user types the line that it prints$/m);
+  const next = forgectl(w, ['next']);
+  assert.match(next.out, /^next \(claude\): forgectl propose spec, then the user types the line that it prints$/m);
+  assert.match(next.out, /^Run: forgectl propose spec \. Show its output and stop\./m);
+  const pre = require('../scripts/lib/gate');
+  const view = pre.fromView(store.gateView(w.repo.top));
+  assert.strictEqual(view.lock.upgrade, true);
+  assert.match(pre.messages['G-UPGRADED']({ file: view.lock.file, gate: view.lock.gate }), /^forge: code is locked\. The rules in docs\/domain\.md need a new approval of gate spec: forge was updated [^\n]* Run: forgectl propose spec ,/);
+  checked(w);
+  const proposed = await proposeSpec(w);
+  assert.strictEqual(proposed.code, 0, proposed.lines.join('\n'));
+  approvedWith(w, '1.2.0');
+  assert.strictEqual(store.gateView(w.repo.top).lock.code, 'open', 'one new approval is enough');
+});
+
+test('BK-059: a rule that changed after an approval of 1.2.0 is a change, not an upgrade', () => {
+  const w = checked(smallWorld());
+  approvedWith(w, '1.2.0');
+  const domain = w.repo.read('docs/domain.md');
+  assert.match(domain, /^### Area: /m);
+  w.repo.write('docs/domain.md', domain.replace(/^### Area: .*$/gm, '### Area: other'));
+  const view = store.gateView(w.repo.top);
+  assert.deepStrictEqual([view.lock.why, view.lock.upgrade], ['stale', undefined]);
+  assert.match(forgectl(w, ['status']).out, /docs\/domain\.md changed after the approval of gate spec/);
+});
+
+test('BK-108: tier S with UI mode S refuses the spec proposal while the ui folder is missing', async () => {
+  const w = checked(smallWorld());
+  const uiRel = `docs/${mutations.FEATURE}/ui/`;
+  assert.strictEqual((await proposeSpec(w)).code, 0, 'no UI mode: no ui folder is needed');
+  approvedWith(w, '1.2.0');
+  store.append(fresh(w), 'feature.updated', { extra: { ui: { mode: 'S-text' } } });
+  assert.ok((await runLints(fresh(w))).docs.ok, 'mode S-text has no ui folder');
+  store.append(fresh(w), 'feature.updated', { extra: { ui: { mode: 'S' } } });
+  w.repo.write(SPEC, w.repo.read(SPEC).replace('T-001 Round per line', 'T-001 Round each line'));
+  checked(w);
+  const refused = await proposeSpec(w);
+  assert.strictEqual(refused.code, 1, refused.lines.join('\n'));
+  assert.match(refused.lines.join('\n'), /^REFUSED P06: lint failed: docs\./m);
+  const lint = (await runLints(fresh(w))).docs;
+  assert.deepStrictEqual(lint, { ok: false, lines: [`ui UI mode S: the folder ${uiRel} is missing. It is approved with the spec. Run: forgectl ui init --mode S , then propose again.`] });
+  const ctx = fresh(w);
+  assert.strictEqual(gate.lints(ctx).find((item) => item.name === 'docs').run().ok, false);
+  w.repo.write(uiRel + 'map.json', '{}\n');
+  assert.ok(gate.lints(ctx).find((item) => item.name === 'docs').run().ok, 'the new folder is seen in the same run');
+  assert.strictEqual((await proposeSpec(w)).code, 0);
 });

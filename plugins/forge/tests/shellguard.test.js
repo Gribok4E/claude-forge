@@ -34,12 +34,12 @@ test('danger.json: shape, unique ids, known decisions, a text for every rule', (
   }
   assert.deepStrictEqual(RULES.always.map((rule) => rule.id), ['typed-js', 'typed-dynamic', 'forgectl-lookup', 'control-folder', 'control-folder-built', 'personal-folder', 'plugin-folder']);
   const deny = RULES.rules.filter((rule) => rule.decision === 'deny').map((rule) => rule.id).sort();
-  assert.deepStrictEqual(deny, ['git-add-all', 'git-add-commit', 'git-alias', 'git-config-env', 'git-dynamic', 'git-include','git-internals', 'git-no-verify', 'git-push', 'git-push-force', 'git-push-inline', 'git-push-other', 'git-push-var', 'git-push-xargs']);
+  assert.deepStrictEqual(deny, ['git-add-all', 'git-add-commit', 'git-alias', 'git-commit-n', 'git-config-env', 'git-dynamic', 'git-include','git-internals', 'git-no-verify', 'git-push', 'git-push-force', 'git-push-inline', 'git-push-other', 'git-push-var', 'git-push-xargs']);
 });
 
 test('danger.json: the exact texts of the spec', () => {
   const text = (id) => RULES.always.concat(RULES.rules).find((rule) => rule.id === id).text;
-  assert.strictEqual(text('typed-js'), 'forge: typed.js runs only from a command typed by the user. Nothing changed. Do not try another way. Tell the user the exact line to type, for example: /forge:approve <gate> [<id>]');
+  assert.strictEqual(text('typed-js'), 'forge: typed.js runs only from a command typed by the user. Nothing changed. Do not try another way. Tell the user the exact line to type, for example: /forge:approve <gate> <id>');
   const control = 'forge: this command names a folder of forge. Only forgectl reads and writes it. Use: forgectl status , forgectl next , forgectl note "<text>"';
   for (const id of ['control-folder', 'control-folder-built', 'personal-folder', 'plugin-folder']) assert.strictEqual(text(id), control);
   assert.strictEqual(text('typed-dynamic'), text('typed-js'));

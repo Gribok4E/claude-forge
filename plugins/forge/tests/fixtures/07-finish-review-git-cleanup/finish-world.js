@@ -75,10 +75,10 @@ function clearFakes() {
 /**
  * A feature that is ready for the gate finish: documents committed, one green final verify for the tree, review round 1 reported
  * with the practice table, a retro, a base check, a test guide with the section "Final".
- * options: { tier, review, retro, base, verify, guide, gates, real } switch parts off; real: true keeps the real modules.
+ * options: { tier, reviewer, review, retro, base, verify, guide, gates, real } switch parts off; real: true keeps the real modules.
  */
 function makeFinishWorld(options) {
-  const o = Object.assign({ tier: 'M', review: true, retro: true, base: true, verify: true, guide: true, gates: true, real: false }, options);
+  const o = Object.assign({ tier: 'M', review: true, retro: true, base: true, verify: true, guide: true, gates: true, real: false, reviewer: true }, options);
   const repo = makeRepo({ files: { 'README.md': '# shop\n', 'src/app.js': 'module.exports = 1;\n' } });
   repo.git(['checkout', '-q', '-b', 'feature/pay']);
   const ctx = armFixture(repo, { feature: 'pay', tier: o.tier });
@@ -107,6 +107,7 @@ function makeFinishWorld(options) {
   }
   if (o.review) {
     ctx.append('review.started', { round: 1, scope: 'branch', milestone: null, fix: null, range: { from: 'a', to: 'b' }, tree, lenses: ['all'], max: 3 });
+    if (o.reviewer) ctx.append('agent.stopped', { role: 'reviewer', task: null, status: 'ok', blocked: false });
     const practices = findings.practiceIds(ctx).map((id) => ({ id, status: 'na', reason: 'not touched' }));
     ctx.append('review.reported', { round: 1, scope: 'branch', milestone: null, lens: 'all', count: 0, rejected: 0, practices });
   }

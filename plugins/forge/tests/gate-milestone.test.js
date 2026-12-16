@@ -197,7 +197,7 @@ test('gate-milestone: the summary and a real proposal', async () => {
   assert.ok(s.extra.length <= 20);
   assert.ok(s.extra.some((line) => /^check\s+ok   5 tests, 0 failed, 0 skipped$/.test(line)), s.extra.join('\n'));
   assert.ok(s.extra.includes('Tasks without a red proof: T-001'));
-  assert.deepStrictEqual(s.extra.slice(-2), ['Test it: docs/toy/test-guide.md, part M1', 'Then type the last line of this proposal (/forge:approve m1 [<id>]), or write what is wrong.']);
+  assert.deepStrictEqual(s.extra.slice(-2), ['Test it: docs/toy/test-guide.md, part M1', 'Then type the last line of this proposal (/forge:approve m1 and its id), or write what is wrong.']);
   assert.ok(s.weakened.some((line) => /^verify steps that did not run: lessons, diffcheck, /.test(line)));
   assert.ok(s.notVerified.length <= 9);
   assert.ok(s.notVerified.includes('AC-002.1 has no automated test: it is checked by hand.'));

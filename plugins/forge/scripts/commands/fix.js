@@ -69,7 +69,7 @@ function run(ctx, argv) {
   ctx.append('fix.opened', { n, kind: args.kind, ref: args.ref, tree: ctx.live.tree() });
   ctx.out.line(`fix F${n} opened: ${args.kind}` + (args.ref ? ` (ref "${args.ref}")` : ''));
   ctx.out.line(wasDone
-    ? `branch ${ctx.branch || '(detached)'}, finished${finished ? ' on ' + finished : ''}, reopened: the fix ends with a new /forge:approve finish`
+    ? `branch ${ctx.branch || '(detached)'}, finished${finished ? ' on ' + finished : ''}, reopened: the fix ends with a new approval of finish`
     : `branch ${ctx.branch || '(detached)'}, not finished yet: the fix is recorded and the build goes on`);
   ctx.out.line(baseLine(ctx));
   if (control.tier === 'S') ctx.out.line(`tier S: the fix cards go into ${ctx.feature.docsRel}/fixes.md (milestone finish, covers: FD-nnn); spec.md stays as approved`);

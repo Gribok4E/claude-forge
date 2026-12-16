@@ -8,6 +8,8 @@ const EVENT = { asked: 'guard.asked', denied: 'guard.denied', secret: 'secret.fo
 const NO_SHELL_ROLES = new Set(['attacker', 'saboteur']);
 const ALLOW_TEXT = 'forge: plain forgectl call';
 const MAX_SECRET_EVENTS = 5;
+const MAY_WRITE = />|\b(?:tee|sed|cp|mv|apply)\b/;
+const LOCK_CODES = new Set(['G-LOCKED', 'G-CHANGED', 'G-ERROR']);
 
 function optional(name) {
   const file = path.join(__dirname, '..', 'lib', name + '.js');
@@ -75,7 +77,7 @@ function record(state, type, data) {
 function guardCtx(h, rules, only, projects) {
   const repo = h.armed.repo || null;
   const cwd = h.input.cwd || process.cwd();
-  const startDir = repo && require('../lib/paths').isInside(cwd, repo.commonDir) ? cwd : null;
+  const startDir = only === 'always' || (repo && require('../lib/paths').isInside(cwd, repo.commonDir)) ? cwd : null;
   return { armed: true, only, rules, commonDir: repo ? repo.commonDir : null, pluginRoot: h.pluginRoot, personalDir: h.personalDir, projects, startDir };
 }
 
@@ -157,6 +159,32 @@ function guardRules(h, command, rules, state, load) {
   }
   record(state, EVENT.asked, data);
   return verdict('ask', gate.messages['S-ASK'](values));
+}
+
+/** Deny a shell write of the main thread to a code file while code is locked. The gate of the write tools judges each file (D11: a speed bump, not a wall). */
+function lockedWrite(h, command, load) {
+  if (h.actor.isSubagent || !MAY_WRITE.test(command)) return null;
+  const cwd = h.input.cwd || process.cwd();
+  const writes = require('../lib/shellwrites').targets(command, { cwd, powershell: h.input.tool_name === 'PowerShell' });
+  if (writes.length === 0) return null;
+  const preWrite = require('./pre-write');
+  const deps = preWrite.depsFor(h, load);
+  const states = new Map();
+  const loadState = (found) => {
+    if (!states.has(found.repo.top)) states.set(found.repo.top, deps.loadState(found));
+    return states.get(found.repo.top);
+  };
+  for (const item of writes) {
+    const req = { tool: 'Bash', targets: [item.path], cwd, agentType: h.actor.agentType, isSubagent: false };
+    const result = gate.decide(req, Object.assign({}, deps, { loadState }));
+    const state = states.get(result.top);
+    const frozen = result.code === 'G-FROZEN' && Boolean(state) && !state.lock.open;
+    if (result.decision !== 'deny' || !(LOCK_CODES.has(result.code) || frozen)) continue;
+    const why = preWrite.lockText(h, result, load);
+    const text = shellguard.messages['S-LOCKED']({ file: item.whole ? 'files of the repo' : result.rel || item.path, why });
+    return verdict('deny', text + gate.denyTail(preWrite.record(h, result)));
+  }
+  return null;
 }
 
 function headPublished(top) {
@@ -282,7 +310,7 @@ function decide(h, load) {
     let ctx = null;
     const state = { ctx: () => (ctx = ctx || ctxFor(h)) };
     const segments = shellguard.split(command);
-    const found = roleCheck(h, command, get) || guardRules(h, command, rules, state, get)
+    const found = roleCheck(h, command, get) || lockedWrite(h, command, get) || guardRules(h, command, rules, state, get)
       || (shellguard.isGitCommit(segments) ? commitCheck(h, command, segments, state, get) : null);
     if (found) return found;
   }

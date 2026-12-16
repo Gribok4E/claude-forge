@@ -26,7 +26,7 @@ A business rule is proven by rows, not by prose. Each row becomes one test with 
 7. Abuse cases. The last line of the lint output names the categories that the tags select. Each tag of a new or changed rule needs one `AB-nnn` row of a category of that tag, or a line `n/a: <category> (reason of 3 words or more)`. A rule that is only `relied on` in "Rule changes" needs no row and no table.
    - Run `forgectl brief attacker --gate spec` and start `forge:attacker` with the printed prompt, in the same message as `forge:spec-checker`. They do not see each other.
    - Merge its rows as `AB-nnn`. The actor is `user`, `careless-user`, `insider` or `competitor`.
-   - Each row ends as an `R-` or `AC-` of this spec, a rule row id, or `risk D-nnn` with a decision that the user answered.
+   - Each row ends as an `R-` or `AC-` of this spec, a rule row id, or `risk D-nnn` with a decision that the user answered and recorded (`forgectl guide asking`).
 8. Accepted risks. Ask one question per risk when it touches money, personal data or another tenant. Other risks: one list, one question.
 9. Stop when `forgectl rules lint` is green. `forgectl propose spec` runs it again and shows the edge rows, the abuse rows and the accepted risks to the user.
 10. After the plan gate run `forgectl rules export`. It writes one file per rule into the folder of the plan line `rules-export:` (default `tests/rules/`) from the approved spec. Tests read these files. Never edit them by hand: `forgectl rules export --check` runs at every milestone.

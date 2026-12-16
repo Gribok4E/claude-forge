@@ -90,4 +90,12 @@ function approveFixture(ctx, gate, hashes, extra) {
   return { seq: store.append(ctx, 'gate.approved', Object.assign({ lintSet: '1' }, data)).seq };
 }
 
-module.exports = { armFixture, approveFixture, touchAlive, ctxFor, envFor, isolateGit, sandboxOnConfig, SESSION };
+/** Record a decision as /forge:approve D-nnn <id> does, with the text the row has now. */
+function recordDecision(ctx, id) {
+  const decisions = require('../../scripts/lib/decisions');
+  const row = decisions.find(ctx, id);
+  if (!row) throw new Error(`recordDecision: ${id} is in no decisions log`);
+  return store.append(ctx, decisions.EVENT, { id, hash: decisions.hashOf(row) }).seq;
+}
+
+module.exports = { armFixture, approveFixture, recordDecision, touchAlive, ctxFor, envFor, isolateGit, sandboxOnConfig, SESSION };

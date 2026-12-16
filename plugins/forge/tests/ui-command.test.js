@@ -56,7 +56,7 @@ test('ui-command: U01 the gate spec is not approved', async (t) => {
   packet.setUi(w.ctx, { mode: null });
   w.repo.write('docs/inv/spec.md', '# Spec\n\nchanged after the approval\n');
   w.ctx.reload();
-  assert.deepStrictEqual(await run(w, ['init']), { code: 1, lines: ['ui: the gate spec is not approved. The UI track starts after /forge:approve spec.'], refused: true });
+  assert.deepStrictEqual(await run(w, ['init']), { code: 1, lines: ['ui: the gate spec is not approved. The UI track starts after the approval of spec.'], refused: true });
 });
 
 test('ui-command: U02 and U03', async (t) => {
@@ -86,10 +86,10 @@ test('ui-command: U04 map.json is not valid', async (t) => {
 
 test('ui-command: U05 a later gate is needed', async (t) => {
   const w = kitGreen(world(t));
-  assert.deepStrictEqual((await run(w, ['check', '--flows'])).lines, ['ui: check --flows needs the gate ui-kit approved. The user types: /forge:approve ui-kit [<id>]']);
-  assert.deepStrictEqual((await run(w, ['gen', '--product'])).lines, ['ui: gen --product needs the gate plan approved. The user types: /forge:approve plan [<id>]']);
-  assert.deepStrictEqual((await run(w, ['check', '--product'])).lines, ['ui: check --product needs the gate plan approved. The user types: /forge:approve plan [<id>]']);
-  assert.deepStrictEqual((await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000'])).lines, ['ui: check --built needs the gate plan approved. The user types: /forge:approve plan [<id>]']);
+  assert.deepStrictEqual((await run(w, ['check', '--flows'])).lines, ['ui: check --flows needs the gate ui-kit approved. Run: forgectl propose ui-kit, then the user types the line that it prints']);
+  assert.deepStrictEqual((await run(w, ['gen', '--product'])).lines, ['ui: gen --product needs the gate plan approved. Run: forgectl propose plan, then the user types the line that it prints']);
+  assert.deepStrictEqual((await run(w, ['check', '--product'])).lines, ['ui: check --product needs the gate plan approved. Run: forgectl propose plan, then the user types the line that it prints']);
+  assert.deepStrictEqual((await run(w, ['check', '--built', '--base-url', 'http://127.0.0.1:5000'])).lines, ['ui: check --built needs the gate plan approved. Run: forgectl propose plan, then the user types the line that it prints']);
 });
 
 test('ui-command: U06, U07 and the other refusals of check --built', async (t) => {
@@ -104,7 +104,7 @@ test('ui-command: U06, U07 and the other refusals of check --built', async (t) =
   w.ctx.uiDeps.targets = { guard: () => ({ ok: false, reason: 'open' }) };
   assert.deepStrictEqual(await run(w, ['check', '--built', '--base-url', 'http://localhost:5000']), { code: 1, lines: ['ui: data targets are not confirmed. Run: forgectl targets'], refused: true });
   w.ctx.uiDeps.targets = { guard: () => ({ ok: true }) };
-  assert.deepStrictEqual((await run(w, ['check', '--built', '--base-url', 'http://[::1]:5000'])).lines, ['ui check --built: no approved ui-flows set for this hash. The user types: /forge:approve ui-flows']);
+  assert.deepStrictEqual((await run(w, ['check', '--built', '--base-url', 'http://[::1]:5000'])).lines, ['ui check --built: no approved ui-flows set for this hash. Run: forgectl propose ui-flows, then the user types the line that it prints']);
   const shape = 'Write it in the plan step. Shape: { "v": 1, "tokens": "<path>.css", "copy": "<path with {locale}>.json" or null, "roots": ["<folder>"] }';
   assert.deepStrictEqual(await run(w, ['gen', '--product']), { code: 1, lines: [`ui gen --product: no docs/inv/ui/product.json. ${shape}`], refused: true });
   assert.deepStrictEqual(await run(w, ['check', '--product']), { code: 1, lines: [`ui check --product: no docs/inv/ui/product.json. ${shape}`], refused: true });
@@ -328,7 +328,7 @@ test('ui-command: shots and check --findings', async (t) => {
   assert.strictEqual(checked.code, 1);
   assert.strictEqual(checked.lines[0], 'ui check --findings: round 1, raised 1, kept 1, dropped 0');
   assert.strictEqual(checked.lines[checked.lines.length - 1], 'ui check --findings: packet 1 missed both seeded defects. Start a fresh forge:ui-reviewer on the same packet.');
-  assert.deepStrictEqual(store.lastEvent(w.ctx, 'ui.findings-checked').data, { round: 1, raised: 1, kept: 1, dropped: 0, canaryMissed: 1 });
+  assert.deepStrictEqual(store.lastEvent(w.ctx, 'ui.findings-checked').data, { round: 1, raised: 1, kept: 1, dropped: 0, canaryMissed: 1, reviewed: 1 });
   const url = await run(w, ['shots', '--url', 'http://localhost:5000/invoices']);
   assert.deepStrictEqual(url, { code: 1, lines: ['ui shots: not run: the probe module is not in this plugin copy'] });
 });

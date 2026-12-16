@@ -10,7 +10,7 @@ const evidence = require('../scripts/lib/evidence');
 const guides = require('../scripts/lib/guides');
 const rules = require('../scripts/lib/rules');
 const store = require('../scripts/lib/store');
-const { approveFixture } = require('./helpers/store');
+const { approveFixture, recordDecision } = require('./helpers/store');
 
 const PLUGIN = path.join(__dirname, '..');
 const home = loop.isolateHome();
@@ -74,6 +74,8 @@ test('task red --unchanged: a later card whose ID an earlier task already does c
     'no failing test for: AC-001.3. If code from before this task already does AC-001.3, ask the user, then: forgectl task red T-002 --unchanged AC-001.3 --decision D-nnn',
   );
   assert.match(await message(() => taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.3'], decision: 'D-003' })), /^D-003 is not an answered decision/);
+  assert.match(await message(() => taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.3'], decision: 'D-001' })), /^D-001 is not recorded by the user\. Show the user its text and stop\. The user types alone on one line: \/forge:approve D-001 [0-9a-f]{6}$/, 'BK-025: a row that only Claude wrote is no proof');
+  recordDecision(ctx, 'D-001');
   assert.match(await message(() => taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.2', 'AC-001.3'], decision: 'D-001' })), /No passing test carries: AC-001\.2$/);
   await taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.3'], decision: 'D-001' });
   const data = store.lastEvent(ctx, 'task.red').data;
@@ -90,6 +92,7 @@ test('task red --unchanged: code that the task wrote before its red run is refus
   toy.write('tests/more.cases', REFUSE + READ);
   toy.write('src/refuse.txt', 'yes\n');
   assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'no test failed: a test must fail before the code exists');
+  recordDecision(ctx, 'D-001');
   assert.match(
     await message(() => taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.2', 'AC-001.3'], decision: 'D-001' })),
     /This task changed code before its red run, and no earlier green run passed: AC-001\.2, AC-001\.3\./,
@@ -102,6 +105,7 @@ test('an ID moved to a done card after the build start: the restart takes --unch
   const { ctx } = toy;
   taskloop.start(ctx, 'T-002');
   toy.write('tests/more.cases', REFUSE + READ);
+  recordDecision(ctx, 'D-001');
   await taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.3'], decision: 'D-001' });
   toy.write('src/refuse.txt', 'yes\n');
   await taskloop.green(ctx, 'T-002');
@@ -133,6 +137,7 @@ test('a test-only card whose ID is already done closes with --unchanged', async 
   assert.match(await message(() => taskloop.green(ctx, 'T-003')), /has no red record/);
   assert.match(await message(() => taskloop.start(ctx, 'T-003')), /Finish it first: forgectl task red T-003$/);
   assert.match(await message(() => taskloop.red(ctx, 'T-003')), /^no test failed: .*forgectl task red T-003 --unchanged AC-001\.3 --decision D-nnn$/);
+  recordDecision(ctx, 'D-001');
   await taskloop.red(ctx, 'T-003', { unchanged: ['AC-001.3'], decision: 'D-001' });
   assert.match((await taskloop.green(ctx, 'T-003')).lines[0], /^T-003 green/);
 });

@@ -62,7 +62,7 @@ function notUser(name) {
   return `forge: /${name} counts only when the user types it. Nothing changed. Do not try another way. Tell the user to type it alone on one line.\n`;
 }
 
-const K_ARGS = 'forge: /forge:approve takes only names and IDs (letters, digits, "-", ".", "_"). Nothing changed. Type it again on one line, for example: /forge:approve design\n';
+const K_ARGS = 'forge: /forge:approve takes only names and IDs (letters, digits, "-", ".", "_"). Nothing changed. Type it again on one line, for example: /forge:approve <gate> <id>\n';
 
 test('the handler contract: blocking, runs in every project', () => {
   assert.strictEqual(handler.blocking, true);
@@ -146,11 +146,11 @@ test('a bad argument: exit 2 with K-ARGS and no ticket', () => {
 
 test('K-ARGS gives the example of the command that was typed', () => {
   const messages = require('../scripts/hooks/pre-skill-shell').messages;
-  assert.ok(messages['K-ARGS']('forge:approve').endsWith('for example: /forge:approve design'));
+  assert.ok(messages['K-ARGS']('forge:approve').endsWith('for example: /forge:approve <gate> <id>'));
   assert.ok(messages['K-ARGS']('forge:lessons').endsWith('for example: /forge:lessons accept 14'));
   assert.ok(messages['K-ARGS']('lessons').endsWith('for example: /forge:lessons accept 14'));
   assert.ok(messages['K-ARGS']('forge:pause').endsWith('for example: /forge:pause'));
-  assert.ok(messages['K-ARGS']('forge:other').endsWith('for example: /forge:approve design'));
+  assert.ok(messages['K-ARGS']('forge:other').endsWith('for example: /forge:approve <gate> <id>'));
   clear();
   const data = input('approve', armed.top, { command_name: 'forge:lessons' });
   data.tool_input.command = samples.command(ROOT, 'lessons', SESSION, samples.data.badTails[0]);

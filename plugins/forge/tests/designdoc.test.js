@@ -180,7 +180,13 @@ test('designdoc: D8 a destructive change without a D fails; the old-app line is 
   const destructive = (d) => (w) => w.edit('design', '| new table Export | additive | drop the table | the export rows | - |', `| drop column Legacy | destructive | restore a backup | the column | ${d} |`);
   assert.deepStrictEqual(lintWith(destructive('-')), ['D8 DS-03 "drop column Legacy" is destructive: it needs a D-nnn that the user answered']);
   assert.deepStrictEqual(lintWith(destructive('D-008')), ['D8 DS-03 "drop column Legacy" is destructive: it needs a D-nnn that the user answered'], 'a decision of forge is not enough');
-  assert.deepStrictEqual(lintWith(destructive('D-006')), []);
+  const found = lintWith(destructive('D-006'));
+  assert.strictEqual(found.length, 1);
+  assert.match(found[0], /^D8 DS-03 "drop column Legacy" is destructive: D-006 is not recorded by the user\. .*: \/forge:approve D-006 [0-9a-f]{6}$/);
+  assert.deepStrictEqual(lintWith((w) => {
+    destructive('D-006')(w);
+    require('./helpers/store').recordDecision(w.ctx, 'D-006');
+  }), []);
   assert.deepStrictEqual(lintWith((w) => w.edit('design', '| new table Export | additive |', '| new table Export | big |')), ['D8 DS-03 "new table Export": the kind must be additive, expand-contract, destructive']);
   const missing = 'D8 DS-03 has data changes: DS-12 needs the line "old app on new schema: yes|no (D-nnn)" or "old app on new schema: n/a (reason)"';
   assert.deepStrictEqual(lintWith((w) => w.edit('design', 'old app on new schema: yes (D-010)\n', '')), [missing]);

@@ -20,7 +20,7 @@ Code is written only inside a task. Every task ends with one commit, and every c
    2. Write the missing tests (unit level). Each test name starts with its ID, for example `AC-012.3 rejects a negative amount`. The first ID in the name decides which card the test belongs to.
    3. `forgectl task red <T>`. It needs a result file and a failing test for every ID of the card. It freezes the test files.
       A task that was done before and starts again (after `/forge:change` or a rework) needs a failing test only for the IDs that are new or changed. `forgectl task start` prints them.
-      No honest failing test exists for an ID when the change did not change what it does (a fixed example, a moved row), or when code from before this task already does it (an ID moved between cards, a test-only card). Ask the user, write the answer as `D-nnn`, then `forgectl task red <T> --unchanged <IDs> --decision D-nnn`. Those IDs need a passing test. They are listed at the gate. Run it before you change code: code of this task is no reason for `--unchanged`.
+      No honest failing test exists for an ID when the change did not change what it does (a fixed example, a moved row), or when code from before this task already does it (an ID moved between cards, a test-only card). Ask the user, write the answer as `D-nnn`, the user records it (`forgectl guide asking`, "Recorded decision"), then `forgectl task red <T> --unchanged <IDs> --decision D-nnn`. Those IDs need a passing test. They are listed at the gate. Run it before you change code: code of this task is no reason for `--unchanged`.
    4. Write the code. Stay inside the `files` of the card.
    5. `forgectl task green <T>`. On the second failed run read `forgectl guide debug`. On `STOP` stop and ask the user.
    6. Commit: one commit, the subject starts with the task ID, in the message format of the repo. Stage explicit paths. Then `forgectl next`.
@@ -29,11 +29,11 @@ Code is written only inside a task. Every task ends with one commit, and every c
    - The spec is unclear: ask the user.
 <!-- forge:if tier=M,L -->
 6. A needed file is outside the card: add the path to the card in `plan.md`, below the line `<!-- forge:tasks -->`. Then run green again. Never edit the part above that line.
-7. Three failed runs: the user decides. Write the answer as `D-nnn` into `decisions.md`, then `forgectl task retry <T> --decision D-nnn`.
+7. Three failed runs: the user decides. Write the answer as `D-nnn` into `decisions.md`, the user records it (`forgectl guide asking`, "Recorded decision"), then `forgectl task retry <T> --decision D-nnn`.
 <!-- forge:end -->
 <!-- forge:if tier=S -->
 6. A needed file is outside the card: remove the change. If the file is really needed, the user types `/forge:change`. The plan part of `spec.md` is approved: do not edit it.
-7. Three failed runs: the user decides. Write the answer as `D-nnn` into the part "Decisions" of `spec.md`, then `forgectl task retry <T> --decision D-nnn`.
+7. Three failed runs: the user decides. Write the answer as `D-nnn` into the part "Decisions" of `spec.md`, the user records it (`forgectl guide asking`, "Recorded decision"), then `forgectl task retry <T> --decision D-nnn`.
 <!-- forge:end -->
 <!-- forge:if tier=M,L -->
 8. All tasks of the milestone are done: `forgectl guide milestone`.

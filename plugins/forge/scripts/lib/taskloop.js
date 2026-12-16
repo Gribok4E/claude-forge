@@ -389,12 +389,23 @@ function lockProblem(ctx) {
   return messages['G-LOCKED']({ slug: ctx.feature.name, gates: (open.length > 0 ? open : [lock.gate]).join(', '), next: lock.gate });
 }
 
+/** The refusal text for a card with the title "(withdrawn)", or null. An open task of such a card has one way back: its old title. */
+function withdrawnText(ctx, id) {
+  const card = plandoc.withdrawnTasks(fs.readFileSync(path.join(ctx.feature.docsAbs, planFile(ctx)), 'utf8')).find((item) => item.id === id);
+  if (!card) return null;
+  const t = state(ctx).tasks[id];
+  if (!t || !OPEN_STATES.includes(t.state)) return `the card of ${id} is withdrawn in ${planFile(ctx)}. Its work is in: ${card.mergedInto.join(', ') || 'no task'}`;
+  return `the card of ${id} has "(withdrawn)" in its title, but the task is open (${t.state}). Way back: write its old title in ${planFile(ctx)} again ("### ${id} <title>") `
+    + `and commit ${planFile(ctx)}. Then: ${finishCommand(id, t)}. Withdraw a card only when its task is not open.`;
+}
+
 function cardOf(ctx, id, list) {
   const all = list || cards(ctx);
-  if (all.length === 0) throw refuse('the plan has no task cards');
   const card = all.find((item) => item.id === id);
-  if (!card) throw fail('ENOTASK', `unknown task ${id}`);
-  return card;
+  if (card) return card;
+  const withdrawn = withdrawnText(ctx, id);
+  if (withdrawn) throw fail('ENOTASK', withdrawn);
+  throw all.length === 0 ? refuse('the plan has no task cards') : fail('ENOTASK', `unknown task ${id}`);
 }
 
 function approvedContract(ctx) {
@@ -402,7 +413,7 @@ function approvedContract(ctx) {
     return plandoc.loadContract(ctx, { approved: true });
   } catch (err) {
     if (err.code !== 'EPLAN_NOFILE') throw err;
-    throw fail('ENOPLAN', `no approved plan: ${err.message}. The user types /forge:approve ${isSmall(ctx) ? 'spec' : 'plan'}`);
+    throw fail('ENOPLAN', `no approved plan: ${err.message}. Run: forgectl propose ${isSmall(ctx) ? 'spec' : 'plan'}, then the user types the line that it prints`);
   }
 }
 
@@ -418,7 +429,7 @@ function runContract(ctx) {
   if (working !== contract.hash) {
     const rel = `${ctx.feature.docsRel}/${contract.source}`;
     const part = isSmall(ctx) ? '' : ' (the part above the marker)';
-    throw refuse(`${rel}${part} changed after the approval of gate ${contract.gate}. Wanted: forgectl propose ${contract.gate}, the user types /forge:approve ${contract.gate}. By mistake: forgectl change revert ${rel}`);
+    throw refuse(`${rel}${part} changed after the approval of gate ${contract.gate}. Wanted: forgectl propose ${contract.gate}, then the user types the line that it prints. By mistake: forgectl change revert ${rel}`);
   }
   return contract;
 }
@@ -929,7 +940,7 @@ function milestoneLock(ctx, card) {
   if (typeof n !== 'number' || n <= 1) return;
   const gate = ctx.feature.control.gates['m' + (n - 1)];
   if (gate && gate.approved) return;
-  throw refuse(`${card.id} belongs to M${n}. M${n - 1} is not approved. The user types: /forge:approve m${n - 1}`);
+  throw refuse(`${card.id} belongs to M${n}. M${n - 1} is not approved. Run: forgectl propose m${n - 1}, then the user types the line that it prints`);
 }
 
 function lessonLines(ctx, card) {
@@ -1069,7 +1080,7 @@ async function red(ctx, id, options) {
   needFeature(ctx);
   const opts = options || {};
   const unchanged = [...new Set((Array.isArray(opts.unchanged) ? opts.unchanged : []).map((item) => String(item).trim()).filter(Boolean))];
-  if (unchanged.length > 0) needDecision(ctx, opts.decision);
+  if (unchanged.length > 0) needAnswer(ctx, opts.decision);
   const card = cardOf(ctx, id);
   const { st, t } = openOwn(ctx, id);
   if (t.state === 'stopped') throw refuse(stopText(id));
@@ -1099,7 +1110,8 @@ async function red(ctx, id, options) {
   if (unchanged.length > 0) {
     const own = notFromBefore(ctx, card, st, t, unchanged);
     const problem = unchangedProblem(result, open, unchanged)
-      || (own.length > 0 ? `--unchanged is only for IDs that a change named (forgectl change impact) or that code from before this task already does. This task changed code before its red run, and no earlier green run passed: ${own.join(', ')}. Take the code out and run it again, or write a failing test for them.` : null);
+      || (own.length > 0 ? `--unchanged is only for IDs that a change named (forgectl change impact) or that code from before this task already does. This task changed code before its red run, and no earlier green run passed: ${own.join(', ')}. Take the code out and run it again, or write a failing test for them.` : null)
+      || require('./decisions').unrecorded(ctx, opts.decision);
     if (problem) {
       closeRun(result, 'red', ['--unchanged refused']);
       throw refuse(problem);
@@ -1442,7 +1454,7 @@ async function hold(ctx, milestone, fromDir, options) {
   needFeature(ctx);
   const opts = options || {};
   const unchanged = [...new Set((Array.isArray(opts.unchanged) ? opts.unchanged : []).map((item) => String(item).trim()).filter(Boolean))];
-  if (unchanged.length > 0) needDecision(ctx, opts.decision);
+  if (unchanged.length > 0) needAnswer(ctx, opts.decision);
   const n = evidence.milestoneNumber(milestone);
   if (typeof n !== 'number') throw refuse(`"${milestone}" is not a milestone. Use: forgectl task hold M<n> --from <dir>`);
   const name = `M${n}`;
@@ -1475,7 +1487,7 @@ async function hold(ctx, milestone, fromDir, options) {
   const st = state(ctx);
   const ids = holdIds(list, st, contract.coverage, name);
   if (unchanged.length > 0) {
-    const problem = unchangedProblem(result, ids, unchanged);
+    const problem = unchangedProblem(result, ids, unchanged) || require('./decisions').unrecorded(ctx, opts.decision);
     if (problem) {
       closeRun(result, 'red', ['--unchanged refused']);
       throw refuse(problem);
@@ -1532,18 +1544,16 @@ async function hold(ctx, milestone, fromDir, options) {
 
 // #region Reopen and retry
 
-function isAnswered(ctx, id) {
-  if (!/^D-\d{3}$/.test(String(id || ''))) return false;
-  try {
-    return require('./specdoc').decisions(ctx).some((item) => item.id === id && item.state === 'decided' && item.picked !== 'default');
-  } catch (err) {
-    return false;
-  }
+/** Refuses a decision that is no answer. red and hold ask for the record only after the IDs of --unchanged are checked, so the user never records one in vain. */
+function needAnswer(ctx, decision) {
+  const why = require('./decisions').unanswered(ctx, decision);
+  if (why) throw refuse(why);
 }
 
+/** Refuses a decision that the user did not answer and record with /forge:approve D-nnn <id>. */
 function needDecision(ctx, decision) {
-  const where = isSmall(ctx) ? 'the part "Decisions" of spec.md' : 'decisions.md';
-  if (!isAnswered(ctx, decision)) throw refuse(`${decision || 'D-nnn'} is not an answered decision in ${where}`);
+  const why = require('./decisions').problem(ctx, decision);
+  if (why) throw refuse(why);
 }
 
 function relOf(ctx, file) {

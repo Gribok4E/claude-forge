@@ -470,8 +470,18 @@ function sameCell(a, b) {
   return String(a).replace(/\.html$/, '') === String(b).replace(/\.html$/, '') || safeName(a) === safeName(String(b).replace(/\.html$/, ''));
 }
 
+/** True when the file was written after the other one, or the other one is not there. */
+function notOlder(file, other) {
+  try {
+    return fs.statSync(file).mtimeMs >= fs.statSync(other).mtimeMs;
+  } catch (err) {
+    return !fs.existsSync(other);
+  }
+}
+
 /**
- * Check the reviewer rows of a round and write findings.json: { round, raised, kept, dropped, canary, missed, noFile, findings, drops, rank }.
+ * Check the reviewer rows of a round and write findings.json: { round, raised, kept, dropped, canary, missed, noFile, reviewed, findings, drops, rank }.
+ * reviewed: the number of packets with a reviewer file that is not older than the packet itself.
  * @remarks Appends `ui.canary-missed` for every packet whose reviewer found none of its planted defects.
  */
 function checkFindings(ctx, round) {
@@ -483,13 +493,17 @@ function checkFindings(ctx, round) {
   const rankMap = readJson(path.join(d.control, 'rounds', String(round), 'rank.json')) || {};
   const files = listFiles(roundDir).map((name) => /^findings-([a-z]+)-(\d+|all)(?:-[a-z0-9-]+)?\.txt$/.exec(name)).filter(Boolean)
     .filter((m) => m[2] !== 'all' || m[1] === 'refute').map((m) => ({ name: m[0], mode: m[1], k: m[2] === 'all' ? 0 : Number(m[2]) })).sort((a, b) => (a.mode === 'refute') - (b.mode === 'refute') || a.name.localeCompare(b.name));
-  const result = { round, raised: 0, kept: 0, dropped: 0, canary: {}, missed: [], noFile: [], findings: [], drops: [], rank: [] };
+  const result = { round, raised: 0, kept: 0, dropped: 0, canary: {}, missed: [], noFile: [], reviewed: 0, findings: [], drops: [], rank: [] };
   const found = {};
   const reviewed = new Set();
+  const fresh = new Set();
   for (const file of files) {
     const parsed = parseRows(readText(path.join(roundDir, file.name)) || '');
     const packetName = `packet-${file.k}`;
-    if (file.mode !== 'refute' && file.mode !== 'rank') reviewed.add(packetName);
+    if (file.mode !== 'refute' && file.mode !== 'rank') {
+      reviewed.add(packetName);
+      if (notOlder(path.join(roundDir, file.name), path.join(roundDir, packetName, 'packet.json'))) fresh.add(packetName);
+    }
     if (parsed.rank) result.rank.push({ file: file.name, order: parsed.rank.map((look) => rankMap[look] || rankMap[look.toUpperCase()] || look) });
     const measure = readJson(path.join(roundDir, packetName, 'measure.json'));
     for (const row of parsed.rows) {
@@ -534,6 +548,7 @@ function checkFindings(ctx, round) {
     if (!reviewed.has(name)) result.noFile.push(name);
     else if (planted > 0 && n === 0) result.missed.push(Number(name.slice('packet-'.length)));
   }
+  result.reviewed = fresh.size;
   result.kept = result.findings.length;
   result.dropped = result.drops.length;
   writeJson(path.join(roundDir, 'findings.json'), { round, canary: result.canary, dropped: result.dropped, findings: result.findings });

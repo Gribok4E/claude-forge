@@ -270,7 +270,9 @@ test('self-approval: no allow for shell syntax, an env prefix, a foreign forgect
     const foreign = fakeForgectl(path.join(outside, 'other tools'));
     silent(hook(s.plain[0], {}, { PATH: [emptyBin, foreign].join(path.delimiter) }), 'foreign forgectl');
     silent(hook(s.plain[0], {}, { PATH: [foreign, path.join(harness.PLUGIN_ROOT, 'bin')].join(path.delimiter) }), 'foreign forgectl first');
-    denied(hook('forgectl note "see .git/forge/registry.json"', {}, { PATH: emptyBin }), CONTROL, 'always rule before the allow');
+    denied(hook('forgectl note "x" .git/forge/registry.json', {}, { PATH: emptyBin }), CONTROL, 'always rule before the allow');
+    const note = decisionOf(hook('forgectl note "see .git/forge/registry.json"', {}, { PATH: emptyBin }), 'a note text that names a folder of forge');
+    assert.strictEqual(note.permissionDecision, 'allow');
     silent(hook(s.quiet[0], {}, { PATH: emptyBin }), 'other command');
     for (const value of [{ v: 1, selfApprove: false }, { v: 1 }, { v: 1, selfApprove: 'true' }, null]) {
       setConfig(value);
@@ -535,7 +537,7 @@ test('roles: a role that writes no file gets no shell write; reading commands pa
   }
   silent(hook('git diff HEAD~1 2>/dev/null | head', as('reviewer')), 'reviewer reads');
   silent(hook('echo x > app.js', as('builder')), 'builder writes code');
-  silent(hook('echo x > app.js'), 'main thread');
+  silent(hook('echo x > "$OUT"'), 'main thread, a file that is not known');
 });
 
 test('roles: a mapped agent type gets the limits of its role', () => {
@@ -668,5 +670,91 @@ test('round 3: a quick record gives the git rules no base (its base ref is the q
     assert.ok(seen[1] && typeof seen[1].sha === 'string', 'a feature keeps its base');
   } finally {
     quick.cleanup();
+  }
+});
+
+const WRITES = 'forge: blocked: this shell command writes ';
+
+test('BK-001: while code is locked the main thread gets no shell write to a code file', () => {
+  fs.writeFileSync(path.join(outside, 'p.diff'), '--- a/src/app.cs\n+++ b/src/app.cs\n');
+  const before = store.events(world.ctx, {}).length;
+  const writes = ['echo hi > src/app.cs', 'echo hi >> src/app.cs', 'cat > src/app.cs <<EOF\nx\nEOF', 'echo hi | tee src/app.cs', "sed -i '' s/App/Bad/ src/app.cs", 'cp /tmp/x src/app.cs',
+    'mv /tmp/x src/app.cs', `git apply "${outside}/p.diff"`, `echo x > "${world.top}/src/app.cs"`];
+  for (const command of writes) {
+    for (const mode of ['default', 'bypassPermissions']) {
+      const result = hook(command, { permission_mode: mode });
+      denied(result, WRITES + 'src/app.cs. Code is locked. Feature feat still needs the user', command);
+      for (const part of ['run: forgectl propose spec', 'The user then types', 'outside the repo']) assert.ok(result.stderr.includes(part), part + ': ' + result.stderr);
+    }
+  }
+  const events = store.events(world.ctx, {}).slice(before);
+  assert.strictEqual(events.length, writes.length * 2);
+  assert.deepStrictEqual([events[0].type, events[0].data.tool, events[0].data.path, events[0].data.rule], ['gate.denied', 'Bash', 'src/app.cs', 'G-LOCKED']);
+  denied(hook('echo x > a.cs', { cwd: path.join(world.top, 'src') }), WRITES + 'src/a.cs.', 'cwd is a subfolder');
+  denied(hook('cd src && git diff | git apply -R'), WRITES + 'files of the repo.', 'patch from stdin');
+  denied(harness.runHook('pre-write', Object.assign(input('echo x > src/app.cs'), { tool_name: 'mcp__ide__execute_terminal_command' }), { env: world.env }), WRITES, 'mcp shell');
+  denied(hook('git clean -fd; echo x > src/app.cs'), WRITES, 'a deny wins over an ask');
+});
+
+test('BK-001: documents, files outside the repo and reading commands pass while code is locked', () => {
+  for (const command of [
+    'echo x >> docs/feat/spec.md', 'cat > docs/feat/notes.md <<EOF\n# a > b\nEOF', "sed -i '' s/a/b/ docs/feat/design.md", 'echo x > docs/domain.md', 'cp /tmp/a.png docs/feat/', 'cp /tmp/* docs/feat/', 'cp /tmp/*.md docs/feat',
+    'ls 2>/dev/null', 'ls > /dev/null 2>&1', 'dotnet test 2>&1 | tail -20', `dotnet test > "${outside}/test.log" 2>&1`, 'ls > /tmp/forge-x.txt', `cp src/app.cs "${outside}/"`, 'mv /tmp/a /tmp/b', `cp -r src "${outside}/copy"`,
+    `cd "${outside}" && echo x > a.cs`, 'cat src/app.cs', "sed -n '1,9p' src/app.cs", 'grep -rn "a > b" src', 'git diff HEAD~1 -- src', 'git log --oneline | head -5', 'git apply --check x.diff', "awk '$1 > 2' src/app.cs",
+    'find . -name "*.cs"', 'git status && git diff', 'echo "cp a b > c"', 'echo x > "$TMPFILE"', 'git add src/app.cs', 'npm run build', 'node -e "1 > 0"',
+  ]) silent(hook(command), command);
+});
+
+test('BK-001: shell writes pass when the gates are approved, the feature is paused or quick, or no feature is active; a changed document locks again', () => {
+  const open = harness.armedRepo({ branch: 'feature/feat' });
+  const quick = harness.armedRepo({ branch: 'quick/x', feature: 'q', kind: 'quick' });
+  const run = (item, command) => harness.runHook('pre-shell', input(command, { cwd: item.top }), { env: item.env });
+  try {
+    open.approveAll();
+    silent(run(open, 'echo x > src/app.cs'), 'approved');
+    open.repo.write('docs/feat/spec.md', '# Spec\n\nchanged\n');
+    denied(run(open, 'echo x > src/app.cs'), WRITES + 'src/app.cs. Code is locked again. ', 'changed document');
+    store.setState(open.ctx, 'paused');
+    silent(run(open, 'echo x > src/app.cs'), 'paused');
+    silent(run(quick, 'echo x > src/app.cs'), 'quick');
+    silent(hook('echo x > src/app.cs', { cwd: plain.top }), 'not armed');
+  } finally {
+    open.cleanup();
+    quick.cleanup();
+  }
+});
+
+test('BK-019: a relative path from the cwd to a folder of forge is denied', () => {
+  const name = path.basename(world.personal);
+  const cwd = fs.mkdtempSync(path.join(path.dirname(world.personal), 'other-'));
+  try {
+    for (const command of [`echo x > ../${name}/config.json`, `cat ../${name}/config.json`, `cd .. && echo x > ${name}/config.json`]) {
+      const verdict = preShell.decide(h(command, { cwd }));
+      assert.deepStrictEqual([verdict.kind, verdict.text.startsWith(CONTROL)], ['deny', true], command);
+    }
+    assert.strictEqual(preShell.decide(h(`cat ../${name}-notes/a.txt`, { cwd })).kind, 'pass');
+    const above = path.dirname(harness.PLUGIN_ROOT);
+    assert.ok(preShell.decide(h(`cat ${path.basename(harness.PLUGIN_ROOT)}/rules/danger.json`, { cwd: above })).text.startsWith(PLUGIN));
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('git commit -n is denied like --no-verify, also in a nested shell; a message text is not read as a flag', () => {
+  for (const command of ['git commit -n -m x', 'git commit -nm x', 'git commit -anm x', 'git commit -m x -n', 'bash -c "git commit -n -m x"']) {
+    assert.strictEqual(preShell.decide(h(command)).kind, 'deny', command);
+  }
+  const clean = { scanStaged: () => ({ ok: true, hits: [], allowed: [], files: [], tooLarge: false }) };
+  const load = (name) => ({ secretscan: clean, gitrules: require('../scripts/lib/gitrules') }[name] || null);
+  for (const command of ['git commit -m "use echo -n here"', 'git commit -m "fix -n" -- src/app.cs', 'git commit -m "x" -- -n', 'git commit -m "a; git commit -n b"']) {
+    assert.deepStrictEqual(preShell.decide(h(command), load), { kind: 'pass', text: '' }, command);
+  }
+});
+
+test('forgectl note: only the quoted text of the plain form may name a folder of forge', () => {
+  for (const command of ['forgectl note "the ledger is in .git/forge/feat"', "forgectl note 'cat ~/.claude/forge/config.json'", 'forgectl note -- "see .git/forge/x"']) silent(hook(command), command);
+  for (const command of ['forgectl note "a" && cat .git/forge/x', 'forgectl note ".git/forge/x" > .git/forge/x', 'forgectl note "$(cat .git/forge/x)"', 'forgectl note "`cat .git/forge/x`"', 'forgectl note "a"; cat .git/forge/x',
+    'forgectl note "a" | tee .git/forge/x', 'forgectl note .git/forge/x', 'forgectl status ".git/forge/x"', 'forgectl note "a" ".git/forge/x"', 'forgectl note "a"\ncat .git/forge/x']) {
+    denied(hook(command), CONTROL, command);
   }
 });

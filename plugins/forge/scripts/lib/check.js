@@ -45,6 +45,18 @@ function recordChecks(ctx, list) {
     const name = ctx.feature.name;
     const docs = typeof c.docsPath === 'string' && c.docsPath !== '' ? c.docsPath : `docs/${name}`;
     const facts = TIERS.includes(c.tier) && DEPTHS.includes(c.depth) && c.base && (c.base.ref || c.base.sha) ? '' : ' --base <branch> --tier <S|M|L> --depth <standard|deep>';
+    if (c.damaged.code === 'moved' && c.damaged.empty) {
+      list.push(item('K02', 'block',
+        `this folder belongs to "${name}" of another git folder. Code stays locked. Another repository now: the user types /forge:pause. Moved or cloned: run forgectl propose adopt ${name}, then the user types /forge:approve adopt`,
+        '/forge:pause', { feature: name, why: c.damaged.why }));
+      return false;
+    }
+    if (c.damaged.code === 'moved') {
+      list.push(item('K02', 'block',
+        `the git folder of "${name}" changed after its arming. Code stays locked. Moved or cloned repository: run forgectl propose adopt ${name}${facts}. Then the user types: /forge:approve adopt`,
+        '/forge:approve adopt', { feature: name, why: c.damaged.why }));
+      return false;
+    }
     list.push(item('K02', 'block',
       `the record of "${name}" is damaged (${c.damaged.why}). Code stays locked. ${docs}/spec.md must exist and be committed. Then run: forgectl propose adopt ${name}${facts}. Then the user types: /forge:approve adopt`,
       '/forge:approve adopt', { feature: ctx.feature.name, why: c.damaged.why }));
@@ -81,6 +93,12 @@ function documentChecks(ctx, list) {
         list.push(item('K03', 'warn',
           `${doc} differs from the approved text of gate ${name}: change ${change.id || '(no id)'} is open. Next: ${next}`,
           change.fresh ? `forgectl propose ${name}` : 'forgectl change impact', { gate: name, path: doc, approvedDir: dir, change: change.id || null }));
+        continue;
+      }
+      if (state.isUpgrade(gate, hashes[name])) {
+        list.push(item('K03', 'warn',
+          `the rules in ${doc} need a new approval: forge was updated (it now checks the area name too), or a rule changed. Run: forgectl propose ${name}. Then the user types the line that it prints`,
+          `forgectl propose ${name}`, { gate: name, path: doc, approvedDir: dir, upgrade: true }));
         continue;
       }
       const locked = c.kind === 'program' ? '' : ' Code is locked.';

@@ -108,7 +108,8 @@ test('change impact: the list of documents, IDs, tasks, frozen tests, milestones
     'milestones affected: M2 (open)',
     'rebuild after the approvals: verify.md, test-guide.md#M2, http/m2.http',
     'approve again, in this order: forgectl propose spec, then forgectl propose plan',
-    'Each proposal shows only the delta. Stop after each one: the user types /forge:approve <gate> [<id>].',
+    'before forgectl propose plan: write the coverage row and the task of AC-002.3 in plan.md, commit it, run forgectl change impact again',
+    'Each proposal shows only the delta. Stop after each one: the user types the line that propose prints.',
   ]);
   w.edit('plan', '| AC-001.1..2 | e2e | |', '| AC-001.1..2 | integration | |');
   const again = w.run(['impact']).lines;

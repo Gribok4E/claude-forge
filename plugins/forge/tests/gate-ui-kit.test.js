@@ -23,7 +23,7 @@ test('gate-ui-kit: module contract and documents', (t) => {
   assert.strictEqual(docs[0].hash, w.hash('ui-kit'));
   assert.deepStrictEqual(docs[0].files, ['brief.md', 'formats.json', 'kit/components/button.css', 'kit/components/button.html', 'kit/kit.json'].map((file) => UI + file));
   assert.strictEqual(require('../scripts/lib/live').hashKey(w.repo.top, docs[0].key), docs[0].hash, 'the key hashes to the same value through the hasher');
-  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'committed', 'kit', 'fresh', 'map', 'pilot', 'look', 'findings', 'must', 'craft']);
+  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'committed', 'kit', 'fresh', 'map', 'pilot', 'look', 'review', 'findings', 'must', 'craft']);
 });
 
 test('gate-ui-kit: green', (t) => {
@@ -108,6 +108,7 @@ test('gate-ui-kit: mix without review', (t) => {
 test('gate-ui-kit: no look picked, uncommitted files, stale generated file, open call, craft, blocker', (t) => {
   const w = makeWorld(t);
   w.gen();
+  w.reviewed();
   w.commit();
   w.checked('kit');
   assert.deepStrictEqual(w.red(gate).map((item) => item.name), ['look']);

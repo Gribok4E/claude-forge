@@ -537,7 +537,7 @@ test('arm --item in a feature checkout of forgectl wt add: the program comes fro
   assert.strictEqual(line(checkedRun, 'program'), 'program     20261206-billing: this is the feature checkout of the roadmap item F-02 (slot 1). Start it with --item F-02; its tier is S or M.');
   assert.match(line(checkedRun, 'next'), / --item F-02$/);
   assert.strictEqual(line(run({ top: strayTop, root: repo.root }, ['check', '--shape', SHAPE_M, '--title', 'Invoices']), 'program'), null);
-  assert.strictEqual(run(slot, armArgs([], itemBase)).err, 'The gate product is not approved. Run forgectl propose product. Then the user types /forge:approve product.', 'the real program module finds the program');
+  assert.strictEqual(run(slot, armArgs([], itemBase)).err, 'The gate product is not approved. Run forgectl propose product. Then the user types the line that it prints.', 'the real program module finds the program');
   intake.deps.program = { checkStart: (ctx, id, sha, options) => { calls.push([options, ctx.feature, ctx.repo.top === fs.realpathSync(slotTop), id, sha]); return { ok: true, missing: [], msg: '' }; } };
   let result;
   try {
@@ -575,7 +575,7 @@ test('arm --item on a branch with no record (branch model host): the only progra
   repo.git(['switch', '-q', 'develop']);
   const head = repo.git(['rev-parse', 'HEAD']);
   const itemBase = { '--slug': '20261206-invoices', '--title': 'Invoices', '--tier': 'M', '--depth': 'standard', '--shape': SHAPE_M, '--item': 'F-02' };
-  assert.strictEqual(run(repo, armArgs([], itemBase)).err, 'The gate product is not approved. Run forgectl propose product. Then the user types /forge:approve product.', 'the real program module finds the program by name');
+  assert.strictEqual(run(repo, armArgs([], itemBase)).err, 'The gate product is not approved. Run forgectl propose product. Then the user types the line that it prints.', 'the real program module finds the program by name');
   const calls = [];
   const stub = (names) => ({
     programNames: () => names,

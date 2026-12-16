@@ -21,7 +21,7 @@ Depth standard and depth deep are the same in this phase: only the main thread c
    - a) exclude it: only unit tests run, integration tests become "not verified here";
    - b) use a local container instead;
    - c) accept this exact target for this feature.
-   Record the answer as a `D-` of kind `target`. Then run `forgectl targets confirm` (every open target is excluded) or `forgectl targets confirm --accept "<name>" --decision D-nnn`. Until then nothing runs repo code: no build, no test, no app start.
+   Record the answer as a `D-` of kind `target`. Then run `forgectl targets confirm` (every open target is excluded) or `forgectl targets confirm --accept "<name>" --decision D-nnn` (it asks for the record of the user: `forgectl guide asking`, "Recorded decision"). Until then nothing runs repo code: no build, no test, no app start.
 6. Round 1 asks only: goal and success measure, users, in and out of scope, priority, existing material, the area, and the word map (the user's word = the code name = the ticket word). Ask also where rules of this area live outside the repo (database objects, other repos, config data). Each one: `forgectl intake set --source-add external:<name>`.
    Existing repo: look for tests yourself (test folders, test files, a test command in the build files). `forgectl facts` does not list them. Only when you find none: ask once here whether forge adds one.
    Size M and L: ask once what the product is: a service, a CLI or a library. Then run `forgectl intake set --product-kind <service|cli|library>`. Without this value forge treats the product as a service.

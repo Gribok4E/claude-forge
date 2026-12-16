@@ -49,7 +49,7 @@ Do the steps in order. Nothing touches code after the last final verify.
 <!-- forge:if depth=deep -->
    Deep: `forgectl deep start final-verify` walks the guide.
 <!-- forge:end -->
-8. Run `forgectl clean`. Kept or unknown items: ask the user once with the list, then `forgectl clean --drop <ids>` or `forgectl clean --keep <id> --reason "<text>"`. Images: show the sizes, ask, and run `forgectl clean --images` only after a yes. When it prints git commands for a terminal outside Claude Code: show them to the user and wait. Then run `forgectl clean --check`. The user wants to keep a branch: `forgectl clean --keep <id> --reason "<text>"`. Branches that nobody keeps: `forgectl clean` removes them after the prune.
+8. Run `forgectl clean`. Kept or unknown items: ask the user once with the list, then `forgectl clean --drop <ids>` or `forgectl clean --keep <id> --reason "<text>"`. Images: show the sizes, ask, and run `forgectl clean --images` only after a yes. When it prints git commands for a terminal outside Claude Code, ask the user to choose: run the commands now, or keep the records and branches for later with the printed `forgectl clean --keep prune,<ids> --reason "<text>"`. Never choose for the user. Then run `forgectl clean --check`. The finish report lists what was kept and the commands to remove it later. Branches that nobody keeps: `forgectl clean` removes them after the prune.
 <!-- forge:if tier=M,L -->
 9. Run `forgectl retro --scope finish`. Show the candidates. They never block.
 <!-- forge:end -->
@@ -70,7 +70,8 @@ What the gate checks before it shows the proposal:
 | `rework` | `forgectl rework` ran for `finish` and no commit came after it |
 | `done` | an item of `forgectl done` is open, other than the approval of `finish` |
 | `evidence` | the green final verify is for another approved plan or baseline: run `forgectl verify --final` again |
-| `review` | `forgectl review-check round` does not say `READY` |
+| `review` | `forgectl review-check round` does not say `READY`. Tiers M and L at standard depth: also when no run of `forge:reviewer` is recorded for the round |
+| `reviewer` | never: a warning at depth deep when no run of `forge:reviewer` is recorded for the round. Tell the user |
 | `findings` | a finding has no end, or a practice row is missing |
 | `fix` | a fix is open and a fixed finding does not name the check that missed it |
 | `clean` | `forgectl clean --check` is not green |

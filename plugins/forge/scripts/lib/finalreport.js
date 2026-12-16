@@ -146,6 +146,13 @@ function cleanState(ctx) {
   }
 }
 
+/** What the user keeps for later, see kept() in cleaner.js. */
+function keptState(ctx) {
+  const none = { items: [], commands: [], losing: [], other: 0 };
+  const cleaner = lib(ctx, 'cleaner');
+  return cleaner && typeof cleaner.kept === 'function' ? quiet(() => cleaner.kept(ctx), none) : none;
+}
+
 function forkOf(ctx) {
   const base = ctx.feature.control.base || {};
   for (const ref of [base.ref, base.sha]) {
@@ -225,6 +232,7 @@ function facts(ctx) {
     evidence: quiet(() => finalEvidence(ctx), 'none'),
     round: quiet(() => findings.roundState(ctx, { scope: fix ? 'fix' : 'branch' }), null),
     clean: cleanState(ctx),
+    kept: keptState(ctx),
     done: quiet(() => doneOpen(ctx), null),
     base: base ? Object.assign({ current: base.data.tree === undefined || base.data.tree === tree }, base.data) : null,
     attack: attack ? { current: attack.data.tree === undefined || attack.data.tree === tree, ok: attack.data.ok !== false, run: quiet(() => lib(ctx, 'attack').runText(ctx, attack), '') } : null,
@@ -285,7 +293,7 @@ function reviewerText(ctx, f) {
   const started = quiet(() => store.events(ctx, { type: 'review.started' }), []).find((event) => event.data && event.data.scope === scope);
   if (!started) return null;
   const runs = quiet(() => store.events(ctx, { type: 'agent.stopped' }), [])
-    .filter((event) => event.seq > started.seq && event.data && (event.data.role === 'reviewer' || event.data.role === 'forge:reviewer')).length;
+    .filter((event) => event.seq > started.seq && event.data && event.data.blocked !== true && (event.data.role === 'reviewer' || event.data.role === 'forge:reviewer')).length;
   return runs > 0 ? `Reviewed by: forge:reviewer (${plural(runs, 'run')})` : 'Reviewed by: no reviewer run is recorded';
 }
 
@@ -296,7 +304,36 @@ function attackText(f) {
   return (f.attack.current ? 'passed for this tree' : 'passed for an older tree') + run;
 }
 
+function keptNames(f, reasons) {
+  return f.kept.items.map((item) => `${item.kind} ${oneLine(item.ref, 100)}${reasons ? ` (${oneLine(item.reason, 60)})` : ''}`).join(', ');
+}
+
+function cleanupHead(f) {
+  return cleanupState(f) + (f.kept.items.length > 0 ? `; ${f.kept.items.length} kept by the user` : '');
+}
+
+/** The cleanup line of verify.md: the state, what the user keeps and the commands that remove it later. */
 function cleanupText(f) {
+  if (f.kept.items.length === 0) return cleanupState(f);
+  const code = (steps) => steps.map((step) => '`' + step + '`').join(', ');
+  const out = [`${cleanupHead(f)} (${keptNames(f, false)})`];
+  if (f.kept.commands.length > 0) out.push(`Remove later, in a terminal outside Claude Code: ${code(f.kept.commands)}`);
+  if (f.kept.losing.length > 0) out.push(`Deletes work that is not merged: ${code(f.kept.losing)}`);
+  if (f.kept.other > 0) out.push('The other items: `forgectl clean --drop <ids>`');
+  return out.join('. ');
+}
+
+/** The same for the summary of the gate, one step for each line. */
+function keptLines(f) {
+  if (f.kept.items.length === 0) return [];
+  const out = ['  kept: ' + keptNames(f, true)];
+  if (f.kept.commands.length > 0) out.push('  remove later, in a terminal outside Claude Code, in the repository folder:', ...f.kept.commands.map((step) => '    ' + step));
+  if (f.kept.losing.length > 0) out.push('  these delete work that is not merged or not committed:', ...f.kept.losing.map((step) => '    ' + step));
+  if (f.kept.other > 0) out.push('  the other items: forgectl clean --drop <ids>');
+  return out;
+}
+
+function cleanupState(f) {
   if (f.clean.error) return `not checked (${f.clean.error})`;
   if (f.clean.ok) return 'clean';
   const first = f.clean.leftovers[0];
@@ -355,7 +392,7 @@ function summary(ctx) {
   what.push(`Requirements: ${requirementsText(f)}`);
   const extra = [
     `Final verify: ${verifyText(f)}`, `Review: ${reviewText(f)}`, reviewerText(ctx, f), `Attack: ${attackText(f)}`,
-    `Cleanup: ${cleanupText(f)}`, `Base: ${baseText(f)}`, `Size: ${sizeText(f)}`,
+    `Cleanup: ${cleanupHead(f)}`, ...keptLines(f), `Base: ${baseText(f)}`, `Size: ${sizeText(f)}`,
   ].filter(Boolean);
   if (f.done && f.done.length > 0) extra.push(`Open items: ${f.done.slice(0, 5).map((item) => item.id).join(', ')}. Run forgectl done`);
   const sources = quiet(() => require('./gateparts').sourcesNotChecked(ctx), []);

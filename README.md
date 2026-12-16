@@ -30,7 +30,7 @@ HTTPS needs a stored credential. SSH needs a key in the agent.
 Install a tag, with the full URL (not `owner/repo`):
 
 ```
-claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.1.0
+claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.2.0
 claude plugin install forge@forge
 ```
 
@@ -93,7 +93,8 @@ You type every command. Claude cannot start one.
 | Command | What it does |
 |---|---|
 | `/forge:start <idea>` | Starts a feature. With no text it resumes the feature of the branch. |
-| `/forge:approve <gate> [<id>]` | Approves the gate that was proposed. Type the exact line that propose printed, with its id. `/forge:approve adopt` adopts a feature from a clone. |
+| `/forge:approve <gate> <id>` | Approves the gate that was proposed. Type the exact line that propose printed. The id is required. `/forge:approve adopt` adopts a feature from a clone. |
+| `/forge:approve D-nnn <id>` | Records your decision. Forge asks for it when a decision lets a check pass. Type the exact line that forge printed. |
 | `/forge:change <text>` | Changes an approved document. The gate closes until you approve again. |
 | `/forge:pause` | Switches the gate off for the feature of this branch. `/forge:start` resumes it. |
 | `/forge:status` | Prints the phase, the open gate and the next step. |
@@ -130,7 +131,7 @@ claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge
 claude plugin install forge@forge
 ```
 
-Then open a new session. Your lessons and the features in work are not touched.
+Then open a new session. Your lessons and the features in work are not touched. A new version can ask for one new approval: [Changes](#changes) says when.
 `claude plugin update forge@forge` alone does nothing on a pinned install.
 
 ## Uninstall
@@ -171,7 +172,7 @@ Nothing is sent anywhere.
 
 ## Limits
 
-1. The gate prevents mistakes. It is not a security boundary. The shell guard is best effort.
+1. The gate prevents mistakes. It is not a security boundary. The shell guard is best effort: it reads the common write forms (`>`, `>>`, `tee`, `sed -i`, `cp`, `mv`, `git apply`), not what a program such as `node -e` writes.
 2. One repository per feature. Edits in a second repository or a submodule are not gated.
 3. Forge never pushes and opens no pull request. It prints the command and the text.
 4. Where Node cannot start, every Edit, Write and shell call is blocked in every project until Node is fixed or forge is disabled.
@@ -203,6 +204,41 @@ Run `forgectl doctor --report` and paste the output. Home paths, names, e-mail a
 - The rules for a change of forge itself are in `CLAUDE.md`.
 
 ## Changes
+
+### 1.2.0
+
+Read this before you update with a feature in work:
+
+- The gate `spec` closes once when the feature touches domain rules, because the hash of a rule also holds its area name now. `forgectl status` says so. Claude runs `forgectl propose spec`, then you type the line that it prints.
+- A feature at the gate `ui-kit` or `ui-flows` needs one recorded UI review. A review round of size M or L needs a recorded run of `forge:reviewer`. At depth deep forge only warns.
+- An accepted risk, a destructive data change or an accepted size can ask once for the record of your decision.
+
+What you notice:
+
+- The id in `/forge:approve <gate> <id>` is required. Without it forge refuses and prints the full line. Only `/forge:approve adopt` works without an id.
+- A decision that lets a check pass counts only after you record it. Forge prints `/forge:approve D-nnn <id>`. Type that line, then Claude runs the command again. This covers `task red` and `task hold` with `--unchanged`, `task retry`, `task reopen-test --decision`, `review-check` with `--accepted`, `--deferred` and `--more`, `targets confirm --accept`, `risk D-nnn`, a destructive data change and `size-accepted`. The gate `finish` lists every ID that passed with `--unchanged`.
+- While code is locked, the shell of the main session may not write a code file with `>`, `>>`, a heredoc, `tee`, `sed -i`, `cp`, `mv` or `git apply`. Documents of the feature and files outside the repo stay allowed: send a log there. `git commit -n` is refused like `--no-verify`.
+- Forge remembers the git folder of an armed feature. After you move, rename or copy the repository, code is locked until you adopt the feature again: `forgectl propose adopt <feature>`, then `/forge:approve adopt`. Git worktrees keep working. When another repository sits in the folder now, type `/forge:pause`.
+- One repository under two paths with one personal folder (for example a dev container that mounts `~/.claude`) counts as moved. Use another `FORGE_HOME` in the container.
+- An adoption does not take over the approvals of a milestone or of `finish` without fresh final evidence on this machine.
+- A change that adds an AC, AB, S or FL with no coverage row in the approved plan also needs a new approval of the gate `plan`. `forgectl change impact` names the missing rows. A change that adds no ID gets no extra gate.
+- A finding that is reported again after its fix is opened again under the same ID.
+- `forgectl clean --keep prune,<ids>` keeps the worktree records and branches that the sandbox blocks. The finish report lists them and the commands that remove them later.
+- `/forge:lessons accept <n>` refuses a candidate that you did not see in `/forge:lessons`.
+- Size M and L: a scope decision may name a task card of `plan.md` as its carrier. A card that was withdrawn while its task is open gets a refusal with the way back.
+- Size S with UI mode S: `propose spec` refuses while the folder `docs/<feature>/ui/` is missing.
+
+Changes of the code:
+
+- `hooks/hooks.json` did not change.
+- `scripts/lib/decisions.js` (new), `scripts/typed/approve.js`, `taskloop`, `findings`, `targets`, `rules`, `designdoc`, `plandoc`, `tiercheck`: the sealed event `decision.recorded` and the checks that ask for it.
+- `scripts/lib/pins.js` (new), `hook-entry`, `registry`, `armed`, `ctx`, `store`, `scripts/typed/pause.js`: the pin of the git folder, in the protected part of the personal folder.
+- `scripts/lib/shellwrites.js` (new), `scripts/hooks/pre-shell.js`, `scripts/hooks/pre-write.js`, `scripts/lib/shellguard.js`, `rules/danger.json`: the shell write check and the rule `git-commit-n`. A relative path to a folder of forge is read from the folder of the shell. The quoted text of `forgectl note` may name such a folder.
+- `scripts/lib/specdoc.js`, `state`, `check`, `gate`, `card`: the new hash of a domain rule and the texts of the update.
+- `scripts/lib/changeimpact.js`, `control`, `events`, `scripts/commands/change.js`, `propose.js`: new IDs without a coverage row hold the gate `plan`. `scripts/lib/tracelib.js`: the carrier rule T21.
+- `scripts/lib/adopt.js`, `scripts/gates/adopt.js`, `spec.js`, `ui-kit.js`, `ui-flows.js`, `finish.js`: the new refusals.
+- `scripts/lib/findings.js`, `reviewpack`, `ui-packet`, `cleaner`, `finalreport`, `lesson-write`, `lessons-typed`: reopened findings, the recorded reviewer, kept items, the list of shown lessons.
+- `scripts/lib/treeid.js`: an edit of the same size in the second of the last `git add` was not seen, so old evidence could count as fresh. `scripts/lib/baseline-worker.js`: the event is written before the job ends.
 
 ### 1.1.0
 

@@ -9,10 +9,11 @@ const LESSON_ID = /^([LTF]-[0-9a-f]{6}([0-9a-f]{2})?|S-\d{2})$/;
 const COMPACT_AFTER = 3;
 const TEXT = {
   accept: 'lessons: name each number, for example /forge:lessons accept 14 16. You approve each lesson.',
-  add: 'lessons: "add" is not typed here. Tell Claude the lesson in chat; Claude queues it with forgectl lessons queue --kind lesson --text "<text>"; then type /forge:lessons accept <n>.',
+  add: 'lessons: "add" is not typed here. Tell Claude the lesson in chat; Claude queues it with forgectl lessons queue --kind lesson --text "<text>"; then type /forge:lessons to read it and /forge:lessons accept <n> to save it.',
   busy: 'lessons: another session is writing the lessons. Try again.',
   ids: 'lessons: name each lesson ID, for example /forge:lessons retire L-3fa2c1',
   level: 'lessons: usage: /forge:lessons level <id> warn|block',
+  notRecorded: 'lessons: forge could not record this list, so accept will refuse. Check that the folder "approved" of your forge folder can be written: /forge:doctor',
   foot: 'Type: /forge:lessons accept <n> ...     /forge:lessons drop <n>     /forge:lessons metrics',
 };
 
@@ -63,7 +64,10 @@ function factLines(ctx, all) {
   return [`forge facts: ${facts.length} in this repo`].concat(facts.map((fact) => `  ${fact.id} ${fact.text}${held(fact) ? '  (in CLAUDE.md)' : ''}`));
 }
 
-/** The lines of "lessons list". options = { all, facts }. Records the shown pending candidates (markShown). Never throws for a damaged personal folder. */
+/**
+ * The lines of "lessons list". options = { all, facts, typed }. Never throws for a damaged personal folder.
+ * @remarks Only typed: true records the shown candidates (markShown): the user typed the list. The list of forgectl is run by Claude and records nothing.
+ */
 function listLines(ctx, options) {
   const opts = options || {};
   const all = lessons.readAll(ctx);
@@ -83,10 +87,11 @@ function listLines(ctx, options) {
   }
   if (all.pending.length > 0) {
     lines.push(TEXT.foot);
+    if (opts.typed !== true) return lines;
     try {
       write.markShown(ctx, all.pending);
     } catch (err) {
-      return lines;
+      lines.push(TEXT.notRecorded);
     }
   }
   return lines;
@@ -152,7 +157,7 @@ function exportOne(ctx, words) {
 }
 
 const HANDLERS = {
-  list: (ctx, words) => (words.length === 0 ? result(0, listLines(ctx)) : result(2, ['lessons: "list" takes no word'])),
+  list: (ctx, words) => (words.length === 0 ? result(0, listLines(ctx, { typed: true })) : result(2, ['lessons: "list" takes no word'])),
   accept, drop, retire, level, promote,
   export: exportOne,
   metrics: (ctx) => result(0, metricsLines(ctx)),

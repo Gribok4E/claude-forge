@@ -298,13 +298,17 @@ function recordOne(ctx, item, source, lines, done, judge) {
     done.known += 1;
     return;
   }
-  if (result.duplicateOf) {
-    lines.push(`finding ${item.n}: same as ${result.duplicateOf} (closed: ${result.end}). Not reopened.`);
+  if (result.duplicateOf && !result.reopened) {
+    lines.push(`finding ${item.n}: same as ${result.duplicateOf} (closed: ${result.end}). Not reopened${result.stale ? `: ${result.stale}` : ''}.`);
     done.count += 1;
     return;
   }
   done.count += 1;
-  done.added.push({ id: result.id, finding: item.finding });
+  if (result.reopened) {
+    lines.push(`finding ${item.n}: same as ${result.id} (closed: ${result.end}). Reopened: the fix did not hold.`);
+    done.reopened += 1;
+  }
+  done.added.push({ id: result.id, finding: result.reopened ? findings.list(ctx).find((f) => f.id === result.id) : item.finding });
   inlineVerdict(ctx, result.id, item.finding, lines);
 }
 
@@ -368,7 +372,7 @@ function add(ctx, argv) {
   const deep = isDeep(data, source);
   const { kept, dropped } = deep ? { kept: numbered(ctx, data, source), dropped: [] } : limit(ctx, numbered(ctx, data, source));
   const lines = [];
-  const done = { count: 0, rejected: 0, known: 0, added: [] };
+  const done = { count: 0, rejected: 0, known: 0, reopened: 0, added: [] };
   const judge = mayJudge(data, source);
   for (const item of kept) recordOne(ctx, item, source, lines, done, judge);
   lines.push(...droppedLines(dropped));
@@ -380,7 +384,7 @@ function add(ctx, argv) {
     findings.report(ctx, { lens, count: done.count, rejected: done.rejected + faults.length, practices: rows });
     lines.push(...faults);
   }
-  lines.push(`recorded ${done.added.length} new findings, rejected ${done.rejected}${faults.length > 0 ? `, ${faults.length} practice rows to repair` : ''} (source ${source})`);
+  lines.push(`recorded ${done.added.length - done.reopened} new findings,${done.reopened > 0 ? ` ${done.reopened} reopened,` : ''} rejected ${done.rejected}${faults.length > 0 ? `, ${faults.length} practice rows to repair` : ''} (source ${source})`);
   lines.push(...done.added.slice(0, 12).map((item) => row(item.id, item.finding)));
   if (done.rejected + faults.length > 0) lines.push('rejected items: send them back to the same reviewer once. Do not repair them yourself.');
   const pass = source === 'attack' ? attackPass(ctx, kept, done) : null;
@@ -566,6 +570,9 @@ function round(ctx, argv) {
   if (state.decision === 'NONE') {
     if (state.round === 0) throw refusal(1, NO_ROUND);
     const lens = state.lensesMissing[0];
+    if (lens === undefined) {
+      throw refusal(1, `review-check: round ${state.round} has no recorded run of forge:reviewer. Start the reviewers with the briefs of the round, write their answers to the printed paths and add them again.`);
+    }
     if ((state.lensesRejected || []).includes(lens)) {
       throw refusal(1, `review-check: round ${state.round} is open, lens ${lens} had rejected items. Send them back to the reviewer, then add the repaired answer.`);
     }
@@ -596,7 +603,7 @@ function list(ctx, argv) {
   ctx.out.line(`findings: ${all.length}${opts.open ? ' open' : ''}${opts.round !== undefined ? ` of round ${opts.round}` : ''}`);
   for (const f of all.slice(0, LIST_MAX)) {
     const state = f.end ? (f.open ? `${f.end}, test not green yet` : f.end) : f.verdict ? `open, ${f.verdict}` : 'open';
-    ctx.out.line(`${row(f.id, f)} [${f.source}, round ${f.round}, ${state}]`);
+    ctx.out.line(`${row(f.id, f)} [${f.source}, round ${f.round}, ${state}${f.reopened > 0 ? `, reopened ${f.reopened} time${f.reopened === 1 ? '' : 's'}` : ''}]`);
   }
   if (all.length > LIST_MAX) ctx.out.line(`  ... ${all.length - LIST_MAX} more: narrow with --open or --round N`);
   return 0;

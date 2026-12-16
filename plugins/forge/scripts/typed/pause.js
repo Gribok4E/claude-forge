@@ -17,6 +17,11 @@ function run(ctx) {
     return refusal('T02', `no forge feature on this branch (${branch}). Start one with /forge:start, or adopt with /forge:approve adopt.`);
   }
   const control = ctx.feature.control;
+  const moved = ctx.lookup && ctx.lookup.moved;
+  if (moved && moved.empty) {
+    require('../lib/pins').release(ctx.personal, ctx.repo);
+    return { ok: true, head: ` this folder. It no longer belongs to the feature ${ctx.feature.name}, whose own git folder stays gated. The gate is off here.`, lines: [] };
+  }
   if (control.damaged) {
     const name = ctx.feature.name;
     return refusal('T14', `the forge record of feature ${name} is damaged. Nothing changed. Claude runs: forgectl propose adopt ${name}, then you type /forge:approve adopt.`);

@@ -106,7 +106,7 @@ test('changeimpact: an AC change marks its task and milestone stale and names th
   const result = changeimpact.assess(w.ctx);
   assert.deepStrictEqual(result.impact, {
     docs: ['spec.md'], gates: ['spec'], changed: ['AC-002.1'], added: [], removed: [], editorial: 0, cards: [],
-    tasks: [{ id: 'T-003', state: 'green', stale: true }], uncovered: [], contract: false, frozenTests: [TEST_FILE], milestones: ['M2'],
+    tasks: [{ id: 'T-003', state: 'green', stale: true }], uncovered: [], unplanned: [], contract: false, frozenTests: [TEST_FILE], milestones: ['M2'],
     rebuild: ['verify.md', 'test-guide.md#M2', 'http/m2.http'],
   });
   assert.deepStrictEqual(result.staled, { tasks: ['T-003'], milestones: [2], final: false });

@@ -35,9 +35,9 @@ test('every type has the form noun.verb and the four fields', () => {
   assert.ok(!events.isValidType('gate.approved.twice'));
 });
 
-test('the typed-only types are exactly the four that loosen', () => {
+test('the typed-only types are exactly the five that loosen', () => {
   const typed = Object.keys(events.EVENTS).filter((type) => events.isTypedOnly(type)).sort();
-  assert.deepStrictEqual(typed, ['feature.adopted', 'feature.paused', 'feature.retiered', 'gate.approved']);
+  assert.deepStrictEqual(typed, ['decision.recorded', 'feature.adopted', 'feature.paused', 'feature.retiered', 'gate.approved']);
   assert.strictEqual(events.isTypedOnly('wave.started'), false);
 });
 
@@ -60,12 +60,12 @@ test('area 01 uses no reserved noun; every noun without a type of area 01 is res
 
 const CATALOGUE = {
   '01': 'feature.armed feature.adopted feature.paused feature.resumed feature.reopened feature.rebranched session.bound note.added cmd.run ledger.repaired forge.updated check.mismatch',
-  '02': 'feature.retiered gate.proposed gate.approved gate.denied typed.refused guard.asked guard.denied secret.found changed.reported agent.started agent.stopped checker.rows hook.failed',
+  '02': 'feature.retiered gate.proposed gate.approved decision.recorded gate.denied typed.refused guard.asked guard.denied secret.found changed.reported agent.started agent.stopped checker.rows hook.failed',
   '03': 'feature.updated feature.raised playback.confirmed cites.checked trace.run',
   '04': 'change.requested change.assessed change.closed change.reverted env.checked baseline.started baseline.recorded quick.checked evidence.staled',
   '05': 'task.started task.red task.green task.committed task.retried acceptance.held test.reopened verify.recorded rework.started notverified.added done.checked',
   '06': 'wave.planned wave.started wave.picked wave.merged wave.aborted wave.authors-planned wt.synced wt.ready wt.rejected wt.added bg.started bg.ended deep.started deep.done',
-  '07': 'review.started review.reported review.extended review.checked finding.added finding.judged finding.closed base.checked clean.ran pr.printed fix.opened fix.closed',
+  '07': 'review.started review.reported review.extended review.checked finding.added finding.judged finding.closed finding.reopened base.checked clean.ran pr.printed fix.opened fix.closed',
   '08': 'incident.recorded lesson.loaded lesson.queued lesson.recurred lesson.checked lesson.saved retro.done',
   '09a': 'coldstart.run stacklint.run signals.linted signals.observed signals.drilled signals.traced',
   '09b': 'diffcheck.run coverage.run sabotage.run canary.run weakened.explained personal.set rules.linted rules.exported rules.routes-checked attack.passed',
@@ -74,7 +74,7 @@ const CATALOGUE = {
   '12': 'brief.written companions.recorded',
 };
 const FOLDED = 'feature.armed feature.adopted feature.updated feature.raised feature.retiered feature.paused feature.resumed feature.reopened feature.rebranched session.bound note.added pr.printed '
-  + 'playback.confirmed change.requested change.closed gate.proposed gate.approved gate.denied agent.started task.started task.red task.green task.committed task.retried test.reopened verify.recorded rework.started evidence.staled incident.recorded';
+  + 'playback.confirmed change.requested change.assessed change.closed gate.proposed gate.approved gate.denied agent.started task.started task.red task.green task.committed task.retried test.reopened verify.recorded rework.started evidence.staled incident.recorded';
 
 test('the list is the event catalogue of the contracts: every type with its owner', () => {
   const want = {};
@@ -84,7 +84,7 @@ test('the list is the event catalogue of the contracts: every type with its owne
   const have = {};
   for (const type of Object.keys(events.EVENTS)) have[type] = events.EVENTS[type].owner;
   assert.deepStrictEqual(have, want);
-  assert.strictEqual(Object.keys(have).length, 121);
+  assert.strictEqual(Object.keys(have).length, 123);
 });
 
 test('the folded types are the ones the fold of control.js handles', () => {

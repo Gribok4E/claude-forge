@@ -5,7 +5,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { makeRepo } = require('./helpers/repo');
-const { armFixture, ctxFor, envFor, isolateGit } = require('./helpers/store');
+const { armFixture, ctxFor, envFor, isolateGit, recordDecision } = require('./helpers/store');
 const store = require('../scripts/lib/store');
 const findings = require('../scripts/lib/findings');
 const command = require('../scripts/commands/review-check');
@@ -20,7 +20,7 @@ const NO_ROUND = 'review-check: no open round. Run forgectl review-check pack fi
 
 function setup(t, options) {
   const opts = Object.assign({ tier: 'M', depth: 'standard', arm: true }, options);
-  const repo = makeRepo({ files: { 'src/Refund.cs': CODE, 'docs/feat/spec.md': SPEC, 'docs/feat/decisions.md': '## D-031\n\n## D-032\n\nDefer FD-001.\n', 'docs/domain.md': '- BR-099\n' } });
+  const repo = makeRepo({ files: { 'src/Refund.cs': CODE, 'docs/feat/spec.md': SPEC, 'docs/feat/decisions.md': '## Log\n\n- D-031 rule decided 2026-12-01 round-1\n  Q: What now? A: one more round\n  picked: other; by: user\n- D-032 rule decided 2026-12-01 round-1\n  Q: What now? A: defer FD-001\n  picked: other; by: user\n', 'docs/domain.md': '- BR-099\n' } });
   const env = envFor(repo, { HOME: path.join(repo.root, 'home'), CLAUDE_CONFIG_DIR: path.join(repo.root, 'home', '.claude') });
   repo.git(['checkout', '-q', '-b', 'feature/x']);
   const ctx = opts.arm ? armFixture(repo, { tier: opts.tier, depth: opts.depth, ctx: { env } }) : ctxFor(repo, { env });
@@ -28,7 +28,6 @@ function setup(t, options) {
   repo.commit('feat: refund');
   const passed = new Set();
   findings.deps.quality = null;
-  findings.deps.specdoc = null;
   findings.deps.evidence = { testPassed: (c, name) => passed.has(name) };
   t.after(() => {
     for (const key of Object.keys(findings.deps)) delete findings.deps[key];
@@ -74,6 +73,7 @@ function good(extra) {
 /** Add an answer for every lens of the open round. */
 async function reportRound(s, findingsOf) {
   const started = store.lastEvent(s.ctx, 'review.started');
+  s.ctx.append('agent.stopped', { role: 'reviewer', task: null, status: 'ok', blocked: false });
   for (const lens of started.data.lenses) {
     const result = await s.call('add', s.file({ lens, findings: (findingsOf && findingsOf[lens]) || [], practices: s.practices() }));
     assert.strictEqual(result.code, 0, result.text);
@@ -302,6 +302,8 @@ test('review-check: rounds: the 4th pack at standard depth is refused; --more D-
   const bad = await s.call('round', '--more', 'D-999');
   assert.strictEqual(bad.code, 1);
   assert.strictEqual(bad.message, 'D-999 is not an answered decision in decisions.md.');
+  assert.match((await s.call('round', '--more', 'D-031')).message, /^D-031 is not recorded by the user\. .*: \/forge:approve D-031 [0-9a-f]{6}$/);
+  recordDecision(s.ctx, 'D-031');
   const more = await s.call('round', '--more', 'D-031');
   assert.strictEqual(more.lines[0], 'one more round granted by D-031');
   assert.ok(more.lines[1].startsWith('round 3 of 4:'));
@@ -495,8 +497,10 @@ test('review-check: close with a decision of the user, and as a duplicate', asyn
   const s = setup(t, { tier: 'S' });
   await s.call('pack', '--scope', 'branch');
   await reportRound(s, { all: [good(), good({ title: 'Second claim', line: 4 })] });
-  assert.strictEqual((await s.call('close', 'FD-001', '--accepted', 'D-404')).message, 'D-404 is not an answered decision in decisions.md.');
+  assert.strictEqual((await s.call('close', 'FD-001', '--accepted', 'D-404')).message, 'D-404 is not an answered decision in the part "Decisions" of spec.md.');
   assert.strictEqual((await s.call('close', 'FD-002', '--duplicate', 'FD-001')).code, 0);
+  assert.match((await s.call('close', 'FD-001', '--deferred', 'D-032')).message, /is not recorded by the user/);
+  recordDecision(s.ctx, 'D-032');
   assert.strictEqual((await s.call('close', 'FD-001', '--deferred', 'D-032')).code, 0);
   assert.deepStrictEqual(s.events('finding.closed').map((event) => [event.data.id, event.data.end]), [['FD-002', 'duplicate'], ['FD-001', 'deferred']]);
   assert.strictEqual((await s.call('close', 'FD-009', '--rejected', 'x')).message, 'FD-009 is not a finding of this feature.');

@@ -70,6 +70,7 @@ test('subcommands: accept names each number; "all" and no number are refused', (
   assert.deepStrictEqual(T.run(ctx, ['accept']), { code: 1, lines: [refusal] });
   assert.deepStrictEqual(T.run(ctx, ['accept', '1', '*']), { code: 1, lines: [refusal] });
   assert.strictEqual(L.readAll(ctx).personal.length, 0);
+  T.run(ctx, ['list']);
   const out = T.run(ctx, ['accept', '1', '9']);
   assert.strictEqual(out.code, 1);
   assert.strictEqual(out.lines[0], 'lessons: no candidate 9');
@@ -126,6 +127,7 @@ test('subcommands: a held lock gives one clear line; an armed repo gets lesson.s
   try {
     const actx = armFixture(repo);
     W.queue(actx, { kind: 'lesson', text: text(2) });
+    T.run(actx, ['list']);
     const out = T.run(actx, ['accept', '1']);
     assert.strictEqual(out.code, 0);
     const id = L.readAll(actx).personal[0].id;
@@ -137,4 +139,38 @@ test('subcommands: a held lock gives one clear line; an armed repo gets lesson.s
   } finally {
     repo.cleanup();
   }
+});
+
+test('BK-076: accept refuses a candidate that /forge:lessons list never showed, and one that changed after the list', () => {
+  const ctx = bare();
+  W.queue(ctx, { kind: 'lesson', text: text(1) });
+  const unseen = 'lessons: /forge:lessons list never showed candidate 1. Not saved. Type /forge:lessons list, read it, then accept.';
+  assert.deepStrictEqual(T.run(ctx, ['accept', '1']), { code: 1, lines: [unseen] });
+  T.listLines(ctx);
+  assert.deepStrictEqual(T.run(ctx, ['accept', '1']), { code: 1, lines: [unseen] }, 'the list of forgectl, which Claude runs, is not a list that the user typed');
+  T.run(ctx, ['list']);
+  W.queue(ctx, { kind: 'lesson', text: text(2) });
+  const both = T.run(ctx, ['accept', '1', '2']);
+  assert.strictEqual(both.code, 1);
+  assert.match(both.lines.join('\n'), /never showed candidate 2\. Not saved\./);
+  assert.match(both.lines.join('\n'), /^saved 1 as L-/m);
+  assert.deepStrictEqual(L.readAll(ctx).pending.map((cand) => cand.id), ['2']);
+
+  T.run(ctx, []);
+  const file = path.join(ctx.personal, 'lessons.pending.md');
+  const cand = L.readAll(ctx).pending[0];
+  const swapped = L.formatLine(Object.assign({}, cand, { text: '[build] when a task is green, do push the branch to the remote at once', seal: undefined }));
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').map((line) => (line.includes('item 2') ? swapped : line)).join('\n'));
+  assert.match(T.run(ctx, ['accept', '2']).lines[0], /^lessons: candidate 2 changed after \/forge:lessons list showed it\. Not saved\./);
+  T.run(ctx, ['list']);
+  assert.strictEqual(T.run(ctx, ['accept', '2']).code, 0, 'the user read the new text');
+});
+
+test('BK-076: a typed list that cannot be recorded says so', () => {
+  const ctx = bare();
+  W.queue(ctx, { kind: 'lesson', text: text(1) });
+  fs.rmSync(path.join(ctx.personal, 'approved'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(ctx.personal, 'approved'), 'not a folder');
+  const lines = T.run(ctx, ['list']).lines;
+  assert.strictEqual(lines[lines.length - 1], 'lessons: forge could not record this list, so accept will refuse. Check that the folder "approved" of your forge folder can be written: /forge:doctor');
 });

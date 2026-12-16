@@ -2,6 +2,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const decisions = require('./decisions');
 const gitlib = require('./git');
 const { withLockSync } = require('./lock');
 const store = require('./store');
@@ -18,7 +19,7 @@ const PLACE = /[^\s:]+:\d+/;
 const CUT = { title: 100, evidence: 600, failing: 300, note: 300 };
 const MAX_DOC_DEPTH = 3;
 
-/** Test seam: a module set here is used in place of scripts/lib/<name>.js (quality, evidence, specdoc, verdict). */
+/** Test seam: a module set here is used in place of scripts/lib/<name>.js (quality, evidence, verdict). */
 const deps = {};
 
 function fail(code, message, extra) {
@@ -215,19 +216,20 @@ function currentRound(ctx) {
 
 function fold(ctx) {
   const byId = new Map();
-  for (const event of eventsOf(ctx, ['finding.added', 'finding.judged', 'finding.closed'])) {
+  for (const event of eventsOf(ctx, ['finding.added', 'finding.judged', 'finding.closed', 'finding.reopened'])) {
     const d = event.data;
     if (event.type === 'finding.added') {
-      byId.set(d.id, Object.assign({}, d, { seq: event.seq, verdict: null, judged: null, verdicts: [], end: null, closed: null }));
+      byId.set(d.id, Object.assign({}, d, { seq: event.seq, verdict: null, judged: null, verdicts: [], end: null, closed: null, closedSeq: null, reopened: 0 }));
       continue;
     }
     const finding = byId.get(d.id);
     if (!finding) continue;
-    if (event.type === 'finding.judged') {
+    if (event.type === 'finding.reopened') {
+      Object.assign(finding, d, { seq: event.seq, verdict: null, judged: null, verdicts: [], end: null, closed: null, closedSeq: null, reopened: finding.reopened + 1 });
+    } else if (event.type === 'finding.judged') {
       finding.verdicts.push(d.verdict);
       Object.assign(finding, { verdict: d.verdict, judged: d });
-    }
-    else Object.assign(finding, { end: d.end, closed: d });
+    } else Object.assign(finding, { end: d.end, closed: d, closedSeq: event.seq });
   }
   return Array.from(byId.values());
 }
@@ -374,7 +376,30 @@ function match(ctx, finding, all) {
   return (all || fold(ctx)).filter((item) => item.fingerprint === print && item.end !== 'duplicate' && samePlace(item, finding)).pop() || null;
 }
 
-/** Record one finding: { id, duplicateOf }. options: { source, round, scope, milestone, fix, n, loose }. Throws EINVALID with .messages for a bad finding. */
+/**
+ * Why a repeat of a finding that was closed as fixed is an old report, or null when the finding must be reopened.
+ * <remarks>Only a report on code that holds the fix counts. A review answer of the round in which the finding was closed, and an attack file added
+ * again without a new attacker run, were written before the fix. The round limit of roundState ends the loop: a reopened finding counts as new there.</remarks>
+ */
+function staleReport(ctx, same, source) {
+  const after = (type, wanted) => eventsOf(ctx, type).some((event) => event.seq > same.closedSeq && (!wanted || wanted(event.data || {})));
+  if (source === 'review' || source === 'ui') {
+    const rounds = eventsOf(ctx, 'review.started');
+    return rounds.length === 0 || after('review.started') ? null : 'the reviewer of this round read the code before the fix';
+  }
+  if (source !== 'attack') return null;
+  const ran = after('agent.stopped', (d) => isRole(d, 'attacker')) || after('deep.started', (d) => d.workflow === 'attack');
+  return ran ? null : 'no attacker ran after the fix';
+}
+
+/** A finished run of a forge role. A stop that a hook blocked is no end of the run. */
+function isRole(data, role) {
+  return data.blocked !== true && (data.role === role || data.role === 'forge:' + role);
+}
+
+/**
+ * Record one finding: { id, duplicateOf }. A repeat of a fixed finding reopens it: { id, duplicateOf, reopened: true }, see staleReport. options: { source, round, scope, milestone, fix, n, loose }. Throws EINVALID with .messages for a bad finding.
+ */
 function add(ctx, finding, options) {
   needFeature(ctx);
   const opts = options || {};
@@ -388,8 +413,10 @@ function add(ctx, finding, options) {
     const all = fold(ctx);
     const same = match(ctx, finding, all);
     if (same && !same.end) return { id: same.id, duplicateOf: same.id, known: true };
-    const id = nextId(all);
-    ctx.append('finding.added', {
+    const stale = same && same.end === 'fixed' ? staleReport(ctx, same, source) : null;
+    const reopen = Boolean(same) && same.end === 'fixed' && stale === null;
+    const id = reopen ? same.id : nextId(all);
+    const data = {
       id,
       round: opts.round !== undefined ? opts.round : now.round,
       scope: opts.scope || now.scope,
@@ -397,7 +424,7 @@ function add(ctx, finding, options) {
       fix: opts.fix !== undefined ? opts.fix : now.fix,
       source,
       lens: finding.lens || null,
-      severity: finding.severity,
+      severity: reopen ? heavier(same.severity, finding.severity) : finding.severity,
       title: cut(finding.title, CUT.title),
       file: typeof finding.file === 'string' && finding.file !== '' ? finding.file.replace(/\\/g, '/') : null,
       line: Number.isInteger(finding.line) ? finding.line : null,
@@ -407,11 +434,20 @@ function add(ctx, finding, options) {
       fingerprint: print,
       tree: ctx.live.tree(),
       head: headOf(ctx),
-    });
+    };
+    if (reopen) {
+      ctx.append('finding.reopened', data);
+      return { id, duplicateOf: id, reopened: true, end: same.end };
+    }
+    ctx.append('finding.added', data);
     if (!same) return { id, duplicateOf: null };
     ctx.append('finding.closed', { id, end: 'duplicate', duplicateOf: same.id });
-    return { id, duplicateOf: same.id, end: same.end };
+    return clean({ id, duplicateOf: same.id, end: same.end, stale });
   }, { timeoutMs: 5000, staleMs: 30000 });
+}
+
+function heavier(a, b) {
+  return SEVERITIES.indexOf(a) <= SEVERITIES.indexOf(b) ? a : b;
 }
 
 function headOf(ctx) {
@@ -464,49 +500,14 @@ function placeExists(ctx, text) {
   return false;
 }
 
-/** True when D-nnn is a decision the user answered. Uses specdoc.decisions of area 03; without it, the id must stand in decisions.md. */
+/** True when D-nnn is decided by an answer. close and extend also need the record of the user: decisions.unrecorded. */
 function decisionAnswered(ctx, id) {
-  if (typeof id !== 'string' || !/^D-\d+$/.test(id) || !ctx.feature) return false;
-  const specdoc = optional('specdoc');
-  if (specdoc && typeof specdoc.decisions === 'function') {
-    const found = (specdoc.decisions(ctx) || []).find((item) => item.id === id);
-    return Boolean(found) && found.state === 'decided' && found.picked !== 'default';
-  }
-  if (!ctx.feature.docsAbs) return false;
-  try {
-    const text = fs.readFileSync(path.join(ctx.feature.docsAbs, 'decisions.md'), 'utf8');
-    return new RegExp('\\b' + id + '\\b').test(text);
-  } catch (err) {
-    return false;
-  }
-}
-
-/** The text of the entry of D-nnn in decisions.md or spec.md (tier S): its head line and the lines below it. Null when not found. */
-function decisionText(ctx, id) {
-  if (!ctx.feature || !ctx.feature.docsAbs || typeof id !== 'string') return null;
-  const head = new RegExp('^(?:-|#+)\\s+' + id + '\\b');
-  for (const name of ['decisions.md', 'spec.md']) {
-    let lines;
-    try {
-      lines = fs.readFileSync(path.join(ctx.feature.docsAbs, name), 'utf8').split(/\r?\n/);
-    } catch (err) {
-      continue;
-    }
-    const start = lines.findIndex((line) => head.test(line));
-    if (start === -1) continue;
-    const out = [lines[start]];
-    for (const line of lines.slice(start + 1)) {
-      if (/^(?:-|#+)\s/.test(line)) break;
-      out.push(line);
-    }
-    return out.join('\n');
-  }
-  return null;
+  return decisions.isAnswered(decisions.find(ctx, id));
 }
 
 function namesFinding(ctx, decision, id) {
-  const text = decisionText(ctx, decision);
-  return text !== null && new RegExp('\\b' + id + '\\b').test(text);
+  const row = decisions.find(ctx, decision);
+  return row !== null && new RegExp('\\b' + id + '\\b').test(row.lines.join('\n'));
 }
 
 /** The commit id for "HEAD"; any other text comes back as it is. */
@@ -562,11 +563,12 @@ function closeFault(ctx, finding, c) {
     if (typeof c.reason !== 'string' || c.reason.trim() === '') return `${id}: give the reason of the rejection.`;
   }
   if ((c.end === 'accepted' || c.end === 'deferred') && !decisionAnswered(ctx, c.decision)) {
-    return `${c.decision || 'D-nnn'} is not an answered decision in decisions.md.`;
+    return `${decisions.unanswered(ctx, c.decision)}.`;
   }
   if ((c.end === 'accepted' || c.end === 'deferred') && !namesFinding(ctx, c.decision, id)) {
     return `${c.decision}: its entry does not name ${id}. The user decides about each finding: write ${id} into the entry of that decision, then close again.`;
   }
+  if (c.end === 'accepted' || c.end === 'deferred') return decisions.unrecorded(ctx, c.decision);
   if (c.end === 'duplicate') return duplicateFault(ctx, finding, c);
   if (c.end !== 'fixed') return null;
   const commitFault = fixCommitFault(ctx, finding, commitOf(ctx, c.commit));
@@ -635,7 +637,22 @@ function sameSeries(data, scope, milestone, fix) {
 }
 
 /**
- * The state of the review loop and the stop rule: { round, max, open, fresh, lensesMissing, evidence, decision, next }.
+ * The recorded runs of forge:reviewer behind the answers of one round: { runs, needed, missing }. started = its event review.started.
+ * <remarks>Tiers M and L need one run that ended before the last answer file of the round was added. Depth deep is not refused: it is not proven that
+ * the SubagentStop hook sees the agents of a workflow. The gate finish warns there.</remarks>
+ */
+function reviewerState(ctx, started) {
+  const control = ctx.feature.control;
+  const needed = Boolean(started) && control.tier !== 'S' && control.depth !== 'deep';
+  if (!started) return { runs: 0, needed, missing: false };
+  const answers = eventsOf(ctx, 'review.reported').filter((event) => event.seq > started.seq && event.data.round === started.data.round && event.data.lens !== 'ui');
+  const last = answers.length > 0 ? answers[answers.length - 1].seq : 0;
+  const runs = eventsOf(ctx, 'agent.stopped').filter((event) => event.seq > started.seq && isRole(event.data || {}, 'reviewer'));
+  return { runs: runs.length, needed, missing: needed && !runs.some((event) => event.seq < last) };
+}
+
+/**
+ * The state of the review loop and the stop rule: { round, max, open, fresh, lensesMissing, reviewer, evidence, decision, next }.
  * <remarks>Branch and fix scope (C14): a round with a new valid blocker or major is not READY below the round limit; the next round reviews its fixes.</remarks>
  */
 function roundState(ctx, options) {
@@ -663,12 +680,12 @@ function roundState(ctx, options) {
   const evidence = store.evidenceState(ctx, scope === 'milestone' ? { milestone } : { final: true });
   const heavy = openCount.blocker + openCount.major;
   const verify = scope === 'milestone' ? `forgectl verify --milestone M${milestone}` : 'forgectl verify --final';
-  const state = { round, max, open: openCount, fresh, lensesMissing, lensesRejected, evidence, decision: 'CONTINUE', next: null, scope, milestone, fix };
+  const state = { round, max, open: openCount, fresh, lensesMissing, lensesRejected, reviewer: reviewerState(ctx, last), evidence, decision: 'CONTINUE', next: null, scope, milestone, fix };
   const before = eventsOf(ctx, 'review.checked')
     .filter((event) => event.data.round === round - 1 && sameSeries(event.data, scope, milestone, fix)).pop() || null;
   const valid = tally(inScope.filter((finding) => !['duplicate', 'refuted'].includes(finding.end) && finding.round === round && sameSeries(finding, scope, milestone, fix)));
   const newHeavy = scope === 'milestone' ? 0 : valid.blocker + valid.major;
-  if (!last || lensesMissing.length > 0) state.decision = 'NONE';
+  if (!last || lensesMissing.length > 0 || state.reviewer.missing) state.decision = 'NONE';
   else if (heavy === 0 && evidence === 'fresh' && newHeavy > 0 && round < max) state.next = `forgectl review-check pack --scope ${scope}`;
   else if (heavy === 0 && evidence === 'fresh') state.decision = 'READY';
   else if (heavy === 0 && (evidence === 'none' || evidence === 'stale')) state.next = verify;
@@ -690,10 +707,12 @@ function recordRound(ctx, state) {
 /** Grant one more round with an answered decision of the user: appends review.extended. Throws EDECISION. */
 function extend(ctx, decision) {
   needFeature(ctx);
-  if (!decisionAnswered(ctx, decision)) throw fail('EDECISION', `${decision || 'D-nnn'} is not an answered decision in decisions.md.`);
+  if (!decisionAnswered(ctx, decision)) throw fail('EDECISION', `${decisions.unanswered(ctx, decision)}.`);
   if (eventsOf(ctx, 'review.extended').some((event) => event.data.decision === decision)) {
     throw fail('EDECISION', `${decision} already granted one more round. Each extra round needs a new answer of the user (a new D-nnn).`);
   }
+  const open = decisions.unrecorded(ctx, decision);
+  if (open) throw fail('EDECISION', open);
   ctx.append('review.extended', { decision });
 }
 

@@ -15,6 +15,7 @@ const config = require('./config');
 const cache = require('./cache');
 const protectedStore = require('./protected');
 const protectedFeature = require('./protected-feature');
+const pins = require('./pins');
 const { createCtx } = require('./ctx');
 
 const MAX_EVENT_CHARS = 4000;
@@ -85,6 +86,11 @@ function sealWritten(ctx, feature, written) {
   return records.length > 0;
 }
 
+function notePin(ctx, feature, record, rearm) {
+  const was = ctx.lookup && ctx.lookup.moved ? ctx.lookup.moved.pinned : null;
+  pins.tryNote(ctx.personal, { repo: ctx.repo, feature, record, rearm, was });
+}
+
 function noteFeature(controlRoot, feature, record, rearm) {
   if (!record || record.kind === 'quick' || record.kind === 'program') return;
   const info = { feature, branch: record.branch, state: record.state, home: record.home, identity: protectedFeature.identityOf(controlRoot, feature, record) };
@@ -101,7 +107,10 @@ function appendTo(ctx, feature, events, options) {
     then: (written) => {
       const sealed = sealWritten(ctx, feature, written);
       const record = refresh(ctx, feature, featurePaths);
-      if (sealed) noteFeature(ctx.controlRoot, feature, record);
+      if (sealed) {
+        noteFeature(ctx.controlRoot, feature, record);
+        notePin(ctx, feature, record);
+      }
       return record;
     },
   });
@@ -116,12 +125,14 @@ function appendTo(ctx, feature, events, options) {
 /** Append one event, refold, rewrite control.json and copy a changed state to the registry: { seq, control }. */
 function append(ctx, type, data, options) {
   const feature = needFeature(ctx);
+  if (ctx.lookup && ctx.lookup.moved) throw fail('EMOVED', `${pins.why(ctx.lookup.moved)}. Nothing is written`);
   return appendTo(ctx, feature.name, [makeEvent(ctx, type, data)], options);
 }
 
-function canReplace(type, record, feature, featurePaths) {
+function canReplace(ctx, type, record, feature, featurePaths) {
+  if (type === 'feature.adopted' && !record && ctx.lookup && ctx.lookup.moved) return true;
   if (type !== 'feature.adopted' || !record || record.feature !== feature || record.kind === 'child') return false;
-  return Boolean(control.loadInfo(featurePaths.dir).control.damaged);
+  return Boolean(ctx.lookup && ctx.lookup.moved) || Boolean(control.loadInfo(featurePaths.dir).control.damaged);
 }
 
 function ledgerHasData(featurePaths) {
@@ -151,7 +162,7 @@ function create(ctx, type, data) {
   if (ctx.sessionId) events.push(makeEvent(ctx, 'session.bound', { session: ctx.sessionId }));
   const featurePaths = paths.featurePaths(ctx.controlRoot, d.feature);
   const before = registry.row(registry.read(ctx.controlRoot), d.branch);
-  const replace = canReplace(type, before, d.feature, featurePaths);
+  const replace = canReplace(ctx, type, before, d.feature, featurePaths);
   if (!replace && ledgerHasData(featurePaths)) throw fail('EEXISTS', `the feature "${d.feature}" already has a ledger`);
   registry.write(ctx.controlRoot, (reg) => {
     const taken = registry.row(reg, d.branch);
@@ -166,6 +177,7 @@ function create(ctx, type, data) {
     if (replace) setAside(featurePaths, ctx.now());
     const result = appendTo(ctx, d.feature, events);
     noteFeature(ctx.controlRoot, d.feature, result.control, type === 'feature.adopted');
+    notePin(ctx, d.feature, result.control, type === 'feature.adopted');
     ctx.reload();
     return { seq: result.seq, feature: d.feature };
   } catch (err) {
@@ -265,6 +277,7 @@ function evidenceState(ctx, scope) {
 /**
  * The hook fast path: is the checkout of a path armed, and its lock. Throws on any internal error.
  * <remarks>It records the branch of an armed feature in the protected store. A feature whose folder is gone stays locked: lock.why 'missing', control null.
+ * A control folder that is not the pinned one is locked: lock.why 'moved' ('replaced' when it holds no record), control null.
  * A ledger that differs from the protected identity of the feature, or a protected armed feature that the ledger no longer arms here, is locked: lock.why 'damaged'.</remarks>
  */
 function gateView(startPath) {
@@ -280,6 +293,10 @@ function gateView(startPath) {
   };
   if (found.ambiguous) return view;
   view.featureDir = path.join(controlRoot, found.feature);
+  if (found.moved) {
+    view.lock = { code: 'locked', why: found.moved.empty ? 'replaced' : 'moved', gate: null, doc: null };
+    return view;
+  }
   if (found.missing) {
     view.lock = { code: 'locked', why: 'missing', gate: null, doc: null };
     return view;
@@ -366,6 +383,7 @@ function moveRecord(controlRoot, from, to) {
  */
 function rebranch(ctx, to) {
   if (typeof to !== 'string' || to === '') throw fail('EREPO', 'the target branch is missing');
+  if (ctx.lookup && ctx.lookup.moved) throw fail('EMOVED', pins.why(ctx.lookup.moved));
   let target = null;
   if (ctx.feature) {
     const from = ctx.lookup.via === 'protected' ? registry.mainBranchOf(registry.read(ctx.controlRoot), ctx.feature.name) : ctx.lookup.recordBranch;
@@ -474,5 +492,5 @@ module.exports = {
   lookup: registry.lookup, effectiveBranch: registry.effectiveBranch,
   gatesFor: state.gatesFor, own: state.own, lock: state.lock, compute: state.compute, frozen: state.frozen, LIMITS: state.LIMITS,
   hashKey: live.hashKey, hashesFor: live.hashesFor,
-  paths, registry, ledger, controlLib: control, state, live, alive, config, cache, eventList, jsonfile, protectedStore,
+  paths, registry, ledger, controlLib: control, state, live, alive, config, cache, eventList, jsonfile, protectedStore, pins,
 };

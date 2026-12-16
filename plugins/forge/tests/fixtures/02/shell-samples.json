@@ -194,6 +194,10 @@
       "hit": ["HUSKY=0 git commit -m x", "SKIP=lint git commit -m x", "export HUSKY=0; git commit -m x", "git commit --no-verify -m x", "git config core.hooksPath /dev/null", "git -c core.hooksPath=x commit", "echo a && git merge --no-verify b"],
       "miss": ["git commit -m x", "git config core.autocrlf false", "git commit --no-verify-signatures", "HUSKY=1 git commit -m x", "SKIP=1 npm test"]
     },
+    "git-commit-n": {
+      "hit": ["git commit -n -m x", "git commit -nm x", "git commit -anm x", "git commit -m \"a b\" -n", "git commit -qn", "git commit --amend -n", "git -C a commit -m x -n", "sh -c 'git commit -nm x'", "git commit \"-n\" -m x", "git commit --message \"it's\" -n", "git commit -m x src/a.cs -n"],
+      "miss": ["git commit -m \"use echo -n\"", "git commit -m \"-n\"", "git commit -m -n", "git commit -m \"x\" -- -n", "git commit -uno -m x", "git commit -m x --no-edit", "git commit -am x", "git commit -m 'a; git commit -n b'", "git commit -Sname -m x", "git log -n 1", "git commit -mn", "git commit --message=-n", "git commit -F - -- a-n"]
+    },
     "git-internals": {
       "hit": ["printf \"[core]\\nhooksPath=h\\n\" >> .git/config", "cp x .git/hooks/pre-commit", "ln -sf ../../h .git/hooks/pre-commit", "echo \"* -diff\" > .git/info/attributes"],
       "miss": ["cat .git/config", "ls .git/hooks", "git config user.name x > /dev/null"]

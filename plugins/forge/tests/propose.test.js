@@ -46,7 +46,7 @@ async function run(w, argv, mods) {
 async function approveGate(w, gate, mods) {
   w.typed.reload();
   const all = mods || world.modules();
-  const result = await approve.run(w.typed, [gate], { ticket: { prompt_id: 'p-test' }, load: (kind) => all[kind] || null, loadLib: () => null });
+  const result = await approve.run(w.typed, [gate, propose.lib.proposalId(w.typed.feature.control.gates[gate].proposed.hashes, [])], { ticket: { prompt_id: 'p-test' }, load: (kind) => all[kind] || null, loadLib: () => null });
   assert.strictEqual(result.ok, true, JSON.stringify(result));
   return result;
 }

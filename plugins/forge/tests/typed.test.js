@@ -22,6 +22,7 @@ const world = require('./fixtures/02/typed/world');
 const SESSION = helper.SESSION;
 const NO_TICKET = 'FORGE REFUSED T01: this command counts only when the user types it alone on one line. Nothing changed.';
 const ALL = 'spec, ui-kit, ui-flows, design, plan, m<N>, finish, product, adopt';
+const USAGE = 'usage: /forge:approve <gate> <id>, or /forge:approve <D-nnn> <id> for a decision. Gates: ';
 const made = [];
 const TEMP = fs.realpathSync(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'forge 02c tmp ')));
 for (const key of ['TMPDIR', 'TEMP', 'TMP']) process.env[key] = TEMP;
@@ -52,12 +53,21 @@ function ticketFor(repo, argv, more) {
   }, more));
 }
 
+/** The words of the full line that propose printed: "approve <gate>" gets the id of the open proposal. */
+function fullLine(w, words) {
+  if (!w.typed || words.length !== 2 || words[0] !== 'approve') return words;
+  w.typed.reload();
+  const record = w.typed.feature && w.typed.feature.control.gates[words[1]];
+  return record && record.proposed ? words.concat(propose.lib.proposalId(record.proposed.hashes, [])) : words;
+}
+
 /**
  * The user types the command: the hook runs the action (typed.act), then the injection prints the result (typed.main).
- * opts: { ticket: false (no hook) | { prompt_id }, mods, libs, env, now (clock of the action), cwd }.
+ * opts: { ticket: false (no hook) | { prompt_id }, mods, libs, env, now (clock of the action), cwd, asIs: true (add no id) }.
  */
-async function call(w, words, opts) {
+async function call(w, given, opts) {
   const o = opts || {};
+  const words = o.asIs ? given : fullLine(w, given);
   const repo = w.repo || w;
   const argv = [words[0], '--session', SESSION, ...words.slice(1)];
   const env = o.env || envOf(repo);
@@ -105,26 +115,107 @@ test('T00: usage errors are refused before anything is read, with exit 0', async
     const code = await typed.main(argv, { env: envOf(w.repo), cwd: w.top, stream: box.stream });
     return { code, lines: box.lines };
   };
-  const usage = 'usage: /forge:approve <gate> [<id>], /forge:pause or /forge:lessons [list | accept <ids> | retire <ids>]';
+  const usage = 'usage: /forge:approve <gate> <id>, /forge:pause or /forge:lessons [list | accept <ids> | retire <ids>]';
   refused(await run([]), 'T00', usage);
   refused(await run(['adopt', '--session', SESSION]), 'T00', usage);
-  refused(await run(['approve', 'spec']), 'T00', `usage: /forge:approve <gate> [<id>]. Gates: ${ALL}`);
-  refused(await run(['approve', '--session', 'bad id!', 'spec']), 'T00', `usage: /forge:approve <gate> [<id>]. Gates: ${ALL}`);
+  refused(await run(['approve', 'spec']), 'T00', USAGE + ALL);
+  refused(await run(['approve', '--session', 'bad id!', 'spec']), 'T00', USAGE + ALL);
   refused(await run(['pause', '--session']), 'T00', 'usage: /forge:pause');
-  refused(await call(w, ['approve']), 'T00', `usage: /forge:approve <gate> [<id>]. Gates: ${ALL}`);
-  refused(await call(w, ['approve', 'desing']), 'T00', `usage: /forge:approve <gate> [<id>]. Gates: ${ALL}`);
+  refused(await call(w, ['approve']), 'T00', USAGE + ALL);
+  refused(await call(w, ['approve', 'desing']), 'T00', USAGE + ALL);
   assert.deepStrictEqual(approvals(w), []);
 });
 
 test('T00: a gate that this feature does not have names the gates of the feature', async () => {
   const w = build({ tier: 'S' });
-  refused(await call(w, ['approve', 'design']), 'T00', 'usage: /forge:approve <gate> [<id>]. Gates: spec, finish');
-  refused(await call(w, ['approve', 'm1']), 'T00', 'usage: /forge:approve <gate> [<id>]. Gates: spec, finish');
+  refused(await call(w, ['approve', 'design']), 'T00', USAGE + 'spec, finish');
+  refused(await call(w, ['approve', 'm1']), 'T00', USAGE + 'spec, finish');
+});
+
+test('T17 (BK-075): a gate without the id is refused and the full line with the current id is printed; that line approves', async () => {
+  const w = build({ tier: 'S' });
+  await proposeGate(w, 'spec');
+  const key = 'docs/feat/spec.md';
+  const idNow = () => propose.lib.proposalId({ [key]: live.hashKey(w.top, key) }, []);
+  const first = idNow();
+  refused(await call(w, ['approve', 'spec'], { asIs: true }), 'T17',
+    `the id of the proposal is missing. Nothing was approved. Read the proposal first. Type alone on one line: /forge:approve spec ${first}`);
+  w.repo.write(key, world.FILES[key] + 'A line the user never saw.\r\n');
+  await proposeGate(w, 'spec');
+  refused(await call(w, ['approve', 'spec', first], { asIs: true }), 'T04',
+    `proposal ${first} is not the latest proposal of gate spec: the documents changed after it was shown to you. Nothing was approved. Claude runs: forgectl propose spec again.`);
+  const r = await call(w, ['approve', 'spec'], { asIs: true });
+  refused(r, 'T17', `the id of the proposal is missing. Nothing was approved. This is proposal 2. It replaced proposal 1: read it first. Type alone on one line: /forge:approve spec ${idNow()}`);
+  assert.deepStrictEqual(approvals(w), []);
+  const words = / \/forge:(approve spec [0-9a-f]{6})$/.exec(r.lines[0])[1].split(' ');
+  assert.match((await call(w, words, { asIs: true })).lines[0], /^FORGE OK approve spec/);
+});
+
+const DECISIONS = `<!-- forge:decisions -->
+# Decisions
+
+## Log
+
+- D-004 rule decided 2026-12-06 round-1
+  Q: Does the old code already store the value?
+  options: yes / no; picked: yes; by: user
+- D-005 rule decided 2026-12-06 round-1
+  Q: Which color?
+  options: red / blue; picked: default; by: forge
+- D-006 rule open 2026-12-06 round-1
+  Q: Which size?
+`;
+
+test('BK-025: the user records a decision: the id is bound to its text, the record is sealed, a row of Claude alone is no proof', async () => {
+  const decisions = require('../scripts/lib/decisions');
+  const w = build({ files: { 'docs/feat/decisions.md': DECISIONS } });
+  const typedId = () => decisions.shortId(decisions.find(w.typed, 'D-004'));
+  const line = () => `/forge:approve D-004 ${typedId()}`;
+  assert.strictEqual(decisions.problem(w.typed, 'D-004'),
+    `D-004 is not recorded by the user. Show the user its text and stop. The user types alone on one line: ${line()}`);
+  assert.throws(() => store.append(w.cli().ctx, 'decision.recorded', { id: 'D-004', hash: decisions.hashOf(decisions.find(w.typed, 'D-004')) }), { code: 'ETYPED' });
+  refused(await call(w, ['approve', 'D-004']), 'T17',
+    `the id of the decision is missing. Nothing was recorded. Read D-004 in decisions.md first. Type alone on one line: ${line()}`);
+  refused(await call(w, ['approve', 'D-005', 'abcdef']), 'T18', 'D-005 is not an answered decision in decisions.md. Nothing was recorded. Claude writes your answer there first.');
+  refused(await call(w, ['approve', 'D-006', 'abcdef']), 'T18', 'D-006 is not an answered decision in decisions.md. Nothing was recorded. Claude writes your answer there first.');
+  const old = typedId();
+  w.repo.write('docs/feat/decisions.md', DECISIONS.replace('picked: yes', 'picked: no'));
+  refused(await call(w, ['approve', 'D-004', old]), 'T04',
+    `the text of D-004 changed after it was shown to you. Nothing was recorded. Read it again in decisions.md, then type alone on one line: ${line()}`);
+  const ok = await call(w, ['approve', 'd-004', typedId().toUpperCase()]);
+  assert.deepStrictEqual(ok.lines, [
+    'FORGE OK approve D-004  feature feat',
+    '- D-004 rule decided 2026-12-06 round-1',
+    '  Q: Does the old code already store the value?',
+    '  options: yes / no; picked: no; by: user',
+    'Recorded as your answer. Claude now runs the command again that asked for it.',
+  ]);
+  const event = w.events('decision.recorded')[0];
+  assert.deepStrictEqual([event.by, event.data.id], ['typed', 'D-004']);
+  const sealed = fs.readFileSync(path.join(w.top, '.git', 'forge', 'approvals', 'feat.jsonl'), 'utf8').trim().split('\n').map((text) => JSON.parse(text));
+  assert.deepStrictEqual(sealed.map((row) => row.type), ['decision.recorded']);
+  assert.strictEqual(decisions.problem(w.typed, 'D-004'), null);
+  refused(await call(w, ['approve', 'D-004', typedId()]), 'T09', 'decision D-004 is already recorded for this text.');
+  w.repo.write('docs/feat/decisions.md', DECISIONS);
+  assert.match(decisions.problem(w.typed, 'D-004'), /is not recorded by the user/, 'a changed text needs a new record');
+  store.setState(w.typed, 'paused');
+  refused(await call(w, ['approve', 'D-004', old]), 'T08', 'the feature is paused. Type /forge:start to resume, then approve.');
+});
+
+test('BK-025: a decision.recorded line written into the ledger by hand counts for nothing', async () => {
+  const decisions = require('../scripts/lib/decisions');
+  const w = build({ tier: 'M', files: { 'docs/feat/decisions.md': DECISIONS } });
+  const file = path.join(w.top, '.git', 'forge', 'feat', 'ledger.jsonl');
+  const last = JSON.parse(fs.readFileSync(file, 'utf8').trim().split('\n').pop());
+  const data = { id: 'D-004', hash: decisions.hashOf(decisions.find(w.typed, 'D-004')) };
+  fs.appendFileSync(file, JSON.stringify(Object.assign({}, last, { seq: last.seq + 1, type: 'decision.recorded', by: 'typed', data })) + '\n');
+  w.typed.reload();
+  assert.match(decisions.problem(w.typed, 'D-004'), /is not recorded by the user/);
 });
 
 test('T10: more than one gate or a bad token', async () => {
   const w = build();
-  const text = 'takes only names and IDs. Example: /forge:approve <gate> [<id>]';
+  const text = 'takes only names and IDs. Example: /forge:approve <gate> <id>';
   refused(await call(w, ['approve', ...samples.data.typedTokens.twoGates]), 'T10', text);
   for (const token of samples.data.typedTokens.bad) refused(await call(w, ['approve', token]), 'T10', text);
   refused(await call(w, ['pause', 'now']), 'T10', 'pause takes no argument. Type: /forge:pause');
@@ -135,7 +226,7 @@ test('T10: more than one gate or a bad token', async () => {
 test('T01: no result, a result of another session, an old one, a used one, another session in the environment; typed.js alone writes nothing', async () => {
   const w = build({ tier: 'S' });
   await proposeGate(w, 'spec');
-  const argv = ['approve', '--session', SESSION, 'spec'];
+  const argv = ['approve', '--session', SESSION, ...fullLine(w, ['approve', 'spec']).slice(1)];
   const handMade = async (more, env) => {
     ticketFor(w.repo, argv, more);
     return (await call(w, ['approve', 'spec'], { ticket: false, env })).lines;
@@ -155,13 +246,13 @@ test('T01: no result, a result of another session, an old one, a used one, anoth
   assert.strictEqual(w.typed.state().lock.code, 'locked');
   assert.deepStrictEqual(w.events('typed.refused'), [], 'typed.js without the hook writes nothing');
   assert.match((await call(w, ['approve', 'spec'])).lines[0], /^FORGE OK approve spec/);
-  assert.deepStrictEqual((await call(w, ['approve', 'spec'], { ticket: false })).lines, [NO_TICKET], 'the ticket was used');
+  assert.deepStrictEqual((await call(w, argv.filter((word, at) => at === 0 || at > 2), { ticket: false, asIs: true })).lines, [NO_TICKET], 'the ticket was used');
 });
 
 test('a result ticket made by hand only prints: it approves nothing', async () => {
   const w = build({ tier: 'S' });
   await proposeGate(w, 'spec');
-  ticketFor(w.repo, ['approve', '--session', SESSION, 'spec'], { text: 'FORGE OK approve spec  feature feat\n' });
+  ticketFor(w.repo, ['approve', '--session', SESSION, ...fullLine(w, ['approve', 'spec']).slice(1)], { text: 'FORGE OK approve spec  feature feat\n' });
   assert.deepStrictEqual((await call(w, ['approve', 'spec'], { ticket: false })).lines, ['FORGE OK approve spec  feature feat']);
   assert.deepStrictEqual(approvals(w), []);
   assert.strictEqual(store.gateView(w.top).lock.code, 'locked');
@@ -507,6 +598,10 @@ function processes(w, copy) {
     env,
     forgectl: (args) => node('cli.js', args),
     typedJs: (args) => node('typed.js', args),
+    approveArgs: () => ['approve', '--session', SESSION, ...fullLine(w, ['approve', 'spec']).slice(1)],
+    userTypes: (args, more) => harness.runHook('pre-skill-shell', samples.input('approve', { root: copy.root, cwd: w.top, session: SESSION }, Object.assign({
+      tool_input: { command: samples.command(copy.root, 'approve', SESSION, args.slice(3).join(' ')) },
+    }, more)), { env, entry: copy.entry }),
     skillHook: (name, more) => harness.runHook('pre-skill-shell', samples.input(name, { root: copy.root, cwd: w.top, session: SESSION }, more), { env, entry: copy.entry }),
     write: (rel) => harness.runHook('pre-write', {
       session_id: SESSION, prompt_id: 'p-w', cwd: w.top, hook_event_name: 'PreToolUse', permission_mode: 'default', tool_name: 'Write',
@@ -519,14 +614,14 @@ test('typed.js as a process: the hook ticket is the proof; without it nothing ch
   const w = build({ tier: 'S' });
   const p = processes(w, copyWithGates());
   assert.strictEqual(p.forgectl(['propose', 'spec']).status, 0);
-  const args = ['approve', '--session', SESSION, 'spec'];
+  const args = p.approveArgs();
   const bare = p.typedJs(args);
   assert.deepStrictEqual([bare.status, bare.stdout, bare.stderr], [0, NO_TICKET + '\n', '']);
   const byModel = p.skillHook('byClaude');
   assert.strictEqual(byModel.status, 2);
   assert.deepStrictEqual([p.typedJs(args).stdout], [NO_TICKET + '\n'], 'a denied injection leaves no ticket');
   assert.deepStrictEqual(approvals(w), []);
-  assert.deepStrictEqual([p.skillHook('approve').status], [0]);
+  assert.deepStrictEqual([p.userTypes(args).status], [0]);
   const other = p.typedJs(['approve', '--session', SESSION, 'finish']);
   assert.strictEqual(other.stdout, NO_TICKET + '\n', 'the ticket is for these arguments only');
   const ok = p.typedJs(args);
@@ -558,26 +653,28 @@ test('typed.js as a process: a crash is exit 1 and writes nothing', () => {
 test('walk: locked -> deny -> propose -> typed approve -> code passes -> edit the approved document -> locked again -> approve -> passes', () => {
   const w = build({ tier: 'S' });
   const p = processes(w, copyWithGates());
-  const args = ['approve', '--session', SESSION, 'spec'];
   const locked = p.write('src/app.cs');
   assert.strictEqual(locked.status, 2);
   assert.match(locked.stderr, /^forge: code is locked\. Feature feat still needs the user's approval of: spec\./);
   assert.strictEqual(p.forgectl(['propose', 'spec']).status, 0);
   assert.strictEqual(p.write('src/app.cs').status, 2, 'a proposal alone opens nothing');
-  assert.strictEqual(p.skillHook('approve').status, 0);
+  const args = p.approveArgs();
+  assert.strictEqual(p.userTypes(args).status, 0);
   assert.match(p.typedJs(args).stdout, /^FORGE OK approve spec {2}feature feat\n/);
   assert.deepStrictEqual([p.write('src/app.cs').status, p.write('src/app.cs').stderr], [0, '']);
   w.repo.write('docs/feat/spec.md', world.FILES['docs/feat/spec.md'] + '\r\n## R-003 third rule\r\nNew.\r\n');
   const again = p.write('src/app.cs');
   assert.strictEqual(again.status, 2);
   assert.match(again.stderr, /^forge: code is locked again\. docs\/feat\/spec\.md changed after the user approved gate spec\./);
-  assert.strictEqual(p.skillHook('approve', { prompt_id: 'p-approve-2' }).status, 0);
+  assert.strictEqual(p.userTypes(args, { prompt_id: 'p-approve-2' }).status, 0);
   assert.match(p.typedJs(args).stdout, /^FORGE REFUSED T03: nothing was proposed for gate spec\./);
   const delta = p.forgectl(['propose', 'spec']);
   assert.strictEqual(delta.status, 0);
   assert.match(delta.stdout, /\nChanged since last approval: \+3 -0 lines in R-003 \(full diff: /);
-  assert.strictEqual(p.skillHook('approve', { prompt_id: 'p-approve-3' }).status, 0);
-  assert.match(p.typedJs(args).stdout, /^FORGE OK approve spec {2}feature feat\n/);
+  const newArgs = p.approveArgs();
+  assert.notDeepStrictEqual(newArgs, args, 'another text has another id');
+  assert.strictEqual(p.userTypes(newArgs, { prompt_id: 'p-approve-3' }).status, 0);
+  assert.match(p.typedJs(newArgs).stdout, /^FORGE OK approve spec {2}feature feat\n/);
   assert.strictEqual(p.write('src/app.cs').status, 0);
   assert.strictEqual(approvals(w).length, 2);
 });

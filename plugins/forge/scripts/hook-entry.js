@@ -223,6 +223,7 @@ function main() {
       return failed(prepError);
     }
     found = live.length > 0 ? live : found;
+    if (live.length > 0) require('./lib/pins').noteChecks(personalDir, live);
   }
 
   const hookio = io();

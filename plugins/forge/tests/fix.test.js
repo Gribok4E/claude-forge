@@ -118,7 +118,7 @@ test('fix: open in state done reopens the feature; the next fix gets the next nu
   const result = await s.fix('open', 'bug');
   assert.strictEqual(result.code, 0);
   assert.strictEqual(result.lines[0], 'fix F1 opened: bug');
-  assert.match(result.lines[1], /^branch feature\/x, finished on \d{4}-\d{2}-\d{2}, reopened: the fix ends with a new \/forge:approve finish$/);
+  assert.match(result.lines[1], /^branch feature\/x, finished on \d{4}-\d{2}-\d{2}, reopened: the fix ends with a new approval of finish$/);
   assert.strictEqual(s.state(), 'armed');
   assert.strictEqual(s.events('feature.reopened').length, 1);
   assert.ok(!store.control(s.ctx).gates.finish.approved, 'the gate finish needs a new approval');

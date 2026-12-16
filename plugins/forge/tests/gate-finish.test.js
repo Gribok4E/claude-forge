@@ -41,13 +41,13 @@ test('gate finish: the module has the gate shape and names the documents', () =>
     { path: 'docs/pay/test-guide.md' }, { path: 'docs/pay/decisions.md' },
   ]);
   assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name),
-    ['change', 'rework', 'done', 'evidence', 'review', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'readme', 'retro', 'base']);
+    ['change', 'rework', 'done', 'evidence', 'review', 'reviewer', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'readme', 'retro', 'base']);
 });
 
 test('gate finish: tier S has two documents and no readme or retro lint', () => {
   const w = world({ tier: 'S' });
   assert.deepStrictEqual(gate.documents(w.ctx), [{ path: 'docs/pay/spec.md' }, { path: 'docs/pay/test-guide.md' }]);
-  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'rework', 'done', 'evidence', 'review', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'base']);
+  assert.deepStrictEqual(gate.lints(w.ctx).map((lint) => lint.name), ['change', 'rework', 'done', 'evidence', 'review', 'reviewer', 'findings', 'fix', 'clean', 'committed', 'subjects', 'test-guide', 'base']);
 });
 
 test('gate finish: the full fixture is green in every lint and can be approved', async () => {
@@ -332,7 +332,7 @@ test('gate finish: tier S with the real modules: propose, typed approval, the co
   assert.doesNotMatch(text, /100\s*%/);
 
   const typed = w.fresh({ origin: 'typed', command: 'approve' });
-  const result = await approve.run(typed, ['finish'], { ticket: { prompt_id: 'p-test' }, loadLib: () => null });
+  const result = await approve.run(typed, ['finish', /\/forge:approve finish ([0-9a-f]{6})/.exec(text)[1]], { ticket: { prompt_id: 'p-test' }, loadLib: () => null });
   assert.strictEqual(result.ok, true, JSON.stringify(result));
   const after = w.fresh();
   assert.strictEqual(after.feature.control.state, 'done');

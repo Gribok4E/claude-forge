@@ -131,12 +131,16 @@ test('verify: the state rules refuse before a run and write no record', async ()
   const toy = make();
   const refusal = async (argv) => (await verify(toy, argv)).error;
   assert.strictEqual(await refusal(['--milestone', 'M1']), 'tasks of M1 not done: T-001, T-002, T-003');
-  assert.strictEqual(await refusal(['--milestone', 'M2']), 'M1 is not approved. The user types: /forge:approve m1');
+  assert.strictEqual(await refusal(['--milestone', 'M2']), 'M1 is not approved. Run: forgectl propose m1, then the user types the line that it prints');
   assert.strictEqual(await refusal(['--final']), '--final needs every milestone approved. Open: M1, M2');
   assert.strictEqual(await refusal(['--milestone', 'M7']), 'the plan has no milestone M7');
 
   ctxFor(toy.repo).append('task.started', { task: 'T-001', milestone: 1, enabling: true, checkout: '.' });
   assert.strictEqual(await refusal(['--milestone', 'M1']), 'open task: T-001 (started). A milestone verify needs every task of M1 done.');
+
+  const taken = make();
+  ctxFor(taken.repo).append('feature.updated', { extra: { adopted: true } });
+  assert.strictEqual((await verify(taken, ['--milestone', 'M1'])).error, 'tasks of M1 not done: T-001, T-002, T-003. This feature was adopted: forgectl task start T-001 (a task with a commit counts as done, then the next one)');
 
   const dirty = ready();
   dirty.write('src/new.txt', 'x\n');

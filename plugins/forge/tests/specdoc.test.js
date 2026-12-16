@@ -158,12 +158,30 @@ test('rulesHash: stable when another rule or the glossary changes; changes with 
   assert.strictEqual(specdoc.rulesHash(base.domain, ['BR-017', 'BR-014', 'BR-014']), before, 'order and repeats do not count');
   assert.strictEqual(specdoc.rulesHash(base.domain.replace('half up, to 2 decimals', 'half even'), ids), before, 'another rule changed');
   assert.strictEqual(specdoc.rulesHash(base.domain.replace('- invoice: a bill', '- invoice: one bill'), ids), before, 'the glossary changed');
-  assert.strictEqual(specdoc.rulesHash(base.domain.replace('### Area: permissions', '### Area: access'), ids), before, 'an area heading changed');
+  assert.notStrictEqual(specdoc.rulesHash(base.domain.replace('### Area: permissions', '### Area: access'), ids), before, 'the area of a touched rule');
   assert.notStrictEqual(specdoc.rulesHash(base.domain.replace('Drafts are never exported.', 'Drafts are exported.'), ids), before, 'the text of a touched rule');
   assert.notStrictEqual(specdoc.rulesHash(base.domain.replace('status: confirmed (D-005', 'status: proposed (D-005'), ids), before, 'the status line of a touched rule');
   assert.notStrictEqual(specdoc.rulesHash(base.domain.replace(/- BR-017[^\n]*\n[^\n]*\n/, ''), ids), before, 'a touched rule is gone');
   assert.notStrictEqual(specdoc.rulesHash(base.domain + '- BR-014 [money] A second rule with the same id.\n', ids), before, 'a second block with the id');
   assert.notStrictEqual(specdoc.rulesHash(base.domain, ['BR-014']), before);
+});
+
+test('BK-059: the area name and every line that Markdown joins to the rule are part of the hash', () => {
+  const rule = '- BR-001 [money] Round half up.\n  status: confirmed (D-001); area: invoicing\n';
+  const text = `## Rules\n### Area: invoicing\n${rule}\n### Area: permissions\n- BR-002 Admins only.\n`;
+  const of = (domain) => specdoc.rulesHash(domain, ['BR-001']);
+  const before = of(text);
+  const after = (line) => of(text.replace(rule, rule + line + '\n'));
+  for (const line of [
+    'Exception: round credit notes down.', '\tException: round credit notes down.', ' Exception: round credit notes down.', '  Exception: round credit notes down.',
+    '2. Credit notes are rounded down.', '#except credit notes', '\n  Exception: round credit notes down.', '\n\tException: round credit notes down.',
+    '  <!-- note -->\n  Exception: round credit notes down.',
+  ]) assert.notStrictEqual(after(line), before, JSON.stringify(line));
+  for (const line of ['- another item', '1. another list', '# Heading', '\nA new paragraph.', '\n Another paragraph.', '<!-- note -->', '']) {
+    assert.strictEqual(after(line), before, JSON.stringify(line));
+  }
+  const moved = text.replace(rule, '').replace('### Area: permissions\n', '### Area: permissions\n' + rule);
+  assert.notStrictEqual(of(moved), before, 'the rule moved to another area, its own text did not change');
 });
 
 test('hasher "rules": live.hashKey reads the key form docs/domain.md#rules:<ids>', () => {

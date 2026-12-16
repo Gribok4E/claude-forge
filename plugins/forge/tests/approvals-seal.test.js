@@ -70,7 +70,7 @@ test('BK-021: weakened keys and the lint set of a hand-written proposal line do 
   assert.strictEqual((await run(w, ['spec'])).code, 0);
   const shown = w.events('gate.proposed').pop().data;
   forgeProposal(w, { gate: 'spec', hashes: shown.hashes, tree: shown.tree, lintSet: ['forged'], weakenedKeys: ['W-forged-1'] });
-  const result = await typed(w, ['spec']);
+  const result = await typed(w, ['spec', propose.lib.proposalId(shown.hashes, [])]);
   assert.strictEqual(result.ok, true, JSON.stringify(result));
   const data = w.events('gate.approved').pop().data;
   assert.deepStrictEqual(data.hashes, { 'docs/feat/spec.md': live.hashKey(w.top, 'docs/feat/spec.md') });
@@ -96,14 +96,15 @@ test('BK-075: the typed id binds the approval to the proposal the user saw', asy
   assert.strictEqual(upper.ok, true, JSON.stringify(upper));
 });
 
-test('BK-075: with no id, FORGE OK names the replaced proposal; a word that is no id is refused', async () => {
+test('BK-075: with no id nothing is approved and the full line is printed; a word that is no id is refused', async () => {
   const w = build();
   assert.strictEqual((await run(w, ['spec'])).code, 0);
   fs.appendFileSync(path.join(w.top, 'docs', 'feat', 'spec.md'), '\nmore\n');
   const second = await run(w, ['spec']);
   const result = await typed(w, ['spec']);
-  assert.strictEqual(result.ok, true, JSON.stringify(result));
-  assert.ok(result.lines.includes(`This approves proposal 2 (id ${idOf(second)}). It replaced proposal 1.`), result.lines.join('\n'));
+  assert.deepStrictEqual([result.ok, result.code], [false, 'T17']);
+  assert.strictEqual(result.text, `the id of the proposal is missing. Nothing was approved. This is proposal 2. It replaced proposal 1: read it first. Type alone on one line: /forge:approve spec ${idOf(second)}`);
+  assert.strictEqual(w.events('gate.approved').length, 0);
   assert.strictEqual(approve.precheck(['design', 'design']).code, 'T10');
   assert.strictEqual(approve.precheck(['design', 'abc12']).code, 'T10');
   assert.strictEqual(approve.precheck(['design', 'abc123', 'abc123']).code, 'T10');

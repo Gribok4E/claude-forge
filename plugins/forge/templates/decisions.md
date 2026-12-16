@@ -37,6 +37,7 @@
 <!--   resolved: user <YYYY-MM-DD> (over: code src/File.cs:12) -->
 <!-- kind: rule, scope, default, risk, target. state: open, decided, withdrawn. -->
 <!-- picked: recommended, other, free, source, default, delegated. check: verified, unverified, conflict, n/a (forgectl cite computes it). -->
+<!-- carrier: R, AC, BR or A. A scope decision may also name a task card T-nnn that is in the plan. -->
 <!-- origin: round-<n>, gate-<name>, chat, change, checker, attacker. Optional keys: topic, needed-by. -->
 <!-- - A-001 assumed <YYYY-MM-DD> <origin>    then: <text> by: user-delegated|forge; state: open|validated|broken -->
 <!-- - N-001 open <YYYY-MM-DD> <origin>       then: <question> state: open|answered -->

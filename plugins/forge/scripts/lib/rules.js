@@ -477,6 +477,7 @@ function readAbuseRow(table, row, known, errors, out) {
   }
   if (risk) {
     if (!known.answered.has(risk[1])) err(`accepted risk needs an answered ${risk[1]} in the decisions`);
+    else if (known.unrecorded(risk[1])) err(`accepted risk: ${known.unrecorded(risk[1])}`);
     else out.risks.push(`${item.id} -> ${risk[1]}`);
   } else if (item.ends === 'open') {
     if (!known.draft) err('ends as "open": must end as R-nnn, AC-nnn.n, a rule row or "risk D-nnn"');
@@ -564,7 +565,7 @@ function noTableIds(sec) {
  */
 function lint(specText, options) {
   if (specText !== null && typeof specText === 'object') return gateLint(specText, options);
-  const { domainTags = {}, answered = new Set(), draft = false } = options || {};
+  const { domainTags = {}, answered = new Set(), unrecorded = () => null, draft = false } = options || {};
   const errors = [];
   const warnings = [];
   const rules = [];
@@ -602,7 +603,7 @@ function lint(specText, options) {
   const tags = new Set(touched.filter((id) => !relied(id)).flatMap((id) => domainTags[id] || []));
   const selected = CATEGORIES.filter((item) => item.tags.some((tag) => tags.has(tag))).map((item) => item.id);
   const ids = new Set([...definedIds(specText), ...rules.flatMap((rule) => rule.rows.map((row) => row.id).filter(Boolean))]);
-  const abuse = lintAbuse(section(specText, 'Abuse cases'), { selected, tags: [...tags].sort(), ids, answered, draft }, errors);
+  const abuse = lintAbuse(section(specText, 'Abuse cases'), { selected, tags: [...tags].sort(), ids, answered, unrecorded, draft }, errors);
   return { errors, warnings, rules, touched, tags: [...tags].sort(), selected, markerStates: allStates.length - stateBlocks.length, abuse };
 }
 
@@ -705,14 +706,15 @@ function inputs(ctx, options) {
   const specText = approved ? approvedText(ctx, 'spec', specRel(ctx)) : readOrNull(path.join(ctx.feature.docsAbs, 'spec.md'));
   const domainRel = domainRelOf(ctx);
   const domainMissing = readOrNull(path.join(ctx.repo.top, ...domainRel.split('/'))) === null;
-  return { specText, domainTags: specdoc.domainTags(ctx), answered: answeredSet(ctx), domainRel, domainMissing };
+  const unrecorded = approved ? () => null : (id) => require('./decisions').unrecorded(ctx, id);
+  return { specText, domainTags: specdoc.domainTags(ctx), answered: answeredSet(ctx), unrecorded, domainRel, domainMissing };
 }
 
 /** Lint the spec of the feature: the result of lint plus { specText, specHash, domainRel, domainMissing }; null when there is no spec text. */
 function lintFeature(ctx, options) {
   const given = inputs(ctx, options);
   if (given.specText === null) return null;
-  const result = lint(given.specText, { domainTags: given.domainTags, answered: given.answered, draft: Boolean(options && options.draft) });
+  const result = lint(given.specText, { domainTags: given.domainTags, answered: given.answered, unrecorded: given.unrecorded, draft: Boolean(options && options.draft) });
   return Object.assign(result, { specText: given.specText, specHash: require('./hash').docHash(given.specText), domainRel: given.domainRel, domainMissing: given.domainMissing });
 }
 
@@ -965,7 +967,7 @@ function exportState(plan, rel, now) {
 
 function ruleBlocks(text) {
   const out = new Map();
-  for (const rule of require('./specdoc').parseDomain(text || '').rules) out.set(rule.id, `${out.get(rule.id) || ''}${rule.block.join('\n')}\n`);
+  for (const rule of require('./specdoc').parseDomain(text || '').rules) out.set(rule.id, `${out.get(rule.id) || ''}${rule.under || ''}\n${rule.block.join('\n')}\n`);
   return out;
 }
 

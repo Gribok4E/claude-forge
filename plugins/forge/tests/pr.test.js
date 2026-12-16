@@ -15,7 +15,7 @@ isolateGit();
 const SCRIPTS = path.join(__dirname, '..', 'scripts');
 const OWN = ['lib/gitrules.js', 'lib/prtext.js', 'commands/base.js', 'commands/pr.js', 'doctor/git-identity.js', 'doctor/git-signing.js'];
 const SPEC = '# Spec: Refunds for captured payments\n\n## Goals\n- Refund a captured payment.\n';
-const NOT_APPROVED = 'pr: the gate finish is not approved. Run forgectl propose finish; then the user types /forge:approve finish.';
+const NOT_APPROVED = 'pr: the gate finish is not approved. Run forgectl propose finish; then the user types the line that it prints.';
 
 function setup(t, options) {
   const opts = Object.assign({ remote: true, approve: true, spec: SPEC, dirty: [] }, options);
@@ -178,7 +178,7 @@ test('pr: refuses while a fix is open', async (t) => {
   const { ctx } = setup(t);
   ctx.append('fix.opened', { n: 2, kind: 'comments', ref: 'PR 4', tree: 'abc' });
   ctx.reload();
-  const message = 'pr: fix F2 is open. Finish it: forgectl propose finish; then the user types /forge:approve finish.';
+  const message = 'pr: fix F2 is open. Finish it: forgectl propose finish; then the user types the line that it prints.';
   assert.deepStrictEqual(await exitOf(ctx), { code: 1, message });
   assert.deepStrictEqual(await exitOf(ctx, ['--update']), { code: 1, message });
 });

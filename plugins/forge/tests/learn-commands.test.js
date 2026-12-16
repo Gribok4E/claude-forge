@@ -179,7 +179,7 @@ test('retro-flow: print, queue for a slot, close, close again', () => {
   assert.strictEqual(queued.lines.length, 3);
   assert.match(queued.lines[0], /^queued as 1 \(lesson\): \[build\] when two test projects/);
   assert.match(queued.lines[1], /^tags: stack=\S+ role=\S+ cause=rule\.user-preference$/);
-  assert.strictEqual(queued.lines[2], 'The user saves it with: /forge:lessons accept 1');
+  assert.strictEqual(queued.lines[2], 'The user types /forge:lessons to read it, then saves it with: /forge:lessons accept 1');
   assert.strictEqual(forgectl(repo, ['lessons', 'queue', '--kind', 'lesson', '--slot', '9', '--text', LESSON]).code, 1);
 
   const close = forgectl(repo, ['retro', 'close', '--to', String(to)]);

@@ -43,13 +43,15 @@ const TASKS_F = { who: 'claude', cmd: 'finish the open tasks, then forgectl veri
 const FINISH_STEPS = { who: 'claude', cmd: 'do the steps of the guide finish, then forgectl verify --final' };
 const AFTER_FINISH = { who: 'claude', cmd: 'commit verify.md, then forgectl pr and forgectl pr --body' };
 const CHANGE = { who: 'user', cmd: '/forge:change <what changed>, or undo the edit' };
+/** The line of the user always carries the id of the proposal (BK-075). */
+const USER = (gate, hashes) => ({ who: 'user', cmd: `/forge:approve ${gate} ${state.proposalId(hashes, [])}` });
 
 const rows = [
   [1, 'no record', null, {}, { phase: 'none', lock: 'free', why: 'no-feature', awaited: null, next: { who: 'user', cmd: '/forge:start <idea>' } }],
   [2, 'armed, nothing else', [armed()], {}, { phase: 'discover', lock: 'locked', awaited: null, next: WRITE('spec', true), armed: true }],
   [3, 'playback confirmed', [armed(), ev('playback.confirmed')], {}, { phase: 'spec', lock: 'locked', awaited: null, next: WRITE('spec') }],
   [4, 'spec proposed, same text', [armed(), prop('spec', H('spec.md', 's1'))], { hashes: { spec: H('spec.md', 's1') } },
-    { phase: 'spec', lock: 'locked', why: 'proposed', awaited: 'spec', next: { who: 'user', cmd: '/forge:approve spec' } }],
+    { phase: 'spec', lock: 'locked', why: 'proposed', awaited: 'spec', next: USER('spec', H('spec.md', 's1')) }],
   [5, 'spec proposed, text changed', [armed(), prop('spec', H('spec.md', 's1'))], { hashes: { spec: H('spec.md', 's2') } },
     { phase: 'spec', lock: 'locked', why: 'redo', awaited: null, next: { who: 'claude', cmd: 'forgectl propose spec' } }],
   [6, 'spec approved, ui false, M', [armed(), prop('spec', H('spec.md', 's1')), appr('spec', H('spec.md', 's1'), { ui: false })],
@@ -66,7 +68,7 @@ const rows = [
   [13, 'as 8 + paused', docsM().concat([ev('feature.paused', {}, 'typed')]), liveM(),
     { phase: 'build', armed: false, state: 'paused', lock: 'free', why: 'paused', awaited: null, next: { who: 'user', cmd: '/forge:start' } }],
   [14, 'm1 evidence green', m1Green(), liveM(), { phase: 'build', milestone: 1, evidence: 'fresh', lock: 'open', awaited: null, next: { who: 'claude', cmd: 'forgectl propose m1' } }],
-  [15, 'm1 green and proposed', m1Proposed(), liveM(), { phase: 'build', lock: 'open', evidence: 'fresh', awaited: 'm1', next: { who: 'user', cmd: '/forge:approve m1' } }],
+  [15, 'm1 green and proposed', m1Proposed(), liveM(), { phase: 'build', lock: 'open', evidence: 'fresh', awaited: 'm1', next: USER('m1', {}) }],
   [16, 'as 15, code changed', m1Proposed(), liveM({ tree: 't2' }), { phase: 'build', evidence: 'stale', lock: 'open', awaited: null, next: { who: 'claude', cmd: 'forgectl verify --milestone' } }],
   [17, 'm1 red', docsM().concat([verify('milestone', 'red', 't1', { milestone: 1 })]), liveM(),
     { phase: 'build', evidence: 'red', lock: 'open', awaited: null, next: { who: 'claude', cmd: 'forgectl verify --milestone' } }],
@@ -75,7 +77,7 @@ const rows = [
   [19, 'm1 approved', docsM().concat([appr('m1', {}, { tree: 't1' })]), liveM(), { phase: 'build', milestone: 2, lock: 'open', awaited: null, next: TASKS_M }],
   [20, 'all milestones approved', allMilestones(), liveM(), { phase: 'finish', milestone: null, lock: 'open', awaited: null, next: FINISH_STEPS }],
   [21, 'final green and finish proposed', allMilestones().concat([verify('final', 'green', 't1'), prop('finish', {}, { tree: 't1' })]), liveM(),
-    { phase: 'finish', lock: 'open', awaited: 'finish', next: { who: 'user', cmd: '/forge:approve finish' } }],
+    { phase: 'finish', lock: 'open', awaited: 'finish', next: USER('finish', {}) }],
   [22, 'finish approved', finished(), liveM(), { phase: 'done', state: 'done', evidence: 'fresh', lock: 'free', why: 'done', awaited: null, next: AFTER_FINISH }],
   ['22b', 'as 22 + pr.printed', finished().concat([ev('pr.printed', { mode: 'command' })]), liveM(),
     { phase: 'done', evidence: 'fresh', awaited: null, next: { who: 'user', cmd: 'push and open the pull request' } }],
@@ -92,7 +94,7 @@ const rows = [
   ['27a', 'program, nothing yet', program(), {}, { phase: 'discover', lock: 'free', why: 'program', awaited: null, next: WRITE('product', true) }],
   ['27b', 'program, playback confirmed', program().concat([ev('playback.confirmed')]), {}, { phase: 'product', lock: 'free', awaited: null, next: WRITE('product') }],
   ['27c', 'program, product proposed', program().concat([prop('product', H('product.md', 'x'))]), { hashes: { product: H('product.md', 'x') } },
-    { phase: 'product', lock: 'free', awaited: 'product', next: { who: 'user', cmd: '/forge:approve product' } }],
+    { phase: 'product', lock: 'free', awaited: 'product', next: USER('product', H('product.md', 'x')) }],
   ['27d', 'program, product changed after it was presented', program().concat([prop('product', H('product.md', 'x'))]), { hashes: { product: H('product.md', 'y') } },
     { phase: 'product', lock: 'free', awaited: null, next: { who: 'claude', cmd: 'forgectl propose product' } }],
   [28, 'program, product approved', program().concat([appr('product', H('product.md', 'x'))]), { hashes: { product: H('product.md', 'x') } },
@@ -270,7 +272,7 @@ test('own: a newer proposal with a key that the approval does not hold wins over
   assert.strictEqual(state.own(gate(events.concat([prop('spec', H('spec.md', 's1'))])), both), 'approved', 'the same key set: the approval holds');
   const got = run(wider, { hashes: { spec: both }, tree: 't1' });
   assert.deepStrictEqual([got.phase, got.awaited, got.lock.code, got.lock.why], ['spec', 'spec', 'locked', 'proposed']);
-  assert.deepStrictEqual(got.next, { who: 'user', cmd: '/forge:approve spec' });
+  assert.deepStrictEqual(got.next, USER('spec', both));
   const again = run(wider.concat([appr('spec', both, { ui: true })]), { hashes: { spec: both }, tree: 't1' });
   assert.deepStrictEqual([again.phase, again.lock.code], ['build', 'open']);
 });

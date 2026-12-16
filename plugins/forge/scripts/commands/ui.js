@@ -68,10 +68,10 @@ function parse(argv, sub, spec) {
 // #region Common refusals
 
 const U = {
-  U01: 'ui: the gate spec is not approved. The UI track starts after /forge:approve spec.',
+  U01: 'ui: the gate spec is not approved. The UI track starts after the approval of spec.',
   U02: 'ui: this feature has no UI (mode none). If that is wrong: /forge:change "add UI: <what>".',
   U03: 'ui: run "forgectl ui init" first.',
-  U05: (sub, gate) => `ui: ${sub} needs the gate ${gate} approved. The user types: /forge:approve ${gate} [<id>]`,
+  U05: (sub, gate) => `ui: ${sub} needs the gate ${gate} approved. Run: forgectl propose ${gate}, then the user types the line that it prints`,
   U06: (host) => `ui: only loopback addresses are allowed (127.0.0.1, localhost, [::1]). Got: ${host}`,
   U07: 'ui: data targets are not confirmed. Run: forgectl targets',
 };
@@ -465,7 +465,7 @@ function checkFindings(ctx, value) {
   const round = Number(value);
   if (!Number.isInteger(round) || round < 1) throw usage('check');
   const result = guardMap(ctx, 'check', () => packet.checkFindings(ctx, round));
-  ctx.append('ui.findings-checked', { round, raised: result.raised, kept: result.kept, dropped: result.dropped, canaryMissed: result.missed.length });
+  ctx.append('ui.findings-checked', { round, raised: result.raised, kept: result.kept, dropped: result.dropped, canaryMissed: result.missed.length, reviewed: result.reviewed });
   ctx.out.line(`ui check --findings: round ${round}, raised ${result.raised}, kept ${result.kept}, dropped ${result.dropped}`);
   const canary = Object.keys(result.canary).map((name) => `${name} ${result.canary[name]}`).join(', ');
   ctx.out.line(`seeded defects found: ${canary || 'none planted'}`);
@@ -547,7 +547,7 @@ async function checkBuilt(ctx, args) {
   needTargets(ctx);
   const flowsGate = ctx.feature.control.gates && ctx.feature.control.gates['ui-flows'];
   if (!flowsGate || !flowsGate.approved || gateparts.ownState(ctx, 'ui-flows') !== 'approved') {
-    throw refusal(1, 'ui check --built: no approved ui-flows set for this hash. The user types: /forge:approve ui-flows');
+    throw refusal(1, 'ui check --built: no approved ui-flows set for this hash. Run: forgectl propose ui-flows, then the user types the line that it prints');
   }
   const compare = packet.dep(ctx, 'ui-compare');
   if (!compare || typeof compare.compareBuilt !== 'function') {

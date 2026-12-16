@@ -329,9 +329,13 @@ test('plandoc: P9 size needs a decision the user answered', () => {
     big(w);
     w.edit('plan', 'verify-minutes: 20', `verify-minutes: 20\nsize-accepted: ${d}`);
   };
-  assert.deepStrictEqual(lintWith(accepted('D-006')), []);
-  assert.ok(has(lintWith(accepted('D-008')), 'P9', /D-008 is not a decision the user answered/), 'a decision of forge does not accept the size');
-  assert.ok(has(lintWith(accepted('D-099')), 'P9', /D-099 is not a decision/));
+  assert.ok(has(lintWith(accepted('D-006')), 'P9', /D-006 is not recorded by the user\. .*: \/forge:approve D-006 [0-9a-f]{6}$/), 'BK-025: the row alone does not accept the size');
+  assert.deepStrictEqual(lintWith((w) => {
+    accepted('D-006')(w);
+    require('./helpers/store').recordDecision(w.ctx, 'D-006');
+  }), []);
+  assert.ok(has(lintWith(accepted('D-008')), 'P9', /D-008 is not an answered decision/), 'a decision of forge does not accept the size');
+  assert.ok(has(lintWith(accepted('D-099')), 'P9', /D-099 is not an answered decision/));
   assert.strictEqual(plandoc.sizeProblem(docs.PLAN, () => false), null);
 });
 

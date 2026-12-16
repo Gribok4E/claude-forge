@@ -126,7 +126,7 @@ function typedCommand(gate = 'spec') {
 }
 
 function typedApprove(top, gate = 'spec') {
-  return node([path.join(PLUGIN, 'scripts', 'typed.js'), 'approve', '--session', SESSION, gate], top);
+  return node([path.join(PLUGIN, 'scripts', 'typed.js'), 'approve', '--session', SESSION, ...gate.split(' ')], top);
 }
 
 function skillInput(top, invokedBy, promptId, gate = 'spec') {
@@ -136,10 +136,12 @@ function skillInput(top, invokedBy, promptId, gate = 'spec') {
   };
 }
 
-/** The user types /forge:approve <gate>: the skill hook writes the ticket, typed.js uses it. */
+/** The user types the line that status prints, with its id: the skill hook writes the ticket, typed.js uses it. */
 function userApproves(top, gate, promptId) {
-  silent(hook('pre-skill-shell', skillInput(top, 'user', promptId, gate)), `the approve skill typed by the user (${gate})`);
-  const typed = typedApprove(top, gate);
+  const line = new RegExp(`^next \\(user\\): /forge:approve (${gate} [0-9a-f]{6})$`, 'm').exec(forgectl(['status'], top).stdout);
+  assert.ok(line, `status names the approve line of ${gate}`);
+  silent(hook('pre-skill-shell', skillInput(top, 'user', promptId, line[1])), `the approve skill typed by the user (${gate})`);
+  const typed = typedApprove(top, line[1]);
   assert.strictEqual(typed.status, 0, typed.stderr);
   assert.match(typed.stdout, new RegExp(`^FORGE OK approve ${gate} `), typed.stdout);
   return typed;
@@ -202,6 +204,10 @@ function cleanReview(repo, top, scope) {
   const practices = findings.practiceIds(helper.ctxFor(repo, { env })).map((id) => ({ id, status: 'na', reason: 'not touched' }));
   fs.mkdirSync(path.dirname(answer), { recursive: true });
   fs.writeFileSync(answer, JSON.stringify({ lens: 'all', practices, findings: [] }));
+  assert.strictEqual(hook('subagent-stop', {
+    hook_event_name: 'SubagentStop', session_id: SESSION, prompt_id: 'p-review', cwd: top, permission_mode: 'default',
+    agent_id: 'a-review', agent_type: 'forge:reviewer', last_assistant_message: 'done', stop_hook_active: false,
+  }).status, 0);
   assert.match(ok(forgectl(['review-check', 'add', answer], top), 'review add').stdout, /^recorded 0 new findings, rejected 0 \(source review\)$/m);
   const attack = path.join(path.dirname(answer), 'attack.json');
   fs.writeFileSync(attack, JSON.stringify({ findings: [] }));
@@ -981,7 +987,7 @@ test('walk 22: tier S to the end with the toy product: a green final verify, REA
 
   const fix = ok(forgectl(['fix', 'open', 'ci', '--ref', 'build 12'], top), 'fix open');
   assert.match(fix.stdout, /^fix F1 opened: ci \(ref "build 12"\)$/m);
-  assert.match(fix.stdout, /reopened: the fix ends with a new \/forge:approve finish/);
+  assert.match(fix.stdout, /reopened: the fix ends with a new approval of finish/);
   assert.match(ok(forgectl(['status'], top), 'status after fix open').stdout, /^gates: spec ok \| finish -$/m);
   const blocked = forgectl(['pr', '--body'], top);
   assert.strictEqual(blocked.status, 1, blocked.stdout);

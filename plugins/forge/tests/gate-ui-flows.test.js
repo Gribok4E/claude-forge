@@ -24,7 +24,7 @@ test('gate-ui-flows: module contract and documents', (t) => {
   assert.strictEqual(docs[0].key, FLOWS_KEY);
   assert.strictEqual(docs[0].hash, w.hash('ui-flows'));
   assert.deepStrictEqual(docs[0].files, ['kit/requests.json', 'map.json', 'screens/SC-012-invoice-list.html', 'screens/SC-014-invoice-edit.html'].map((file) => UI + file));
-  assert.deepStrictEqual(names(gate.lints(w.ctx)), ['change', 'committed', 'map', 'flows', 'fresh', 'count', 'pending', 'kit-base', 'findings', 'must', 'business', 'handoff']);
+  assert.deepStrictEqual(names(gate.lints(w.ctx)), ['change', 'committed', 'map', 'flows', 'fresh', 'count', 'pending', 'kit-base', 'review', 'findings', 'must', 'business', 'handoff']);
 });
 
 test('gate-ui-flows: needs ui-kit', (t) => {

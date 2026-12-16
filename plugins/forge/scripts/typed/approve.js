@@ -3,15 +3,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const live = require('../lib/live');
 const state = require('../lib/state');
+const decisions = require('../lib/decisions');
 const gates = require('../commands/propose').lib;
 
 const ALL_GATES = 'spec, ui-kit, ui-flows, design, plan, m<N>, finish, product, adopt';
-const EXAMPLE = '/forge:approve <gate> [<id>]';
+const EXAMPLE = '/forge:approve <gate> <id>';
 const REGISTRY_DAMAGED = 'the forge registry of this repository is damaged. Nothing changed. Claude runs: forgectl doctor --repair';
 const AMBIGUOUS = 'more than one forge feature fits this branch. Nothing changed. Run /forge:doctor.';
 const damaged = (feature) => `the forge record of feature ${feature} is damaged. Nothing changed. Claude runs: forgectl propose adopt ${feature}, then you type /forge:approve adopt.`;
 const MAX_DOC_LINES = 5;
+const MAX_DECISION_LINES = 8;
 const ID_WORD = /^[0-9a-f]{6}$/i;
+const DECISION_WORD = /^D-\d{3}$/i;
 
 function refusal(code, text, gate) {
   return { ok: false, code, text, gate: gate || undefined };
@@ -22,13 +25,13 @@ function oneLine(text) {
 }
 
 function usage(list) {
-  return `usage: /forge:approve <gate> [<id>]. Gates: ${list || 'none'}`;
+  return `usage: /forge:approve <gate> <id>, or /forge:approve <D-nnn> <id> for a decision. Gates: ${list || 'none'}`;
 }
 
 function precheck(args) {
   if (args.length === 0) return refusal('T00', usage(ALL_GATES));
   if (args.length > 2 || (args.length === 2 && !ID_WORD.test(String(args[1])))) return refusal('T10', `takes only names and IDs. Example: ${EXAMPLE}`);
-  return gates.parseGate(args[0]) ? null : refusal('T00', usage(ALL_GATES));
+  return gates.parseGate(args[0]) || DECISION_WORD.test(String(args[0])) ? null : refusal('T00', usage(ALL_GATES));
 }
 
 function loaders(ctx, info) {
@@ -69,7 +72,7 @@ function lockedLine(ctx) {
   const control = ctx.feature.control;
   if (control.state === 'done') return 'The feature is done. Next: forgectl next';
   const hashes = live.hashesFor(ctx.repo.top, control);
-  const open = state.gatesFor(control).filter((name) => state.own(control.gates[name], hashes[name]) !== 'approved');
+  const open = state.gatesFor(control).filter((name) => state.ownOf(control, name, hashes[name]) !== 'approved');
   return (open.length > 0 ? `Still locked: ${open.join(', ')}.` : 'Code is open.') + ' Next: forgectl next';
 }
 
@@ -151,7 +154,7 @@ function stateRefusal(ctx, gate) {
   const record = ctx.feature.control.gates[gate.name] || { approved: null, proposed: null };
   const current = ctx.live.hashes()[gate.name] || {};
   const isDoc = state.gatesFor(ctx.feature.control).includes(gate.name);
-  const already = isDoc ? state.own(record, current) === 'approved' : Boolean(record.approved) && !record.proposed;
+  const already = isDoc ? state.ownOf(ctx.feature.control, gate.name, current) === 'approved' : Boolean(record.approved) && !record.proposed;
   if (already) return refusal('T09', `gate ${gate.name} is already approved for this text.`, gate.name);
   if (!record.proposed) return refusal('T03', `nothing was proposed for gate ${gate.name}. Claude runs: forgectl propose ${gate.name}`, gate.name);
   let changed = changedKey(ctx.repo.top, record.proposed.hashes, current);
@@ -191,7 +194,11 @@ function liveDocs(mod, ctx, gate, proposed, id) {
   if (keys.length !== Object.keys(shown).length || keys.some((key) => shown[key] !== hashes[key])) {
     return { refusal: refusal('T04', `the proposal of gate ${gate.name} does not list its documents as they are now. ${again}`, gate.name) };
   }
-  if (id !== null && gates.proposalId(hashes, []) !== id) {
+  const current = gates.proposalId(hashes, []);
+  if (id === null) {
+    return { refusal: refusal('T17', `the id of the proposal is missing. Nothing was approved. ${proposalText(ctx.feature.control, gate)} Type alone on one line: /forge:approve ${gate.name} ${current}`, gate.name) };
+  }
+  if (current !== id) {
     return { refusal: refusal('T04', `proposal ${id} is not the latest proposal of gate ${gate.name}: the documents changed after it was shown to you. ${again}`, gate.name) };
   }
   return { hashes };
@@ -207,24 +214,32 @@ function lintNames(mod, ctx) {
   }
 }
 
-/** A note when the user typed no id and the gate had more than one proposal. */
-function replacedLine(control, gate, hashes, id) {
+/** Which proposal the missing id belongs to: the user may have read only an older one. */
+function proposalText(control, gate) {
   const count = control.gates[gate.name] ? control.gates[gate.name].proposals : 0;
-  if (id !== null || !Number.isInteger(count) || count < 2) return [];
-  return [`This approves proposal ${count} (id ${gates.proposalId(hashes, [])}). It replaced proposal ${count - 1}.`];
+  if (!Number.isInteger(count) || count < 2) return 'Read the proposal first.';
+  return `This is proposal ${count}. It replaced proposal ${count - 1}: read it first.`;
+}
+
+/** Why nothing can be approved on this branch now, or null. name: the gate or the decision that the user typed. */
+function recordRefusal(ctx, name) {
+  const branch = ctx.branch || '(detached)';
+  if (ctx.lookup && ctx.lookup.error) return refusal('T14', REGISTRY_DAMAGED, name);
+  if (ctx.lookup && ctx.lookup.ambiguous) return refusal('T14', AMBIGUOUS, name);
+  if (!ctx.feature) {
+    return refusal('T02', `no forge feature on this branch (${branch}). Start one with /forge:start, or adopt with /forge:approve adopt.`, name);
+  }
+  const control = ctx.feature.control;
+  if (control.damaged) return refusal('T14', damaged(ctx.feature.name), name);
+  if (typeof control.v === 'number' && control.v > 1) return refusal('T14', 'the forge record of this branch was written by a newer forge. Nothing changed. Update the plugin.', name);
+  if (control.state === 'paused') return refusal('T08', 'the feature is paused. Type /forge:start to resume, then approve.', name);
+  return null;
 }
 
 function featureRefusal(ctx, gate) {
-  const branch = ctx.branch || '(detached)';
-  if (ctx.lookup && ctx.lookup.error) return refusal('T14', REGISTRY_DAMAGED, gate.name);
-  if (ctx.lookup && ctx.lookup.ambiguous) return refusal('T14', AMBIGUOUS, gate.name);
-  if (!ctx.feature) {
-    return refusal('T02', `no forge feature on this branch (${branch}). Start one with /forge:start, or adopt with /forge:approve adopt.`, gate.name);
-  }
+  const first = recordRefusal(ctx, gate.name);
+  if (first) return first;
   const control = ctx.feature.control;
-  if (control.damaged) return refusal('T14', damaged(ctx.feature.name), gate.name);
-  if (typeof control.v === 'number' && control.v > 1) return refusal('T14', 'the forge record of this branch was written by a newer forge. Nothing changed. Update the plugin.', gate.name);
-  if (control.state === 'paused') return refusal('T08', 'the feature is paused. Type /forge:start to resume, then approve.', gate.name);
   if (gates.membership(control, gate) !== null) return refusal('T00', usage(gates.gatesOf(control).join(', ')), gate.name);
   return stateRefusal(ctx, gate);
 }
@@ -246,7 +261,6 @@ async function approveGate(ctx, gate, info, id) {
   const proposed = ctx.feature.control.gates[gate.name].proposed;
   const now = liveDocs(mod, ctx, gate, proposed, id);
   if (now.refusal) return now.refusal;
-  const replaced = replacedLine(ctx.feature.control, gate, now.hashes, id);
   const shown = store.lastEvent(ctx, 'gate.proposed', (event) => event.data && event.data.gate === gate.name);
   const data = withShownWeakened(ctx, withExtras({
     gate: gate.name,
@@ -262,7 +276,7 @@ async function approveGate(ctx, gate, info, id) {
   after(notes, 'the copy of the approved text', () => saveApproved(ctx, gate.name, data.hashes));
   after(notes, 'the removal of the presented copy', () => fs.rmSync(gates.presentedDir(ctx, gate.name), { recursive: true, force: true, maxRetries: 3 }));
   const approvedAt = eventTime(ctx, result.seq);
-  const lines = docLines(data.hashes).concat(replaced, `Approved by a typed command at ${stamp(approvedAt)}. forge ${ctx.version}.`, lockedLine(ctx));
+  const lines = docLines(data.hashes).concat(`Approved by a typed command at ${stamp(approvedAt)}. forge ${ctx.version}.`, lockedLine(ctx));
   const verifymd = load.lib('verifymd');
   if (verifymd && typeof verifymd.write === 'function') after(notes, 'the update of verify.md', () => verifymd.write(ctx));
   if (typeof mod.onApproved === 'function') {
@@ -375,11 +389,33 @@ async function approveAdopt(ctx, info, id) {
   return { ok: true, head: `adopt  feature ${ctx.feature.name}`, lines: lines.concat(notes) };
 }
 
-/** /forge:approve <gate> [<id>]: checks what was presented, then appends the approval and saves the approved text. The id is the one the proposal printed. */
+/**
+ * /forge:approve D-nnn <id>: record that the user gave this answer. The id is the start of the hash of the row, so the record fits only this text.
+ * <remarks>The record is a typed-only ledger event with a seal in the protected store. decisions.problem asks for it; a row in the document alone proves nothing.</remarks>
+ */
+function approveDecision(ctx, name, id) {
+  const first = recordRefusal(ctx, name);
+  if (first) return first;
+  const place = decisions.placeOf(ctx);
+  const row = decisions.find(ctx, name);
+  if (!decisions.isAnswered(row)) return refusal('T18', `${name} is not an answered decision in ${place}. Nothing was recorded. Claude writes your answer there first.`, name);
+  if (id === null) return refusal('T17', `the id of the decision is missing. Nothing was recorded. Read ${name} in ${place} first. Type alone on one line: ${decisions.typedLine(row)}`, name);
+  if (id !== decisions.shortId(row)) {
+    return refusal('T04', `the text of ${name} changed after it was shown to you. Nothing was recorded. Read it again in ${place}, then type alone on one line: ${decisions.typedLine(row)}`, name);
+  }
+  if (decisions.isRecorded(ctx, row)) return refusal('T09', `decision ${name} is already recorded for this text.`, name);
+  require('../lib/store').append(ctx, decisions.EVENT, { id: name, hash: decisions.hashOf(row) });
+  const shown = row.lines.slice(0, MAX_DECISION_LINES);
+  if (row.lines.length > shown.length) shown.push(`and ${row.lines.length - shown.length} more lines`);
+  return { ok: true, head: `${name}  feature ${ctx.feature.name}`, lines: shown.concat('Recorded as your answer. Claude now runs the command again that asked for it.') };
+}
+
+/** /forge:approve <gate> <id>: checks what was presented, then appends the approval and saves the approved text. The id is the one the proposal printed. Only adopt works without it. */
 async function run(ctx, args, info) {
+  const id = args.length > 1 && ID_WORD.test(String(args[1])) ? String(args[1]).toLowerCase() : null;
+  if (DECISION_WORD.test(String(args[0]))) return approveDecision(ctx, String(args[0]).toUpperCase(), id);
   const gate = gates.parseGate(args[0]);
   if (!gate) return refusal('T00', usage(ALL_GATES));
-  const id = args.length > 1 && ID_WORD.test(String(args[1])) ? String(args[1]).toLowerCase() : null;
   return gate.kind === 'adopt' ? approveAdopt(ctx, info || {}, id) : approveGate(ctx, gate, info || {}, id);
 }
 

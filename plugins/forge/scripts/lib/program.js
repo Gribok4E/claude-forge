@@ -438,7 +438,7 @@ function checkStart(ctx, itemId, startSha, options) {
     const named = options && options.program;
     return refuse(named ? `${named} is not a program (tier L) of this repository.` : 'Only a program (tier L) has roadmap items. This branch has none.');
   }
-  if (!approval(program)) return refuse('The gate product is not approved. Run forgectl propose product. Then the user types /forge:approve product.');
+  if (!approval(program)) return refuse('The gate product is not approved. Run forgectl propose product. Then the user types the line that it prints.');
   const ref = typeof startSha === 'string' && startSha !== '' ? startSha : 'HEAD';
   const moved = drift(ctx, ref, options);
   if (!moved.ok) return refuse(`${moved.changed.join(', ')} changed after the approval of the gate product. Approve the gate product again before the next item starts.`);

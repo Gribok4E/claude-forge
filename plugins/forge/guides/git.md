@@ -26,7 +26,7 @@ When to commit:
 
 The never-list. Do not run these in any form. A hook denies most of them:
 
-- Never: `git push`; `--force`; `--no-verify`; `--no-gpg-sign` or `-c commit.gpgsign=false`.
+- Never: `git push`; `--force`; `--no-verify` or its short form `commit -n`; `--no-gpg-sign` or `-c commit.gpgsign=false`.
 - Never: `commit --amend`, `rebase` or `reset` on a commit that a remote has; `reset --hard`; `git clean`; `checkout -- .`; `restore .`; `git stash`.
 - Never: `add -A`, `add .`, `add -u`, `add -f`, `commit -a`.
 - Never: a new or renamed branch while a feature is armed.

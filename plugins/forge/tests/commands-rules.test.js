@@ -34,6 +34,7 @@ function armed(t, options) {
   put(ctx.feature.docsAbs, 'spec.md', SPEC);
   put(ctx.feature.docsAbs, 'decisions.md', read('rules-decisions.md'));
   put(ctx.feature.docsAbs, 'design.md', DESIGN);
+  if (!options || options.recorded !== false) helper.recordDecision(ctx, 'D-014');
   const run = (argv) => {
     chunks.length = 0;
     let code;
@@ -112,6 +113,18 @@ test('lint: errors are RED with exit 1; --draft prints them as questions with ex
   assert.match(draft.lines[0], /: 2 open$/);
   assert.ok(draft.lines.some((line) => line.endsWith('. Ask the user')));
   assert.strictEqual(store.lastEvent(ctx, 'rules.linted').data.draft, true);
+});
+
+test('lint: a decision that the user did not record accepts no risk; the line names what the user types (BK-025)', (t) => {
+  const { ctx, run } = armed(t, { recorded: false });
+  const wanted = /AB-004 line \d+: accepted risk: D-014 is not recorded by the user\. .*: \/forge:approve D-014 [0-9a-f]{6}(\. Ask the user)?$/;
+  const out = run(['lint']);
+  assert.strictEqual(out.code, 1);
+  assert.ok(out.lines.some((line) => wanted.test(line)), out.text);
+  helper.recordDecision(ctx, 'D-014');
+  assert.strictEqual(run(['lint']).code, 0);
+  put(ctx.feature.docsAbs, 'decisions.md', read('rules-decisions.md').replace(/(- D-014[^\n]*\n)/, '$1  Q: another text\n'));
+  assert.strictEqual(run(['lint']).code, 1, 'a changed text needs a new record');
 });
 
 test('lint: an unanswered decision does not accept a risk', (t) => {

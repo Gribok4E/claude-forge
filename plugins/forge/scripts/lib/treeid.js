@@ -54,6 +54,12 @@ function updateIndex(top, env, flag, paths) {
   }
 }
 
+/** Gives the copied index the time of the real one, cut to the second. git reads a file again when it is not older than its index: a newer copy hides an edit of the same size made right after a commit. */
+function keepIndexTime(realIndex, tempIndex) {
+  const seconds = Math.floor(fs.statSync(realIndex).mtimeMs / 1000);
+  fs.utimesSync(tempIndex, seconds, seconds);
+}
+
 /** Clears assume-unchanged and skip-worktree in the temp index, so "add -A" reads those files again. Skip-worktree stays on files missing on disk (sparse checkout). */
 function clearHidingBits(top, env) {
   const assumed = [];
@@ -84,6 +90,7 @@ function codeTreeId(top, options = {}) {
   try {
     if (fs.existsSync(realIndex)) {
       fs.copyFileSync(realIndex, tempIndex);
+      keepIndexTime(realIndex, tempIndex);
       clearHidingBits(top, env);
     }
     gitOk(top, ['add', '-A', '--', '.'], { env });

@@ -22,6 +22,7 @@ Start agents only with `forgectl brief <role> --mode <mode> [--part <x>]` and th
    Deep depth: at most 3 fix rounds.
 <!-- forge:end -->
 6. Run `forgectl ui shots`. In parallel start `forge:ui-reviewer`: one in mode `review` (kit and pilot), two in mode `rank` (the looks without names, in both orders), one in mode `walk` (pilot). Then run `forgectl ui check --findings <round>`.
+   - The gate `ui-kit` refuses when no reviewer answer was recorded. "not reviewed: packet-<n>": start that reviewer again. Never write its file yourself.
    - It prints "missed both seeded defects": start a fresh reviewer on the same packet.
    - Fix blocker and major findings. Never fix a look that may still be rejected. At most 2 fix rounds.
 7. Start one designer in mode `polish` on the pilot. Run `forgectl ui check --kit` again.

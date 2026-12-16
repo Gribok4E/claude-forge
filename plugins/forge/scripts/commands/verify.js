@@ -93,7 +93,7 @@ function runContract(ctx) {
     contract = plandoc.loadContract(ctx, { approved: true });
   } catch (err) {
     if (err.code !== 'EPLAN_NOFILE') throw err;
-    throw refuse(`no approved plan: ${err.message}. The user types /forge:approve ${small ? 'spec' : 'plan'}`);
+    throw refuse(`no approved plan: ${err.message}. Run: forgectl propose ${small ? 'spec' : 'plan'}, then the user types the line that it prints`);
   }
   let working = null;
   try {
@@ -163,7 +163,7 @@ function stateProblem(ctx, scope, n, contract) {
   }
   if (scope === 'milestone') {
     for (let k = 1; k < n; k += 1) {
-      if (!approved(ctx, 'm' + k)) return `M${k} is not approved. The user types: /forge:approve m${k}`;
+      if (!approved(ctx, 'm' + k)) return `M${k} is not approved. Run: forgectl propose m${k}, then the user types the line that it prints`;
     }
   } else {
     const missing = [];
@@ -175,7 +175,11 @@ function stateProblem(ctx, scope, n, contract) {
   if (removed.length > 0) return planGate.removedText(removed);
   const cards = taskloop.cards(ctx).filter((card) => scope === 'final' || evidence.milestoneNumber(card.milestone) === n);
   const notDone = cards.filter((card) => !st.tasks[card.id] || st.tasks[card.id].state !== 'done').map((card) => card.id);
-  if (notDone.length > 0) return label ? `tasks of ${label} not done: ${listed(notDone, 10)}` : `tasks not done: ${listed(notDone, 10)}`;
+  if (notDone.length > 0) {
+    const adopted = ctx.feature.control.extra && ctx.feature.control.extra.adopted === true;
+    const hint = adopted ? `. This feature was adopted: forgectl task start ${notDone[0]} (a task with a commit counts as done, then the next one)` : '';
+    return `tasks${label ? ` of ${label}` : ''} not done: ${listed(notDone, 10)}${hint}`;
+  }
   const dirty = dirtyCode(ctx);
   if (dirty.length > 0) return `uncommitted code: ${listed(dirty, 5)}. Evidence is for committed code.`;
   const fresh = baselineLib.isFresh(ctx, contract.verifyBlock);

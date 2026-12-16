@@ -227,7 +227,7 @@ function earlier(ctx, gate) {
   const upTo = docGates.includes(gate.name) ? docGates.indexOf(gate.name) : docGates.length;
   for (const name of docGates.slice(0, upTo)) {
     const record = control.gates[name];
-    const own = state.own(record, hashes[name]);
+    const own = state.ownOf(control, name, hashes[name]);
     if (own === 'approved') continue;
     if (own !== 'stale') return { why: 'missing', gate: name, file: null };
     const approved = record.approved.hashes;
@@ -638,7 +638,7 @@ async function runWith(ctx, argv, deps) {
       return 1;
     }
   }
-  if (!isAdopt && state.gatesFor(ctx.feature.control).includes(gate.name) && state.own(ctx.feature.control.gates[gate.name], hashes) === 'approved') {
+  if (!isAdopt && state.gatesFor(ctx.feature.control).includes(gate.name) && state.ownOf(ctx.feature.control, gate.name, hashes) === 'approved') {
     const cards = gate.name === 'plan' ? ' Edits of task cards below the marker need no approval: commit them.' : '';
     return refuse(ctx, 'P09', `gate ${gate.name} is already approved for this text: there is nothing to approve.${cards} Next: forgectl next`);
   }

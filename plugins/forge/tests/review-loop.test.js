@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { makeRepo } = require('./helpers/repo');
-const { armFixture, ctxFor, envFor, isolateGit } = require('./helpers/store');
+const { armFixture, ctxFor, envFor, isolateGit, recordDecision } = require('./helpers/store');
 const store = require('../scripts/lib/store');
 const findings = require('../scripts/lib/findings');
 const evidence = require('../scripts/lib/evidence');
@@ -18,7 +18,7 @@ isolateGit();
 
 const SPEC = '# Spec\n\n- AC-004.2 a refund above the paid amount is rejected\n- BR-012 total refund <= captured\n';
 const CODE = 'line 1\nline 2\nline 3\nline 4\nline 5\n';
-const DECISIONS = '## D-031\n\nAccepted: FD-001.\n\n## D-032\n\nAbout rounding.\n\n## D-033\n\nOne more round.\n';
+const DECISIONS = '## Log\n\n- D-031 rule decided 2026-12-01 round-1\n  Q: What now? A: accept FD-001\n  picked: other; by: user\n- D-032 rule decided 2026-12-01 round-1\n  Q: What now? A: about rounding\n  picked: other; by: user\n- D-033 rule decided 2026-12-01 round-1\n  Q: What now? A: one more round\n  picked: other; by: user\n';
 
 function setup(t, options) {
   const opts = Object.assign({ tier: 'M', depth: 'standard' }, options);
@@ -30,7 +30,6 @@ function setup(t, options) {
   repo.commit('feat: refund');
   const passed = new Set();
   findings.deps.quality = null;
-  findings.deps.specdoc = null;
   findings.deps.evidence = { testPassed: (c, name) => passed.has(name) };
   t.after(() => {
     for (const key of Object.keys(findings.deps)) delete findings.deps[key];
@@ -65,6 +64,11 @@ function setup(t, options) {
   api.events = (type) => store.events(ctx, { type });
   api.green = () => ctx.append('verify.recorded', { scope: 'final', verdict: 'green', ok: true, tree: ctx.live.tree() });
   api.practices = () => findings.practiceIds(ctx).map((id) => ({ id, status: 'na', reason: 'not touched' }));
+  api.reviewer = (extra) => ctx.append('agent.stopped', Object.assign({ role: 'reviewer', task: null, status: 'ok', blocked: false }, extra));
+  api.fix = (n) => {
+    repo.write('src/Refund.cs', CODE + `line 6 fix ${n}\n`);
+    return repo.commit(`fix: FD-001 try ${n}`);
+  };
   api.lenses = () => store.lastEvent(ctx, 'review.started').data.lenses;
   api.refuteBrief = (ids) => ctx.append('brief.written', { id: 'reviewer-refute-1', role: 'reviewer', agent: 'forge:reviewer', lines: 1, hash: 'h', base: null, refute: ids });
   return api;
@@ -78,6 +82,7 @@ function good(extra) {
 }
 
 async function addAll(s, findingsOf) {
+  s.reviewer();
   for (const lens of s.lenses()) {
     const result = await s.call('add', s.file({ lens, findings: (findingsOf && findingsOf[lens]) || [], practices: s.practices() }));
     assert.strictEqual(result.code, 0, result.text);
@@ -211,6 +216,7 @@ test('BK-042: a decision grants one extra round only once, and --accepted needs 
   await s.call('pack', '--scope', 'branch');
   await addAll(s, { all: [good({ severity: 'blocker', line: 2 }), good({ title: 'Other fault', line: 4 })] });
   await s.call('round');
+  recordDecision(s.ctx, 'D-033');
   assert.strictEqual((await s.call('round', '--more', 'D-033')).code, 1, 'CONTINUE');
   const twice = await s.call('round', '--more', 'D-033');
   assert.strictEqual(twice.code, 1);
@@ -218,6 +224,7 @@ test('BK-042: a decision grants one extra round only once, and --accepted needs 
   const other = await s.call('close', 'FD-002', '--accepted', 'D-032');
   assert.strictEqual(other.code, 1);
   assert.strictEqual(other.message, 'D-032: its entry does not name FD-002. The user decides about each finding: write FD-002 into the entry of that decision, then close again.');
+  recordDecision(s.ctx, 'D-031');
   assert.strictEqual((await s.call('close', 'FD-001', '--accepted', 'D-031')).code, 0);
 });
 
@@ -298,8 +305,8 @@ test('BK-121: a theory test matches by its name without the argument list, and t
 });
 
 test('BK-081: the finish summary says who reviewed: reviewer runs or none', () => {
-  const none = makeFinishWorld();
-  const later = makeFinishWorld();
+  const none = makeFinishWorld({ reviewer: false });
+  const later = makeFinishWorld({ reviewer: false });
   try {
     assert.ok(report.summary(none.ctx).extra.includes('Reviewed by: no reviewer run is recorded'));
     later.ctx.append('agent.stopped', { role: 'reviewer', task: null, status: 'ok', blocked: false });
@@ -309,5 +316,118 @@ test('BK-081: the finish summary says who reviewed: reviewer runs or none', () =
     clearFakes();
     none.repo.cleanup();
     later.repo.cleanup();
+  }
+});
+
+test('BK-038: a finding reported again after a fixed close is reopened, keeps its ID and needs a fix that comes later', async (t) => {
+  const s = setup(t, { tier: 'S' });
+  await s.call('pack', '--scope', 'branch');
+  await addAll(s, { all: [good()] });
+  const first = s.fix(1);
+  assert.strictEqual((await s.call('close', 'FD-001', '--fixed', first, '--no-test', 'a trivial check')).code, 0);
+  const stale = await s.call('add', s.file({ lens: 'all', practices: s.practices(), findings: [good()] }));
+  assert.ok(stale.lines.includes('finding 1: same as FD-001 (closed: fixed). Not reopened: the reviewer of this round read the code before the fix.'), stale.text);
+  s.green();
+  assert.strictEqual((await s.call('round')).lines[2], 'decision: CONTINUE');
+
+  await s.call('pack', '--scope', 'branch');
+  s.reviewer();
+  const again = await s.call('add', s.file({ lens: 'all', practices: s.practices(), findings: [good({ severity: 'minor', evidence: 'Line 3 still adds the amount and reads no captured value.' })] }));
+  assert.strictEqual(again.code, 0, again.text);
+  assert.ok(again.lines.includes('finding 1: same as FD-001 (closed: fixed). Reopened: the fix did not hold.'), again.text);
+  assert.ok(again.lines.includes('recorded 0 new findings, 1 reopened, rejected 0 (source review)'), again.text);
+  const found = findings.list(s.ctx).find((f) => f.id === 'FD-001');
+  assert.deepStrictEqual([found.open, found.end, found.round, found.reopened, found.severity], [true, null, 2, 1, 'major'], 'a lower severity does not make a reopened finding lighter');
+  s.green();
+  const round = await s.call('round');
+  assert.strictEqual(round.code, 1);
+  assert.strictEqual(round.lines[2], 'decision: ASK', 'round 2 of 2 with an open major goes to the user');
+  const old = await s.call('close', 'FD-001', '--fixed', first, '--no-test', 'a trivial check');
+  assert.strictEqual(old.code, 1, 'the first fix does not close it again');
+  assert.match(old.message, /is not a fix: it must come after/);
+  assert.ok((await s.call('list')).text.includes('reopened 1 time'));
+});
+
+test('BK-038: the loop ends: a reviewer that reports the same finding for ever is stopped by the round limit', async (t) => {
+  for (const [tier, max] of [['S', 2], ['M', 3]]) {
+    const s = setup(t, { tier });
+    let rounds = 0;
+    let decision = null;
+    for (let n = 1; n <= 10; n += 1) {
+      const packed = await s.call('pack', '--scope', 'branch');
+      if (packed.code !== 0) break;
+      rounds += 1;
+      await addAll(s, { [s.lenses()[0]]: [good()] });
+      assert.strictEqual(findings.open(s.ctx).length, 1, `tier ${tier} round ${n}: the repeat is open`);
+      assert.strictEqual((await s.call('close', 'FD-001', '--fixed', s.fix(n), '--no-test', 'a trivial check')).code, 0);
+      s.green();
+      decision = (await s.call('round')).lines[2];
+    }
+    assert.strictEqual(rounds, max, `tier ${tier}`);
+    assert.strictEqual(decision, 'decision: READY');
+    assert.strictEqual((await s.call('pack', '--scope', 'branch')).message, `review-check: round limit ${max} reached. Run forgectl review-check round.`);
+    assert.strictEqual(findings.list(s.ctx).length, 1, 'one finding, not one per round');
+  }
+});
+
+test('BK-038: an attack file added again after the fix does not reopen; a new attacker run does. Rejected and accepted findings stay closed', async (t) => {
+  const s = setup(t, { tier: 'S' });
+  await s.call('pack', '--scope', 'branch');
+  const file = s.file({ findings: [good({ lens: 'security' })] });
+  s.ctx.append('agent.stopped', { role: 'attacker', task: null, status: 'ok', blocked: false });
+  await s.call('add', file, '--source', 'attack');
+  assert.strictEqual((await s.call('close', 'FD-001', '--fixed', s.fix(1), '--no-test', 'a trivial check')).code, 0);
+  const same = await s.call('add', file, '--source', 'attack');
+  assert.ok(same.text.includes('Not reopened: no attacker ran after the fix.'), same.text);
+  assert.ok(same.text.includes('green for this code'), same.text);
+  s.ctx.append('agent.stopped', { role: 'attacker', task: null, status: 'ok', blocked: false });
+  const fresh = await s.call('add', file, '--source', 'attack');
+  assert.ok(fresh.text.includes('Reopened: the fix did not hold.'), fresh.text);
+  assert.ok(fresh.text.includes('1 open: not green.'), fresh.text);
+  recordDecision(s.ctx, 'D-031');
+  assert.strictEqual((await s.call('close', 'FD-001', '--accepted', 'D-031')).code, 0);
+  s.ctx.append('agent.stopped', { role: 'attacker', task: null, status: 'ok', blocked: false });
+  const accepted = await s.call('add', file, '--source', 'attack');
+  assert.ok(accepted.lines.includes('finding 1: same as FD-001 (closed: accepted). Not reopened.'), accepted.text);
+});
+
+test('BK-081: tier M: a round without a recorded run of forge:reviewer is never judged; the run before the answer file opens it', async (t) => {
+  const s = setup(t);
+  await s.call('pack', '--scope', 'branch');
+  const answers = () => Promise.all(s.lenses().map((lens) => s.call('add', s.file({ lens, findings: [], practices: s.practices() }))));
+  await answers();
+  s.green();
+  const text = 'review-check: round 1 has no recorded run of forge:reviewer. Start the reviewers with the briefs of the round, write their answers to the printed paths and add them again.';
+  const none = await s.call('round');
+  assert.strictEqual(none.code, 1);
+  assert.strictEqual(none.message, text);
+  assert.strictEqual(s.events('review.checked').length, 0);
+  assert.match((await s.call('pack', '--scope', 'branch')).message, /round 1 is open, no run of forge:reviewer is recorded/);
+  s.reviewer({ role: 'spec-checker' });
+  s.reviewer({ blocked: true });
+  assert.strictEqual((await s.call('round')).message, text, 'another role or a blocked stop is no review');
+  s.reviewer();
+  assert.strictEqual((await s.call('round')).message, text, 'the answer file was there before the reviewer');
+  await answers();
+  const ready = await s.call('round');
+  assert.strictEqual(ready.lines[2], 'decision: READY', ready.text);
+});
+
+test('BK-081: tier S and depth deep do not refuse; deep warns at the finish gate', async (t) => {
+  for (const options of [{ tier: 'S' }, { tier: 'M', depth: 'deep' }]) {
+    const s = setup(t, options);
+    await s.call('pack', '--scope', 'branch');
+    for (const lens of s.lenses()) await s.call('add', s.file({ lens, findings: [], practices: s.practices() }));
+    s.green();
+    assert.strictEqual((await s.call('round')).lines[2], 'decision: READY');
+    const gate = require('../scripts/gates/finish');
+    const lint = gate.lints(s.ctx).find((item) => item.name === 'reviewer').run();
+    if (options.tier === 'S') assert.deepStrictEqual(lint, { ok: true, lines: [] });
+    else {
+      assert.strictEqual(lint.warn, true);
+      assert.strictEqual(lint.lines[0], 'reviewer: no run of forge:reviewer is recorded for review round 1. Depth deep: forge cannot prove that a workflow started the reviewers. Check it before you approve.');
+      s.reviewer();
+      assert.strictEqual(gate.lints(s.ctx).find((item) => item.name === 'reviewer').run().ok, true);
+    }
   }
 });

@@ -40,6 +40,7 @@ function lenses(input) {
 }
 
 function reportAll(ctx, pack) {
+  ctx.append('agent.stopped', { role: 'reviewer', task: null, status: 'ok', blocked: false });
   for (const item of pack.agents) findings.report(ctx, { lens: item.lens, count: 0, rejected: 0, practices: [] });
 }
 

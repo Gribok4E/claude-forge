@@ -101,7 +101,18 @@ function reviewLint(ctx) {
     if (state.decision === 'READY') return green();
     const pack = `forgectl review-check pack --scope ${scope}`;
     if (state.round === 0) return red([`review: no review round for scope ${scope}. Run ${pack}`]);
+    if (state.reviewer.missing) return red([`review: round ${state.round} has no recorded run of forge:reviewer. Start the reviewers of the round and add their answers again (forgectl guide review), then run forgectl review-check round`]);
     return red([`review: round ${state.round} of ${state.max} says ${state.decision} (open ${state.open.blocker} blocker, ${state.open.major} major; final verify: ${state.evidence}). Run forgectl review-check round`]);
+  });
+}
+
+/** Depth deep: a warning when no reviewer run is recorded. The other depth refuses in the lint review. */
+function reviewerLint(ctx) {
+  return lint('reviewer', () => {
+    const control = ctx.feature.control;
+    const state = findings.roundState(ctx, { scope: scopeOf(ctx) });
+    if (control.depth !== 'deep' || control.tier === 'S' || state.round === 0 || state.reviewer.runs > 0) return green();
+    return warn(`reviewer: no run of forge:reviewer is recorded for review round ${state.round}. Depth deep: forge cannot prove that a workflow started the reviewers. Check it before you approve.`);
   });
 }
 
@@ -266,7 +277,7 @@ module.exports = {
   lints(ctx) {
     const small = isSmall(ctx);
     const list = [
-      parts.changeLint(ctx), reworkLint(ctx), doneLint(ctx), evidenceLint(ctx), reviewLint(ctx), findingsLint(ctx), fixLint(ctx), cleanLint(ctx), committedLint(ctx),
+      parts.changeLint(ctx), reworkLint(ctx), doneLint(ctx), evidenceLint(ctx), reviewLint(ctx), reviewerLint(ctx), findingsLint(ctx), fixLint(ctx), cleanLint(ctx), committedLint(ctx),
       subjectsLint(ctx), testGuideLint(ctx),
     ];
     if (!small) list.push(readmeLint(ctx), retroLint(ctx));

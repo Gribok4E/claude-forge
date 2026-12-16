@@ -4,7 +4,9 @@ const cleaner = require('../lib/cleaner');
 const created = require('../lib/created');
 const paths = require('../lib/paths');
 
-const USAGE = 'forgectl clean [--check] [--dry-run] [--drop <id,...>] [--keep <id> --reason "<text>"] [--images] [--machine]';
+const { quote } = cleaner;
+
+const USAGE = 'forgectl clean [--check] [--dry-run] [--drop <id,...>] [--keep <id,...> --reason "<text>"] [--images] [--machine]';
 const WORDS = {
   worktree: ['worktree', 'worktrees'], branch: ['branch', 'branches'], dir: ['temp folder', 'temp folders'], file: ['file', 'files'],
   cache: ['cache folder', 'cache folders'], tracked: ['tracked path', 'tracked paths'], compose: ['compose project', 'compose projects'],
@@ -33,10 +35,11 @@ function parse(argv) {
     else if (arg === '--images') opts.images = true;
     else if (arg === '--machine') opts.machine = true;
     else if (arg === '--drop') opts.drop = opts.drop.concat(value().split(',').map((id) => id.trim()).filter(Boolean));
-    else if (arg === '--keep') opts.keep = value();
+    else if (arg === '--keep') opts.keep = (opts.keep || []).concat(value().split(',').map((id) => id.trim()).filter(Boolean));
     else if (arg === '--reason') opts.reason = value();
     else throw usage();
   }
+  if (opts.keep !== null && opts.keep.length === 0) throw usage();
   if ((opts.keep === null) !== (opts.reason === null)) throw usage();
   const modes = [opts.check, opts.dryRun, opts.keep !== null, opts.machine, opts.drop.length > 0 || opts.images].filter(Boolean).length;
   if (modes > 1) throw usage();
@@ -95,6 +98,9 @@ function decidedItems(view) {
   const list = [];
   for (const item of view.keep) if (item.decided) list.push(itemLine(item.entry, 'kept: ' + (item.entry.reason || item.reason), false));
   for (const entry of view.unknown) if (entry.kept) list.push(itemLine(entry, 'kept: ' + entry.reason, false));
+  for (const record of view.keptRecords || []) {
+    if (!view.keep.some((item) => item.entry.id === record.id)) list.push(itemLine({ id: record.id, kind: 'worktree', ref: record.path }, 'kept record: ' + record.reason, false));
+  }
   return list;
 }
 
@@ -134,16 +140,22 @@ function runMachine(ctx) {
 
 function runKeep(ctx, opts) {
   const view = cleaner.plan(ctx, { sizes: false });
-  const known = view.keep.map((item) => item.entry.id).concat(view.unknown.map((entry) => entry.id), view.images.map((image) => image.id));
-  const removable = view.remove.find((entry) => entry.id === opts.keep);
-  const mayStay = removable && view.records.length === 0 && cleaner.KEEPABLE.includes(removable.kind);
-  if (!known.includes(opts.keep) && !mayStay) {
-    printRecordSteps(ctx, view);
-    if (removable) throw refusal(1, `clean: ${opts.keep} needs no decision of the user. Run forgectl clean, it removes the item.`);
-    throw refusal(1, `clean: ${opts.keep} is not a kept item. Run forgectl clean --dry-run to see the ids.`);
+  const ids = [];
+  for (const wanted of opts.keep) {
+    const found = cleaner.keepIds(ctx, view, wanted);
+    if (found === null) {
+      printRecordSteps(ctx, view);
+      if (view.remove.some((entry) => entry.id === wanted)) throw refusal(1, `clean: ${wanted} needs no decision of the user. Run forgectl clean, it removes the item.`);
+      throw refusal(1, `clean: ${wanted} is not a kept item. Run forgectl clean --dry-run to see the ids.`);
+    }
+    for (const id of found) if (!ids.includes(id)) ids.push(id);
   }
-  created.keep(ctx, opts.keep, 'user: ' + opts.reason);
-  ctx.out.line(`clean: ${opts.keep} is kept (${opts.reason.replace(/\s+/g, ' ').trim().slice(0, 100)}). The check no longer names it.`);
+  for (const id of ids) created.keep(ctx, id, 'user: ' + opts.reason);
+  const one = ids.length === 1;
+  ctx.out.line(`clean: ${ids.join(', ')} ${one ? 'is' : 'are'} kept (${opts.reason.replace(/\s+/g, ' ').trim().slice(0, 100)}). The check no longer names ${one ? 'it' : 'them'}.`);
+  const later = cleaner.kept(ctx);
+  if (later.commands.length > 0) ctx.out.lines(['to remove later, in a terminal outside Claude Code, in the repository folder:'].concat(later.commands.map((step) => '  ' + step)));
+  if (later.losing.length > 0) ctx.out.lines(['these delete work that is not merged or not committed:'].concat(later.losing.map((step) => '  ' + step)));
   return 0;
 }
 
@@ -194,8 +206,8 @@ function runDry(ctx, view) {
 const DENIED = /operation not permitted|EPERM|permission denied|read-only file system|EROFS/i;
 const AFTER = 'then: forgectl clean --check. Branches may stay: after the prune forgectl clean removes them, or --keep <id> --reason "<text>" keeps one. Do not run forgectl clean again before the prune: it stops at the same place. No sandbox setting helps, Claude Code keeps .git/worktrees read-only for Bash';
 
-function quote(text) {
-  return "'" + String(text).replace(/'/g, "'\\''") + "'";
+function keepLine(ids) {
+  return `or ask the user to keep them for now: forgectl clean --keep ${ids.join(',')} --reason "<text>". The finish report then lists them with these commands.`;
 }
 
 /**
@@ -217,9 +229,14 @@ function manualSteps(top, failed, records) {
   );
 }
 
+/** The branches of a plan that only a dead worktree record holds. */
+function heldBranches(view) {
+  return view.remove.filter((entry) => entry.kind === 'branch' && view.records.some((record) => record.branch === entry.ref));
+}
+
 /** The git commands for the dead worktree records of a plan and the branches that only they hold. */
 function recordSteps(ctx, view) {
-  const held = view.remove.filter((entry) => entry.kind === 'branch' && view.records.some((record) => record.branch === entry.ref));
+  const held = heldBranches(view);
   return view.records.length === 0 ? [] : manualSteps(ctx.repo.top, held.map((entry) => ({ entry })), view.records);
 }
 
@@ -229,6 +246,7 @@ function printRecordSteps(ctx, view) {
   ctx.out.line('if forgectl clean stops at the worktree records (the sandbox blocks .git/worktrees), the user runs these commands in a terminal outside Claude Code:');
   ctx.out.lines(steps.map((step) => '  ' + step));
   ctx.out.line('then: forgectl clean --check. Branches may stay: after the prune forgectl clean removes them, or --keep <id> --reason "<text>" keeps one');
+  ctx.out.line(keepLine(['prune'].concat(heldBranches(view).map((entry) => entry.id))));
 }
 
 async function runPlain(ctx, view) {
@@ -245,6 +263,9 @@ async function runPlain(ctx, view) {
     ctx.out.line('the sandbox stopped git (operation not permitted). Run these commands yourself, in a terminal outside Claude Code:');
     ctx.out.lines(steps.map((step) => '  ' + step));
     ctx.out.line(AFTER);
+    const standing = blocked.filter((item) => item.entry.kind === 'branch' || !(done.records || []).some((record) => paths.same(record.path, item.entry.ref)));
+    const ids = ((done.records || []).length > 0 ? ['prune'] : []).concat(standing.map((item) => item.entry.id));
+    ctx.out.line(keepLine(ids));
   }
   const open = tail(ctx, Object.assign({}, view, { keep: done.kept.filter((item) => !blocked.includes(item)) }));
   return open > 0 || steps.length > 0 ? 1 : 0;

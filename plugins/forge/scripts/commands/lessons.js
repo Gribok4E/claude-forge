@@ -106,7 +106,7 @@ function queue(ctx, opts) {
   }
   ctx.out.line(`queued as ${result.n} (${result.record.kind}): ${result.record.text}`);
   ctx.out.line(tagLine(result.record));
-  ctx.out.line(`The user saves it with: /forge:lessons accept ${result.n}`);
+  ctx.out.line(`The user types /forge:lessons to read it, then saves it with: /forge:lessons accept ${result.n}`);
   return 0;
 }
 

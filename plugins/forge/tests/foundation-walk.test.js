@@ -87,8 +87,10 @@ function shellInput(top, command) {
   };
 }
 
+let approveId = null;
+
 function typedCommand() {
-  return `node "${plugin.replace(/\\/g, '/')}/scripts/typed.js" approve --session "${SESSION}" spec`;
+  return `node "${plugin.replace(/\\/g, '/')}/scripts/typed.js" approve --session "${SESSION}" spec${approveId ? ' ' + approveId : ''}`;
 }
 
 function skillInput(top, invokedBy, promptId) {
@@ -99,7 +101,7 @@ function skillInput(top, invokedBy, promptId) {
 }
 
 function typedApprove(top) {
-  return node([path.join(plugin, 'scripts', 'typed.js'), 'approve', '--session', SESSION, 'spec'], top);
+  return node([path.join(plugin, 'scripts', 'typed.js'), 'approve', '--session', SESSION, 'spec', ...(approveId ? [approveId] : [])], top);
 }
 
 function silent(result, label) {
@@ -181,7 +183,7 @@ test('walk 4: propose spec, then an approval without a ticket and one called by 
   const proposed = forgectl(['propose', 'spec'], armed.top);
   assert.strictEqual(proposed.status, 0, proposed.stderr + proposed.stdout);
   assert.match(proposed.stdout, /^PROPOSAL spec {2}feature feat/);
-  assert.match(proposed.stdout, /\/forge:approve spec/);
+  approveId = /\/forge:approve spec ([0-9a-f]{6})$/m.exec(proposed.stdout)[1];
 
   const noTicket = typedApprove(armed.top);
   assert.strictEqual(noTicket.status, 0, noTicket.stderr);

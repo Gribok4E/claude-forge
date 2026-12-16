@@ -188,6 +188,7 @@ function open(ctx, options) {
   if (state.round > 0 && state.lensesMissing.length > 0) {
     throw fail('EOPEN', `round ${state.round} is open, lens ${state.lensesMissing[0]} has not reported.`);
   }
+  if (state.round > 0 && state.reviewer.missing) throw fail('EOPEN', `round ${state.round} is open, no run of forge:reviewer is recorded. Run forgectl review-check round.`);
   if (state.round >= state.max) throw fail('ELIMIT', `round limit ${state.max} reached. Run forgectl review-check round.`);
   const top = ctx.repo.top;
   const series = seriesOf(ctx, scope, milestone, state.fix);

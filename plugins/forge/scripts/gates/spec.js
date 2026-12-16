@@ -126,6 +126,13 @@ function stamp(file) {
   }
 }
 
+/** Tier S with UI mode S: the ui folder is approved with spec.md, so it must exist before the proposal. */
+function uiFolderProblems(ctx) {
+  const ui = ctx.feature.control.extra && ctx.feature.control.extra.ui;
+  if (ctx.feature.control.tier !== 'S' || !ui || ui.mode !== 'S' || fs.existsSync(path.join(ctx.feature.docsAbs, 'ui'))) return [];
+  return [problem('ui', 'ui', `UI mode S: the folder ${ctx.feature.docsRel}/ui/ is missing. It is approved with the spec. Run: forgectl ui init --mode S , then propose again.`)];
+}
+
 function fingerprint(ctx) {
   const dir = ctx.feature.docsAbs;
   const files = ['spec.md', 'decisions.md'].map((name) => path.join(dir, name)).concat(path.join(ctx.repo.top, ...domainRel(ctx).split('/')));
@@ -135,7 +142,7 @@ function fingerprint(ctx) {
   } catch (err) {
     seq = -1;
   }
-  return files.map(stamp).concat(seq).join('|');
+  return files.map(stamp).concat(fs.existsSync(path.join(dir, 'ui')), seq).join('|');
 }
 
 function approvedSet(ctx) {
@@ -285,6 +292,7 @@ function collect(ctx) {
   problems.push(...signalProblems(ctx, problems));
   problems.push(...ruleProblems(ctx, problems));
   problems.push(...planPartProblems(ctx));
+  problems.push(...uiFolderProblems(ctx));
   problems.push(...checkerProblems(ctx, docs));
   problems.push(...committedProblems(ctx));
   return { fatal: null, docs, cite, stats: spec.stats, problems };
@@ -450,7 +458,7 @@ function ruleTexts(specText, domainText) {
   const domain = typeof domainText === 'string' ? specdoc.parseDomain(plain(domainText)) : null;
   const out = new Map();
   for (const change of spec.changes.filter((item) => item.id)) {
-    const blocks = domain ? domain.rules.filter((rule) => rule.id === change.id).map((rule) => rule.block.join('\n')) : [];
+    const blocks = domain ? domain.rules.filter((rule) => rule.id === change.id).map((rule) => `${rule.under || ''}\n${rule.block.join('\n')}`) : [];
     const tables = spec.rules.filter((table) => table.id === change.id).map((table) => JSON.stringify([table.head, table.rows, table.properties, table.conds]));
     out.set(change.id, [change.how].concat(blocks, tables).join('\n'));
   }

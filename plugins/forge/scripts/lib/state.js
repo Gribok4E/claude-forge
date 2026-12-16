@@ -2,6 +2,7 @@
 
 const LIMITS = { gateRejections: 3, taskFails: 3, reworkRounds: 3 };
 const PHASE_OF = { spec: 'spec', 'ui-kit': 'ui', 'ui-flows': 'ui', design: 'design', plan: 'plan', product: 'product' };
+const RULES_HASH_SINCE = '1.2.0';
 const FREE_STATES = new Set(['paused', 'done', 'quick']);
 
 /** The document gates of a record, in order. */
@@ -22,6 +23,20 @@ function sameHashes(recorded, current) {
 function firstDiff(recorded, current) {
   const key = Object.keys(recorded || {}).find((k) => !current || current[k] !== recorded[k]);
   return key === undefined ? null : key;
+}
+
+function olderThan(version, limit) {
+  const parts = (text) => String(text).split('.').map((part) => parseInt(part, 10) || 0);
+  const [a, b] = [parts(version || '0'), parts(limit)];
+  const at = b.findIndex((n, i) => (a[i] || 0) !== n);
+  return at !== -1 && (a[at] || 0) < b[at];
+}
+
+/** True when only the hash of domain rules differs and the gate was approved before 1.2.0, which hashes a rule in another way. */
+function isUpgrade(gate, current) {
+  const recorded = gate.approved.hashes;
+  const keys = Object.keys(recorded).filter((key) => !current || current[key] !== recorded[key]);
+  return olderThan(gate.approved.forge, RULES_HASH_SINCE) && keys.length > 0 && keys.every((key) => key.includes('#rules:') && Boolean(current) && typeof current[key] === 'string');
 }
 
 function hasNewKey(proposed, approved) {
@@ -45,11 +60,23 @@ function own(gate, current) {
   return 'none';
 }
 
+/** The new IDs of the open change that have no coverage row in the approved plan. Only gate plan holds them: see the fold of change.assessed. */
+function uncoveredIds(control, gate) {
+  const change = gate === 'plan' && control ? control.change : null;
+  return change && change.uncovered ? Object.keys(change.uncovered) : [];
+}
+
+/** Own state of a document gate of a record: own(), or uncovered for an approved plan that does not hold every new ID of the open change. */
+function ownOf(control, gate, current) {
+  const value = own(control.gates[gate], current);
+  return value === 'approved' && uncoveredIds(control, gate).length > 0 ? 'uncovered' : value;
+}
+
 function isNewer(control) {
   return (typeof control.v === 'number' && control.v > 1) || Boolean(control.damaged && control.damaged.code === 'newer');
 }
 
-/** The code lock: { code, why, gate, doc }. Uses only the control record and the live document hashes. */
+/** The code lock: { code, why, gate, doc }, plus upgrade: true when the approval is older than the hash form of the domain rules. Uses only the control record and the live document hashes. */
 function lock(control, hashes) {
   const result = (code, why, gate, doc) => ({ code, why, gate: gate || null, doc: doc || null });
   if (!control || (!control.state && !control.damaged)) return result('free', 'no-feature');
@@ -60,9 +87,10 @@ function lock(control, hashes) {
   for (const name of gatesFor(control)) {
     const gate = control.gates[name];
     const current = hashes && hashes[name];
-    const state = own(gate, current);
+    const state = ownOf(control, name, current);
     if (state !== 'approved') {
-      return result('locked', state, name, state === 'stale' ? firstDiff(gate.approved.hashes, current) : null);
+      const locked = result('locked', state, name, state === 'stale' ? firstDiff(gate.approved.hashes, current) : null);
+      return state === 'stale' && isUpgrade(gate, current) ? Object.assign(locked, { upgrade: true }) : locked;
     }
   }
   return result('open', 'approved');
@@ -97,7 +125,7 @@ function documentWalk(control, hashes, out) {
   const names = gatesFor(control);
   let first = null;
   for (const name of names) {
-    const state = own(control.gates[name], hashes[name]);
+    const state = ownOf(control, name, hashes[name]);
     out.gates.push({ gate: name, own: state, effective: state === 'approved' && !first });
     if (state === 'stale') out.stale.push(name);
     if (state === 'approved' && first) out.blocked.push(name);
@@ -122,18 +150,28 @@ function milestoneWalk(control, out) {
   return current;
 }
 
+/** The way back for new IDs without a coverage row in the approved plan.md. */
+function rowText(ids) {
+  return `write the coverage row and the task of ${ids.slice(0, 8).join(', ')}${ids.length > 8 ? ` (+${ids.length - 8} more)` : ''} in plan.md, commit it, run forgectl change impact, then forgectl propose plan`;
+}
+
 function documentPhase(control, first, out) {
   const gate = control.gates[first.name];
   const untouched = !gate || (!gate.approved && !gate.proposed && gate.proposals === 0);
   out.phase = first.isFirst && first.own === 'none' && untouched && !control.playback ? 'discover' : PHASE_OF[first.name];
   if (first.own === 'proposed') {
     out.awaited = first.name;
-    out.next = { who: 'user', cmd: '/forge:approve ' + first.name };
+    out.next = { who: 'user', cmd: approveLine(gate, first.name) };
   } else if (first.own === 'stale') {
     out.reopened = first.name;
     out.next = control.change && control.change.id
       ? { who: 'claude', cmd: `forgectl change impact, then forgectl propose ${first.name} (change ${control.change.id} is open)` }
-      : { who: 'user', cmd: '/forge:change <what changed>, or undo the edit' };
+      : out.lock.upgrade
+        ? { who: 'claude', cmd: `forgectl propose ${first.name}, then the user types the line that it prints` }
+        : { who: 'user', cmd: '/forge:change <what changed>, or undo the edit' };
+  } else if (first.own === 'uncovered') {
+    out.reopened = first.name;
+    out.next = { who: 'claude', cmd: rowText(uncoveredIds(control, first.name)) + ` (change ${control.change.id} is open)` };
   } else if (first.own === 'redo') {
     out.next = { who: 'claude', cmd: 'forgectl propose ' + first.name };
   } else {
@@ -155,7 +193,7 @@ function buildPhase(control, tree, out) {
   const proposed = control.gates[scope.gate] && control.gates[scope.gate].proposed;
   if (out.evidence === 'fresh' && proposed && proposed.tree === tree) {
     out.awaited = scope.gate;
-    out.next = { who: 'user', cmd: '/forge:approve ' + scope.gate };
+    out.next = { who: 'user', cmd: approveLine(control.gates[scope.gate], scope.gate) };
   } else if (out.evidence === 'fresh') {
     const cmd = scope.gate === 'finish' ? 'forgectl done; when it prints READY: forgectl propose finish' : 'forgectl propose ' + scope.gate;
     out.next = { who: 'claude', cmd };
@@ -241,4 +279,9 @@ function proposalId(hashes, args) {
   return require('node:crypto').createHash('sha256').update(text).digest('hex').slice(0, 6);
 }
 
-module.exports = { gatesFor, own, proposalId, lock, compute, frozen, LIMITS };
+/** The line the user types to approve the open proposal of a gate record: /forge:approve <gate> <id>. */
+function approveLine(gate, name) {
+  return `/forge:approve ${name} ${proposalId(gate.proposed.hashes, [])}`;
+}
+
+module.exports = { gatesFor, own, ownOf, uncoveredIds, rowText, isUpgrade, proposalId, approveLine, lock, compute, frozen, LIMITS };

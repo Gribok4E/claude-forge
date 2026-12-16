@@ -7,7 +7,7 @@ const { DELIMITER } = require('../lib/catalogue');
 
 const NAME = /^[A-Za-z0-9:_-]{1,60}$/;
 
-const EXAMPLES = { 'forge:approve': '/forge:approve design', 'forge:lessons': '/forge:lessons accept 14', 'forge:pause': '/forge:pause' };
+const EXAMPLES = { 'forge:approve': '/forge:approve <gate> <id>', 'forge:lessons': '/forge:lessons accept 14', 'forge:pause': '/forge:pause' };
 
 const messages = {
   'K-NOTUSER': (name) => `forge: /${name} counts only when the user types it. Nothing changed. Do not try another way. Tell the user to type it alone on one line.`,

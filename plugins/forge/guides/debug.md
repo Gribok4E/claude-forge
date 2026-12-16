@@ -12,7 +12,7 @@ A third failed run stops the task. So find the cause before you run again.
    - Do not widen the card to get around the failure.
    - Do not add a retry, a sleep or a skip.
 5. Run `forgectl task green <T>`.
-6. A third red prints `STOP`. Report to the user: the test, your guess and what you ruled out. Ask what to do. After the answer is written as `D-nnn` in `decisions.md`: `forgectl task retry <T> --decision D-nnn`.
+6. A third red prints `STOP`. Report to the user: the test, your guess and what you ruled out. Ask what to do. After the answer is written as `D-nnn` in `decisions.md` and recorded by the user (`forgectl guide asking`, "Recorded decision"): `forgectl task retry <T> --decision D-nnn`.
 
 Cases:
 - The run ended as `error` (the command did not start, a timeout, the stack is down): this is not a failed run. Fix the environment. Two errors in a row: `/forge:doctor`, and tell the user.

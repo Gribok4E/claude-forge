@@ -17,7 +17,7 @@ const SMALL_GUIDE = 'small';
 const PROGRAM_GUIDE_OF_PHASE = { discover: 'discover-product' };
 const GUIDE_OF_GATE = { spec: 'spec', 'ui-kit': 'ui', 'ui-flows': 'ui', design: 'design', plan: 'plan', finish: 'finish', product: 'program' };
 const LOCK_WHY = {
-  none: 'not approved', proposed: 'waiting for approval', stale: 'changed after approval', redo: 'changed after it was presented',
+  none: 'not approved', proposed: 'waiting for approval', stale: 'changed after approval', redo: 'changed after it was presented', uncovered: 'has no coverage row for a new ID',
   damaged: 'record damaged', newer: 'written by a newer forge', ambiguous: 'two features fit',
 };
 const ADOPT_CMD = '/forge:approve adopt';
@@ -316,7 +316,7 @@ function resumeLines(ctx, options) {
   if (s.state === 'quick') return [];
   if (!options || !options.bound) {
     return [
-      `Forge feature "${name}" is active on this branch (phase ${s.phase}${s.awaited ? `, waiting for /forge:approve ${s.awaited}` : ''}).`,
+      `Forge feature "${name}" is active on this branch (phase ${s.phase}${s.awaited ? `, waiting for ${s.next.cmd}` : ''}).`,
       'Type /forge:start to continue it. Do not continue it on your own.',
     ];
   }
@@ -324,7 +324,7 @@ function resumeLines(ctx, options) {
   const lines = [
     'Forge state, read from files now. It wins over any summary above.',
     `feature ${name} | branch ${c.branch || ctx.branch || '(none)'} | ${tierText(c)} | forge ${ctx.version}`,
-    `phase ${phaseText(s)}${s.awaited ? `, waiting for /forge:approve ${s.awaited}` : ''} | ${codeText(s)}`,
+    `phase ${phaseText(s)}${s.awaited ? `, waiting for ${s.next.cmd}` : ''} | ${codeText(s)}`,
     gatesLine(s),
     currentTaskText(c) + evidence,
     lastEventsText(ctx),
@@ -382,12 +382,10 @@ function damagedCard(ctx, s, name) {
 
 function waitingCard(ctx, s, name) {
   const gate = s.awaited;
-  const record = ctx.feature.control.gates[gate];
-  const id = record && record.proposed ? ' ' + require('./state').proposalId(record.proposed.hashes, []) : '';
   const isDocument = s.lock.code === 'locked' || s.phase === 'product';
   const lines = [
     `forge: ${name} | phase ${s.phase} | waiting for the user`,
-    `The user types: /forge:approve ${gate}${id}`,
+    `The user types: ${s.next.cmd}`,
     isDocument
       ? `Stop here. Do not edit code. Feedback from the user: change the document, then run forgectl propose ${gate} again.`
       : `Stop here. Feedback from the user: run forgectl rework, change the code, run verify, then run forgectl propose ${gate} again.`,
@@ -462,6 +460,7 @@ function nextParts(ctx, options) {
     const change = changeLines(ctx);
     if (change.length > 0) return only(lines.concat(change));
   }
+  if (s.reopened && s.lock.upgrade && s.state !== 'paused') return only(lines.concat(`Run: ${s.next.cmd.split(',')[0]} . Show its output and stop. The user then types the approval.`));
   if (s.reopened || s.state === 'paused') return only(lines.concat('Stop here. Tell the user the lines above.'));
   if (s.phase === 'done' && s.next.who === 'claude') return only(lines.concat(/--update/.test(s.next.cmd) ? AFTER_FIX : AFTER_FINISH));
   const guide = guideOfPhase(s.phase, ctx.feature ? ctx.feature.control.kind : null);

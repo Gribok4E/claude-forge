@@ -136,4 +136,4 @@ function run(h, load) {
   return h.out.deny(lockText(h, result, load || optional) + gate.denyTail(record(h, result)));
 }
 
-module.exports = { blocking: true, scope: 'armed', run, depsFor };
+module.exports = { blocking: true, scope: 'armed', run, depsFor, lockText, record };

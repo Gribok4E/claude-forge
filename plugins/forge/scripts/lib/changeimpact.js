@@ -124,7 +124,7 @@ function gateStates(ctx) {
   return docGates(ctx).map((gate) => {
     const now = {};
     for (const key of Object.keys(control.gates[gate].approved.hashes || {})) now[key] = live.hashKey(ctx.repo.top, key);
-    return { gate, own: state.own(control.gates[gate], now) };
+    return { gate, own: state.ownOf(control, gate, now) };
   });
 }
 
@@ -259,10 +259,39 @@ function rebuildList(tasks, milestones) {
   return out;
 }
 
+/** The coverage rows of the approved plan.md: { id: row }, or null before the first plan approval. */
+function plannedRows(ctx) {
+  if (!docGates(ctx).includes('plan')) return null;
+  return plandoc.coverage(approved.text(ctx, 'plan', ctx.feature.docsRel + '/plan.md') || '', [], { tier: 'M', known: [] }).map;
+}
+
+/** The flows without a row in the approved plan.md. The gate ui-flows hashes the whole ui folder, so there is no text to compare. */
+function newFlows(ctx) {
+  const rows = plannedRows(ctx);
+  return rows === null ? [] : plandoc.provenIds(ctx).filter((id) => id.startsWith('FL-') && !rows[id]);
+}
+
+/**
+ * The new IDs of the change that need a coverage row: { uncovered, unplanned }.
+ * @remarks `uncovered`: no row in the plan text now. `unplanned`: no row in the approved plan.md, so gate plan must be approved again.
+ * The IDs of earlier impact runs count too: after the spec approval they are no longer "added". Before the first plan approval nothing is unplanned.
+ */
+function newIds(ctx, added, covered) {
+  const control = ctx.feature.control;
+  const record = current(ctx);
+  const earlier = record && record.state === 'open' && record.impact && Array.isArray(record.impact.uncovered) ? record.impact.uncovered : [];
+  const named = uniq(added.concat(state.uncoveredIds(control, 'plan'), earlier)).filter((id) => COVERED.test(id));
+  if (named.length === 0) return { uncovered: [], unplanned: [] };
+  const alive = new Set(plandoc.provenIds(ctx));
+  const ids = named.filter((id) => alive.has(id));
+  const rows = plannedRows(ctx);
+  return { uncovered: ids.filter((id) => !covered[id]), unplanned: rows === null ? [] : ids.filter((id) => !rows[id]) };
+}
+
 /**
  * The impact of the edits made after the approvals (it writes nothing):
- * { docs, gates, changed, added, removed, editorial, cards, tasks: [{ id, state, stale }], uncovered, contract, frozenTests, milestones, rebuild }.
- * @remarks `contract` is true when the contract part of plan.md changed. An added ID without a coverage row puts gate plan in `gates`.
+ * { docs, gates, changed, added, removed, editorial, cards, tasks: [{ id, state, stale }], uncovered, unplanned, contract, frozenTests, milestones, rebuild }.
+ * @remarks `contract` is true when the contract part of plan.md changed. An added ID without a coverage row in the approved plan.md puts gate plan in `gates`: see newIds.
  */
 function compute(ctx) {
   const control = needFeature(ctx).control;
@@ -280,14 +309,15 @@ function compute(ctx) {
     quiet = quiet.concat(found.sourceOnly || []);
   }
   if (control.tier !== 'S' && !docs.some((doc) => doc.part === 'contract')) cards = cardDelta(ctx);
+  if (docs.some((doc) => doc.gate === 'ui-flows')) ids.added.push(...newFlows(ctx));
   const affected = uniq(ids.changed.concat(ids.removed));
   const hit = hitter(affected, quiet);
   const text = planText(ctx);
   const tasks = taskRows(ctx, text, hit, affected.length > 0);
   const covered = plandoc.coverage(text, [], { tier: control.tier === 'S' ? 'S' : 'M', known: [] }).map;
   const milestones = control.tier === 'S' ? [] : milestonesHit(text, hit, tasks);
-  const uncovered = uniq(ids.added).filter((id) => COVERED.test(id) && !covered[id]);
-  const needsPlan = (gate) => gate === 'plan' && uncovered.length > 0;
+  const { uncovered, unplanned } = newIds(ctx, uniq(ids.added), covered);
+  const needsPlan = (gate) => gate === 'plan' && unplanned.length > 0;
   return {
     docs: uniq(docs.map((doc) => shortName(ctx, doc.rel))),
     gates: state.gatesFor(control).filter((gate) => docs.some((doc) => doc.gate === gate) || needsPlan(gate)),
@@ -298,6 +328,7 @@ function compute(ctx) {
     cards: uniq(cards),
     tasks: tasks.map((task) => ({ id: task.id, state: task.state, stale: task.stale })),
     uncovered,
+    unplanned,
     contract: docs.some((doc) => doc.part === 'contract'),
     frozenTests: frozenTests(ctx, tasks, hit),
     milestones,
@@ -340,7 +371,7 @@ function assess(ctx) {
   const impact = compute(ctx);
   const staled = staleScope(ctx, impact);
   const red = redScope(ctx, impact);
-  if (impact.docs.length === 0) {
+  if (impact.docs.length === 0 && impact.unplanned.length === 0) {
     return { change: close(ctx, Object.assign({}, record, { impact, docHashes: docHashes(ctx), computedAt: ctx.now().toISOString() }), 'empty'), impact, empty: true, staled };
   }
   if (staled.tasks.length > 0 || staled.milestones.length > 0 || staled.final) {
@@ -348,10 +379,10 @@ function assess(ctx) {
     if (staled.final) data.final = true;
     ctx.append('evidence.staled', data);
   }
-  ctx.append('change.assessed', {
+  ctx.append('change.assessed', Object.assign({
     id: record.id, gates: impact.gates, changed: impact.changed, added: impact.added, removed: impact.removed,
     staleTasks: staled.tasks, staleMilestones: staled.milestones.map((n) => 'M' + n), redTasks: red,
-  });
+  }, impact.unplanned.length > 0 ? { uncovered: impact.unplanned } : {}));
   if (typeof ctx.reload === 'function') ctx.reload();
   const next = Object.assign({}, record, { impact, docHashes: docHashes(ctx), computedAt: ctx.now().toISOString() });
   return { change: save(ctx, next), impact, empty: false, staled };
@@ -413,17 +444,17 @@ function open(ctx, id) {
   return save(ctx, { v: VERSION, id, state: 'open', text, openedAt: ctx.now().toISOString(), approvedAtOpen: gates, docHashes: null, computedAt: null, impact: null });
 }
 
-/** The added IDs of the impact run that still have no coverage row in plan.md (tier M and L). */
+/** The added IDs of the impact run that still have no coverage row in plan.md, when gate plan is approved. An impact run of forge 1.1.0 has no mark in the control record. */
 function stillUncovered(ctx, record) {
   const list = (record.impact && Array.isArray(record.impact.uncovered)) ? record.impact.uncovered : [];
-  if (list.length === 0 || ctx.feature.control.tier === 'S' || !state.gatesFor(ctx.feature.control).includes('plan')) return [];
+  if (list.length === 0 || !docGates(ctx).includes('plan')) return [];
   const covered = plandoc.coverage(planText(ctx), [], { tier: 'M', known: [] }).map;
   return list.filter((id) => !covered[id]);
 }
 
 /**
  * The state of the change: { change, open, waiting: [{ gate, own }], fresh, closedNow }.
- * @remarks An added ID without a coverage row keeps gate plan in `waiting` (own 'uncovered') until the row is in plan.md.
+ * @remarks An added ID without a coverage row in the approved plan.md keeps gate plan in `waiting` (own 'uncovered') and code locked.
  * An open change is closed here, once, when its impact run is fresh and every approved document gate holds its approved text again.
  */
 function status(ctx) {

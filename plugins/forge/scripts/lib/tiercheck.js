@@ -101,9 +101,7 @@ function smallReasons(ctx, options) {
 function mediumReasons(ctx) {
   const text = readOrNull(path.join(ctx.feature.docsAbs, 'plan.md'));
   if (text === null) return [];
-  const items = specdoc.loadDocs(ctx).decisions.items;
-  const isAnswered = (id) => items.some((item) => item.id === id && item.state === 'decided' && item.f.picked !== 'default');
-  const problem = plandoc.sizeProblem(text, isAnswered);
+  const problem = plandoc.sizeProblem(text, (id) => require('./decisions').problem(ctx, id));
   return problem ? [{ rule: 'size', evidence: problem }] : [];
 }
 

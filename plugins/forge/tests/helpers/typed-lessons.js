@@ -24,4 +24,15 @@ function allowPlanted(personal) {
   protectedStore.recordLesson(personal, rows);
 }
 
-module.exports = { allowPlanted };
+/** The user types /forge:lessons and reads every pending candidate. */
+function showPending(ctx) {
+  require('../../scripts/lib/lesson-write').markShown(ctx, L.readAll(ctx).pending);
+}
+
+/** The user reads the list, then accepts. */
+function acceptShown(ctx, numbers) {
+  showPending(ctx);
+  return require('../../scripts/lib/lesson-write').accept(ctx, numbers);
+}
+
+module.exports = { allowPlanted, showPending, acceptShown };

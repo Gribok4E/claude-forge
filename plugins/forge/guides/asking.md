@@ -18,6 +18,10 @@ Exit: forgectl lint decisions
 10. Subagents never ask. Their `Questions:` rows join the next round.
 11. Technical details that are cheap to change are not asked: decide, log with `forgectl note "<text>"`, and they appear under `Decided by forge` at the gate.
 
+Recorded decision: a decision that lets a check pass (`--unchanged`, `task retry`, `reopen-test --decision`, `--accepted`, `--deferred`, `--more`, `targets confirm --accept`, `risk D-nnn`, a destructive data change, `size-accepted`) counts only when the user records it.
+- Write the answer as a `D-nnn` row and run the command. It refuses and prints the line `/forge:approve D-nnn <id>`. Show the user the text of the row and that line, then stop.
+- The user types the line alone on one line. Then run the same command again. A later change of the row needs a new record. Every other decision needs no record.
+
 New product: round 1 always holds goal, users, in scope, out of scope, first slice.
 Existing repo: round 1 confirms the area and the word map (the user's word = the code name = the ticket word).
 Depth deep and depth standard use the same style.

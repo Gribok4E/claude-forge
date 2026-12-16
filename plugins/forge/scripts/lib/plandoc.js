@@ -643,25 +643,29 @@ function world(ctx, tier) {
     laterItem: Boolean(control.program) && typeof extra.roadmapItem === 'string' && extra.roadmapItem !== 'F-00',
     hasUi: control.ui === true,
     kitMode: extra.ui && extra.ui.kitMode,
+    ctx,
   };
 }
 
-function answered(docs, id) {
-  const item = docs.decisions.items.find((entry) => entry.id === id);
-  return Boolean(item) && item.state === 'decided' && item.f.picked !== 'default';
+/** The IDs in the documents now that need a coverage row: AC, AB, S and FL. At tier S only AC. A withdrawn ID does not count. */
+function provenIds(ctx) {
+  const tier = needFeature(ctx).control.tier;
+  const w = world(ctx, tier);
+  return tier === 'S' ? w.acs : [...w.acs, ...w.abuse, ...w.signals, ...w.flows];
 }
 
 /**
- * The size rule P9 on a plan text: null, or the text of the problem. isAnswered(id) says if a D-nnn is answered by the user.
+ * The size rule P9 on a plan text: null, or the text of the problem. problemOf(id) gives the text why a D-nnn is no recorded answer of the user, or null.
  * @remarks Cards with milestone finish do not count: review and finish add them after the plan approval.
  */
-function sizeProblem(text, isAnswered) {
+function sizeProblem(text, problemOf) {
   const milestones = parseMilestones(text).length;
   const tasks = parseTasks(text).filter((item) => item.milestone !== 'finish').length;
   if (milestones <= MAX_MILESTONES && tasks <= MAX_TASKS) return null;
   const accepted = parseBudgets(text)['size-accepted'];
-  if (accepted && isAnswered(accepted)) return null;
-  const tail = accepted ? `${accepted} is not a decision the user answered.` : 'Split the feature, or ask the user and write "size-accepted: D-nnn" into the budgets block.';
+  const open = accepted ? problemOf(accepted) : null;
+  if (accepted && !open) return null;
+  const tail = accepted ? open : 'Split the feature, or ask the user and write "size-accepted: D-nnn" into the budgets block.';
   return `the plan has ${milestones} milestones and ${tasks} tasks (limits: ${MAX_MILESTONES} and ${MAX_TASKS}). ${tail}`;
 }
 
@@ -754,7 +758,7 @@ function lintTasks(w, text, cover, milestones, budgets, add) {
     if (own.length > limit) add('P8', `${milestone.id} has ${own.length} tasks, at most ${limit}`);
     if (own.length === 0) add('P8', `${milestone.id} has no task`);
   }
-  const size = sizeProblem(text, (id) => answered(w.docs, id));
+  const size = sizeProblem(text, (id) => require('./decisions').problem(w.ctx, id));
   if (size) add('P9', size);
   lintTaskRefs(w, tasks, milestones, add);
   lintWithdrawn(text, tasks, add);
@@ -1037,5 +1041,5 @@ function summaryLines(text) {
 
 module.exports = {
   MARKER, FIXES, LEVELS, split, contractHash, tokenize, commandProblem, verifyBlock, parseVerify, parseMilestones, coverage, parseProtected, parseBudgets,
-  parseGapTable, parseM1Scope, noTaskSections, parseTasks, withdrawnTasks, cardProblems, fixCardProblems, task, sizeProblem, lintPlan, loadContract, lastGapChoices, weakened, summaryLines,
+  parseGapTable, parseM1Scope, noTaskSections, parseTasks, withdrawnTasks, cardProblems, fixCardProblems, task, sizeProblem, provenIds, lintPlan, loadContract, lastGapChoices, weakened, summaryLines,
 };

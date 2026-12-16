@@ -111,15 +111,17 @@ function traceExamples(docs, known, out) {
   }
 }
 
-/** The IDs of the task cards in the plan part of a tier S spec.md. */
+/** The task cards of the plan: plan.md, or the plan part of a tier S spec.md: { live, withdrawn } (sets of IDs). */
 function cardIds(docs) {
-  if (docs.tier !== 'S') return new Set();
-  return new Set(require('./plandoc').parseTasks(docs.texts.spec).map((card) => card.id));
+  const plandoc = require('./plandoc');
+  const text = (docs.tier === 'S' ? docs.texts.spec : docs.texts.plan) || '';
+  const ids = (list) => new Set(list.map((card) => card.id));
+  return { live: ids(plandoc.parseTasks(text)), withdrawn: ids(plandoc.withdrawnTasks(text)) };
 }
 
 /**
  * T21: each decided rule or scope decision names what carries it.
- * @remarks A task card of spec.md (tier S) carries a scope decision only. A rule needs an ID that a test can prove.
+ * @remarks A task card of plan.md (tier S: of spec.md) carries a scope decision only. A rule needs an ID that a test can prove.
  */
 function traceCarriers(docs, known, out) {
   const cards = cardIds(docs);
@@ -130,8 +132,8 @@ function traceCarriers(docs, known, out) {
       out.push(problem('T21', item.id, `${item.id} has no carrier (R, AC, BR, A) and no "no effect (reason)"`));
     } else if (!/^no effect \(.+\)$/.test(carrier)) {
       for (const id of carrier.split(',').map((part) => part.trim()).filter(Boolean)) {
-        if (known.withdrawn.has(id)) out.push(problem('T21', item.id, `${item.id}: carrier ${id} is withdrawn`));
-        else if (cards.has(id)) {
+        if (known.withdrawn.has(id) || (cards.withdrawn.has(id) && !cards.live.has(id))) out.push(problem('T21', item.id, `${item.id}: carrier ${id} is withdrawn`));
+        else if (cards.live.has(id)) {
           if (item.kind !== 'scope') out.push(problem('T21', item.id, `${item.id}: carrier ${id} is a task card. A rule decision needs an R, AC, BR or A`));
         } else if (!known.own.has(id) && !known.rules.has(id) && !known.rows.has(id)) out.push(problem('T21', item.id, `${item.id}: carrier ${id} does not exist`));
       }

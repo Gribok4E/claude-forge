@@ -31,4 +31,4 @@ Cases:
 - `task start` refuses while code is locked. A card added to `spec.md` by mistake: `forgectl change revert spec.md`.
 - `spec.md` must change after its approval: the user types `/forge:change <text>` (`forgectl guide change`). An edit by mistake: `forgectl change revert spec.md`.
 - The change is even smaller (a rename, a text, a few lines): tell the user about `/forge:quick`. It has no document and no gate.
-- A new screen forces tier M. A small UI change stays in tier S and is part of the gate `spec`.
+- A new screen forces tier M. A small UI change stays in tier S and is part of the gate `spec`. With UI mode S the folder `docs/<feature>/ui/` must exist before `forgectl propose spec`; it is missing: `forgectl ui init --mode S`.

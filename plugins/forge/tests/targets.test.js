@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { makeRepo } = require('./helpers/repo');
-const { armFixture, ctxFor, envFor, isolateGit, SESSION } = require('./helpers/store');
+const { armFixture, ctxFor, envFor, isolateGit, recordDecision, SESSION } = require('./helpers/store');
 const shop = require('./fixtures/11-sharing/shop');
 const store = require('../scripts/lib/store');
 
@@ -67,7 +67,7 @@ function run(repo, argv, options) {
 }
 
 function writeDecisions(repo, entries) {
-  repo.write('docs/feat/decisions.md', '# Decisions\n\n' + entries.join('\n') + '\n');
+  repo.write('docs/feat/decisions.md', '# Decisions\n\n## Log\n\n' + entries.join('\n') + '\n');
 }
 
 function decision(id, state, picked, text) {
@@ -476,6 +476,8 @@ test('confirm refuses: no decision row, open decision, decided by forge, name no
     r = accept(name, 'D-007');
     assert.deepEqual([r.code, r.err], [1, `targets confirm: "${name}" is not in the current map. Run forgectl targets.`]);
   }
+  r = accept('devsql01.corp.example', 'D-007');
+  assert.match(r.err, /^targets confirm: D-007 is not recorded by the user\. .*: \/forge:approve D-007 [0-9a-f]{6}$/);
   assert.equal(store.lastEvent(ctx, 'targets.confirmed'), null, 'a refused confirm writes no event');
   assert.equal(T.guard(ctx, 'unit').ok, false);
 });
@@ -499,6 +501,7 @@ test('confirm, check and guard: unit only, then one accepted, then all accepted'
     decision('D-007', 'decided', 'other', 'Accept devsql01.corp.example for this feature.'),
     decision('D-008', 'decided', 'recommended', 'Accept 10.0.4.17.'),
   ]);
+  for (const id of ['D-007', 'D-008']) recordDecision(ctx, id);
   r = run(repo, ['confirm', '--accept', 'DEVSQL01.corp.example', '--decision', 'D-007']);
   assert.deepEqual([r.code, r.out], [0, 'targets confirmed: 1 accepted (D-007), 1 open -> unit tests only.\n']);
   assert.deepEqual([check('integration').code, check('integration').err], [1, 'targets: not accepted: 10.0.4.17. Only unit tests may run.']);

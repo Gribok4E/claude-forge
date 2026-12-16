@@ -144,6 +144,8 @@ test('finish gate: --unchanged after the last milestone approval is listed under
   assert.deepStrictEqual(mine(), []);
   w.fresh().append('task.red', redEvent('T-001', 1, ['AC-001.1'], 'D-060'));
   assert.deepStrictEqual(mine(), ['IDs without a new failing test, unchanged by decision D-060 (T-001, M1): AC-001.1']);
+  approveFixture(w.fresh(), 'm1', {}, { tree: 'z' });
+  assert.deepStrictEqual(mine(), ['IDs without a new failing test, unchanged by decision D-060 (T-001, M1): AC-001.1'], 'BK-025: the gate finish lists every unchanged ID, also those of an approved milestone');
 });
 
 // #endregion
@@ -203,9 +205,9 @@ test('propose: the path of the full diff is whole, also when many IDs changed', 
     ctx.out.finish();
     return lines;
   };
-  await run();
+  const id = /\/forge:approve spec ([0-9a-f]{6})$/m.exec((await run()).join('\n'))[1];
   w.typed.reload();
-  assert.strictEqual((await approve.run(w.typed, ['spec'], { ticket: { prompt_id: 'p-test' }, load, loadLib: () => null })).ok, true);
+  assert.strictEqual((await approve.run(w.typed, ['spec', id], { ticket: { prompt_id: 'p-test' }, load, loadLib: () => null })).ok, true);
   w.repo.write('docs/feat/spec.md', Array.from({ length: 60 }, (_, i) => `## R-${100 + i} rule\nNew.\n`).join('\n'));
   const line = (await run()).find((item) => item.startsWith('Changed since last approval: '));
   const found = /\(full diff: (.+\.log)\)$/.exec(line);

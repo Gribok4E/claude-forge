@@ -54,6 +54,7 @@ function stateOf(found) {
 function classify(repo, controlRoot) {
   const found = registry.lookup(repo);
   const agentBranch = repo.linked && typeof found.branch === 'string' && found.branch.startsWith('worktree-agent-');
+  if (found.moved) return result('armed', repo, { record: recordOf(found), moved: found.moved });
   if (found.via === 'agent-worktree' || (found.ambiguous && agentBranch)) {
     return result('unregistered', repo, { record: recordOf(found), ambiguous: found.ambiguous });
   }
@@ -63,7 +64,7 @@ function classify(repo, controlRoot) {
   return result('none', repo);
 }
 
-/** Armed state of the checkout of a path, with no git process: { state, repo, record, controlRoot, ambiguous, error }. */
+/** Armed state of the checkout of a path, with no git process: { state, repo, record, controlRoot, ambiguous, error }, plus moved when the control folder is not the pinned one. */
 function check(startPath) {
   const repo = gitdir.findRepo(startPath);
   if (!repo) return result('none', null);

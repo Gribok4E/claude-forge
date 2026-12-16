@@ -53,9 +53,9 @@ function makeOut(ctx, options) {
   return { line, lines: (list) => list.forEach(line), long, longLines: (list) => list.forEach(long), finish: inner.finish };
 }
 
-function safeLookup(repo) {
+function safeLookup(repo, personal) {
   try {
-    return registry.lookup(repo);
+    return registry.lookup(repo, personal);
   } catch (err) {
     return {
       armed: true, ambiguous: false, feature: null, kind: null, state: null, via: 'damaged',
@@ -68,6 +68,7 @@ function featureOf(ctx) {
   if (!ctx.lookup.feature) return null;
   const featurePaths = paths.featurePaths(ctx.controlRoot, ctx.lookup.feature);
   const loaded = control.loadInfo(featurePaths.dir);
+  if (ctx.lookup.moved) loaded.control.damaged = { line: 0, code: 'moved', empty: ctx.lookup.moved.empty, why: require('./pins').why(ctx.lookup.moved) };
   const docsRel = typeof loaded.control.docsPath === 'string' ? loaded.control.docsPath : null;
   return {
     name: ctx.lookup.feature,
@@ -139,7 +140,7 @@ function createCtx(options) {
       ctx.repo = gitdir.findRepo(ctx.cwd);
       ctx.controlRoot = ctx.repo ? paths.controlRootOf(ctx.repo) : null;
       ctx.tempRoot = ctx.repo ? paths.tempRoot(ctx.repo) : null;
-      ctx.lookup = safeLookup(ctx.repo);
+      ctx.lookup = safeLookup(ctx.repo, ctx.personal);
       ctx.branch = ctx.lookup.branch;
       ctx.feature = featureOf(ctx);
       const liveness = alive.isAlive(ctx.repo, ctx.cwd, ctx.personal);

@@ -18,7 +18,7 @@ Start agents only with `forgectl brief <role> --mode <mode> [--part <x>]` and th
    - `forge:ui-reviewer` in mode `review`, one per flow packet (`--part <packet number>`);
    - `forge:ui-reviewer` in mode `walk`, one per role;
    - `forge:spec-checker` and `forge:attacker` on `handoff/trace.md` (`--part ui-trace`). They do not see each other.
-   Then `forgectl ui check --findings <round>`. Then one reviewer in mode `refute` on the open blocker and major rows. Fix loop: at most 2 rounds.
+   Then `forgectl ui check --findings <round>`. The gate `ui-flows` refuses when no reviewer answer was recorded after the approval of `ui-kit`. Then one reviewer in mode `refute` on the open blocker and major rows. Fix loop: at most 2 rounds.
 <!-- forge:if depth=deep -->
    Deep depth: at most 3 fix rounds, and a second reviewer alone per flow packet. Build every brief first (review and walk per packet, one `--mode refute`, the two `--part ui-trace` briefs). Then run `forgectl deep start ui-review` and pass the brief paths. It prints "unknown": start the agents by hand as above. The refute pass runs inside it; run `forgectl ui check --findings <round>` after it. The result has `counts.failed` above 0: run `forgectl incident`.
 <!-- forge:end -->

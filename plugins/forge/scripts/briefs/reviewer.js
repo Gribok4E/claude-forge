@@ -142,7 +142,7 @@ function reviewBrief(ctx, args) {
   const inputs = ['Documents (read the parts your lens needs):', ...docLines(ctx)];
   inputs.push(`Changed files (${changed.files.length}):`, ...capped(changed.files, MAX_FILES, 'files: see git diff --stat'));
   if (changed.tests.length > 0) inputs.push('Tests added, changed, removed:', ...capped(changed.tests, MAX_TESTS, 'test files'));
-  if (known.earlier.length > 0) inputs.push('Earlier findings and their ends (do not report them again):', ...capped(known.earlier, MAX_EARLIER, 'findings'));
+  if (known.earlier.length > 0) inputs.push('Earlier findings and their ends (do not report them again; a "fixed" one only when the fault is still in the code: it is then reopened):', ...capped(known.earlier, MAX_EARLIER, 'findings'));
   if (known.open.length > 0) inputs.push('Open findings to re-check (report one again only when it is still true):', ...capped(known.open, MAX_OPEN, 'findings'));
   const practices = reviewpack.carriesPractices(lens, info.scope, info.round);
   if (practices) {

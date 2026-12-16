@@ -27,10 +27,10 @@ function uncommitted(ctx) {
 
 function checkReady(ctx) {
   const fix = openFix(ctx);
-  if (fix !== null) throw refusal(1, `pr: fix F${fix} is open. Finish it: forgectl propose finish; then the user types /forge:approve finish.`);
+  if (fix !== null) throw refusal(1, `pr: fix F${fix} is open. Finish it: forgectl propose finish; then the user types the line that it prints.`);
   const finish = ctx.feature.control.gates.finish;
   if (!finish || !finish.approved) {
-    throw refusal(1, 'pr: the gate finish is not approved. Run forgectl propose finish; then the user types /forge:approve finish.');
+    throw refusal(1, 'pr: the gate finish is not approved. Run forgectl propose finish; then the user types the line that it prints.');
   }
   const final = store.evidenceState(ctx, { final: true });
   if (final === 'none') throw refusal(1, 'pr: no final evidence on this machine. Run forgectl verify --final.');

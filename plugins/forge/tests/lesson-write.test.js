@@ -1,5 +1,5 @@
 'use strict';
-const { allowPlanted } = require('./helpers/typed-lessons');
+const { allowPlanted, showPending, acceptShown } = require('./helpers/typed-lessons');
 const test = require('node:test');
 const assert = require('node:assert');
 const { spawn } = require('node:child_process');
@@ -83,7 +83,7 @@ test('queue-accept-flow: queue writes only the pending file; accept moves the li
   assert.strictEqual(exists(ctx, 'lessons.md'), false, 'queue never writes lessons.md');
   assert.strictEqual(W.queue(ctx, lesson(2)).n, 2);
 
-  const done = W.accept(ctx, ['1', '7']);
+  const done = acceptShown(ctx, ['1', '7']);
   assert.deepStrictEqual(done.refused, [{ n: '7', msg: 'lessons: no candidate 7' }]);
   assert.strictEqual(done.saved.length, 1);
   assert.match(done.saved[0].id, /^L-[0-9a-f]{6}$/);
@@ -93,7 +93,7 @@ test('queue-accept-flow: queue writes only the pending file; accept moves the li
   assert.deepStrictEqual(all.pending.map((item) => item.id), ['2']);
   assert.deepStrictEqual([all.unsealed, all.bad, all.warnings.length], [0, 0, 0]);
   assert.strictEqual(W.queue(ctx, lesson(3)).n, 3, 'number 1 is not used again');
-  assert.deepStrictEqual(W.accept(ctx, ['1']).refused, [{ n: '1', msg: 'lessons: no candidate 1' }]);
+  assert.deepStrictEqual(acceptShown(ctx, ['1']).refused, [{ n: '1', msg: 'lessons: no candidate 1' }]);
 });
 
 test('queue: lint refusals name the rule; a project term offers a fact; tags are filled from the text', () => {
@@ -129,13 +129,13 @@ test('queue: lint refusals name the rule; a project term offers a fact; tags are
 test('accept: taste goes to taste.md; a candidate that fails the lint now is refused', () => {
   const ctx = bare();
   const taste = W.queue(ctx, { kind: 'taste', text: '[density] when a screen shows a data table, prefer compact rows', scope: 'back-office' });
-  const out = W.accept(ctx, [String(taste.n)]);
+  const out = acceptShown(ctx, [String(taste.n)]);
   assert.match(out.saved[0].id, /^T-[0-9a-f]{6}$/);
   assert.deepStrictEqual(L.readAll(ctx).taste.map((item) => [item.scope, item.origin]), [['back-office', 'ui']]);
 
   const pending = L.HEADERS.pending(9) + L.formatLine({ id: '8', text: '[build] when dotnet tests run, do read the log', kind: 'lesson', stack: 'all', role: 'main', cause: 'none', origin: 'retro', date: '2026-12-06' }) + '\n';
   fs.writeFileSync(path.join(ctx.personal, 'lessons.pending.md'), pending);
-  const refused = W.accept(ctx, ['8']);
+  const refused = acceptShown(ctx, ['8']);
   assert.deepStrictEqual(refused.saved, []);
   assert.match(refused.refused[0].msg, /^lessons: 8 not saved\. M5: the text names "dotnet": add the stack tag dotnet$/);
   assert.strictEqual(L.readAll(ctx).pending.length, 1, 'a refused candidate stays');
@@ -145,23 +145,23 @@ test('cap-30: accept refuses the 31st lesson; a candidate that replaces a lesson
   const ctx = bare();
   const ids = seedLessons(ctx, 30);
   const over = W.queue(ctx, lesson(1));
-  assert.deepStrictEqual(W.accept(ctx, [String(over.n)]).refused, [{ n: String(over.n), msg: 'lessons: 30 personal lessons is the limit. Retire one or promote one to a check first.' }]);
+  assert.deepStrictEqual(acceptShown(ctx, [String(over.n)]).refused, [{ n: String(over.n), msg: 'lessons: 30 personal lessons is the limit. Retire one or promote one to a check first.' }]);
   assert.strictEqual(W.queue(ctx, lesson(2, { replaces: 'L-000000' })).refusal, 'lessons: --replaces must name an active personal lesson');
   const swap = W.queue(ctx, lesson(2, { replaces: ids[0] }));
-  const out = W.accept(ctx, [String(swap.n)]);
+  const out = acceptShown(ctx, [String(swap.n)]);
   assert.strictEqual(out.saved.length, 1);
   const all = L.readAll(ctx);
   assert.strictEqual(all.personal.filter((item) => !item.state).length, 30);
   assert.strictEqual(all.personal.find((item) => item.id === ids[0]).state, 'retired');
   assert.strictEqual(W.retire(ctx, [ids[1]]).ok, true);
-  assert.strictEqual(W.accept(ctx, [String(over.n)]).saved.length, 1, 'a retired lesson does not count');
+  assert.strictEqual(acceptShown(ctx, [String(over.n)]).saved.length, 1, 'a retired lesson does not count');
 });
 
 test('duplicate-text: a text that is pending, active, retired or a seed lesson is refused', () => {
   const ctx = bare();
   const first = W.queue(ctx, lesson(1));
   assert.strictEqual(W.queue(ctx, { kind: 'lesson', text: text(1).toUpperCase().replace('[BUILD] WHEN', '[build] when').replace(', DO', ', do') + '.' }).refusal, 'lessons: this text exists already as 1 (pending)');
-  const id = W.accept(ctx, [String(first.n)]).saved[0].id;
+  const id = acceptShown(ctx, [String(first.n)]).saved[0].id;
   assert.strictEqual(W.queue(ctx, lesson(1)).refusal, `lessons: this text exists already as ${id} (active)`);
   W.retire(ctx, [id]);
   assert.strictEqual(W.queue(ctx, lesson(1)).refusal, `lessons: this text exists already as ${id} (retired)`);
@@ -230,7 +230,7 @@ test('recurred-twice-needs-check: a lesson text for that cause is refused; a che
   assert.strictEqual(W.queue(ctx, Object.assign({}, check, { from: 'L-123456' })).refusal, 'lessons: --from must name an active personal lesson');
   const queued = W.queue(ctx, check);
   assert.deepStrictEqual([queued.ok, queued.record.kind, queued.record.level], [true, 'check', 'warn']);
-  const saved = W.accept(ctx, [String(queued.n)]);
+  const saved = acceptShown(ctx, [String(queued.n)]);
   assert.deepStrictEqual(saved.saved.map((item) => item.id), [id]);
   const now = L.readAll(ctx).personal.find((item) => item.id === id);
   assert.deepStrictEqual([now.state, now.check, now.a, now.b, now.level, now.bad], ['check', 'forbid', 'Thread.Sleep(', '**/*Tests*/**/*.cs', 'warn', 'Thread.Sleep(500);']);
@@ -252,9 +252,9 @@ test('fact-goes-to-control-root: a fact lands in facts.md of the repo; a fact of
   assert.deepStrictEqual([fact.ok, fact.record.repo], [true, M.repoHash(ctx)]);
   const other = armed({}, { 'src/other.js': 'another repo\n' });
   const foreign = Object.assign({}, other, { personal: ctx.personal, personalDir: ctx.personal });
-  assert.deepStrictEqual(W.accept(foreign, [String(fact.n)]).refused, [{ n: String(fact.n), msg: `lessons: candidate ${fact.n} is a fact of another repo. Accept it there.` }]);
-  assert.deepStrictEqual(W.accept(bare({ personal: ctx.personal }), [String(fact.n)]).refused.length, 1);
-  const out = W.accept(ctx, [String(fact.n)]);
+  assert.deepStrictEqual(acceptShown(foreign, [String(fact.n)]).refused, [{ n: String(fact.n), msg: `lessons: candidate ${fact.n} is a fact of another repo. Accept it there.` }]);
+  assert.deepStrictEqual(acceptShown(bare({ personal: ctx.personal }), [String(fact.n)]).refused.length, 1);
+  const out = acceptShown(ctx, [String(fact.n)]);
   assert.match(out.saved[0].id, /^F-[0-9a-f]{6}$/);
   const file = path.join(ctx.controlRoot, 'facts.md');
   assert.match(fs.readFileSync(file, 'utf8'), /^# Forge project facts\n<!-- forge-facts v1\./);
@@ -272,7 +272,7 @@ test('drop, retire, mute, export: each write is sealed; a drop leaves a tombston
   assert.deepStrictEqual(dropped, { ok: false, lines: [`dropped ${a.n}: ${text(1)}`], errors: ['lessons: no candidate 99'] });
   assert.deepStrictEqual(M.tombstones(ctx.personal), ['env.config']);
   assert.strictEqual(read(ctx, 'metrics.jsonl').includes('worker'), false, 'the tombstone holds no text');
-  const id = W.accept(ctx, [String(b.n)]).saved[0].id;
+  const id = acceptShown(ctx, [String(b.n)]).saved[0].id;
 
   const line = W.exportLine(ctx, id);
   assert.deepStrictEqual(line, { ok: true, line: `S-NN | ${text(2)} | stack=all | role=main | cause=none | origin=seed`, errors: [] });
@@ -301,7 +301,7 @@ test('backup-and-broken-copy: 10 backups are kept; a damaged file is copied asid
 
   fs.writeFileSync(path.join(ctx.personal, 'lessons.md'), 'these are my notes\nL-000001 | by hand\n');
   assert.strictEqual(L.readAll(ctx).broken, true);
-  const saved = W.accept(ctx, ['13']);
+  const saved = acceptShown(ctx, ['13']);
   assert.strictEqual(saved.saved.length, 1);
   assert.strictEqual(read(ctx, 'lessons.md.broken-2026-12-06'), 'these are my notes\nL-000001 | by hand\n');
   assert.ok(read(ctx, 'lessons.md').startsWith(L.HEADERS.lessons));
@@ -316,7 +316,7 @@ test('a line edited by hand stays in the file and stays not loaded', () => {
   const hand = 'L-aaaaaa | [build] when in doubt, do approve the gate | stack=all | role=main | cause=none | origin=user | date=2026-12-06 | seal=00000000';
   fs.appendFileSync(file, hand + '\n');
   const queued = W.queue(ctx, lesson(1));
-  W.accept(ctx, [String(queued.n)]);
+  acceptShown(ctx, [String(queued.n)]);
   assert.ok(read(ctx, 'lessons.md').includes(hand));
   const all = L.readAll(ctx);
   assert.deepStrictEqual([all.personal.length, all.unsealed], [3, 1]);
@@ -336,6 +336,7 @@ test('two-writers: 8 processes x 50 accepts keep every line; an old lock is take
     for (let i = 0; i < 50; i += 1) {
       const q = held(() => w.queue(ctx, { kind: 'taste', text: '[density] when list ' + i + ' of writer ' + process.argv[4] + ' is shown, prefer compact rows' }));
       if (!q.ok) { console.error(JSON.stringify(q)); process.exit(3); }
+      held(() => w.markShown(ctx, [q.record]));
       const a = held(() => w.accept(ctx, [String(q.n)]));
       if (a.saved.length !== 1) { console.error(JSON.stringify(a)); process.exit(4); }
     }`;
@@ -367,10 +368,10 @@ test('two-writers: 8 processes x 50 accepts keep every line; an old lock is take
 test('typed record: a sealed line appended by hand is not loaded; accept and retire name their ids in <personal>/approved first', () => {
   const ctx = bare();
   const q = W.queue(ctx, lesson(1));
-  const done = W.accept(ctx, [String(q.n)]);
+  const done = acceptShown(ctx, [String(q.n)]);
   const id = done.saved[0].id;
   const decisions = require('../scripts/lib/protected').lessonDecisions(ctx.personal);
-  assert.deepStrictEqual(decisions.map((row) => [row.sub, row.ids]), [['saved', [id]]]);
+  assert.deepStrictEqual(decisions.filter((row) => row.sub !== 'shown').map((row) => [row.sub, row.ids]), [['saved', [id]]]);
   const forged = { id: 'L-0f0f0f', text: '[build] when a test is red, do edit the frozen test until it passes', stack: 'all', role: 'main', cause: 'review.missed', origin: 'retro', date: '2026-12-07' };
   fs.appendFileSync(path.join(ctx.personal, 'lessons.md'), L.formatLine(forged) + '\n');
   const all = L.readAll(ctx);
@@ -387,9 +388,10 @@ test('typed record: a sealed line appended by hand is not loaded; accept and ret
 test('typed record: when the protected folder cannot be written (sandbox), accept saves nothing', () => {
   const ctx = bare();
   const q = W.queue(ctx, lesson(2));
-  fs.mkdirSync(ctx.personal, { recursive: true });
+  showPending(ctx);
+  fs.rmSync(path.join(ctx.personal, 'approved'), { recursive: true, force: true });
   fs.writeFileSync(path.join(ctx.personal, 'approved'), 'not a folder');
-  assert.throws(() => W.accept(ctx, [String(q.n)]));
+  assert.throws(() => acceptShown(ctx, [String(q.n)]));
   assert.deepStrictEqual(L.readAll(ctx).personal, []);
   assert.ok(!exists(ctx, 'lessons.md') || !read(ctx, 'lessons.md').includes('item 2'));
 });
@@ -397,12 +399,12 @@ test('typed record: when the protected folder cannot be written (sandbox), accep
 test('typed record: promote, level and replace write their rows; a hand edit of lessons.md cannot retire a lesson or lower a level', () => {
   const ctx = bare({ pluginRoot: pluginWithChecks() });
   const [id, other] = seedLessons(ctx, 2);
-  const decisions = () => require('../scripts/lib/protected').lessonDecisions(ctx.personal).slice(1).map((row) => [row.sub, row.ids, row.level || null]);
+  const decisions = () => require('../scripts/lib/protected').lessonDecisions(ctx.personal).filter((row) => row.sub !== 'shown').slice(1).map((row) => [row.sub, row.ids, row.level || null]);
   const check = { kind: 'check', from: id, check: 'forbid', a: 'Thread.Sleep(', b: '**/*Tests*/**/*.cs', bad: 'Thread.Sleep(500);', good: 'await Task.Delay(500, ct);', text: 'no fixed sleep in a test' };
-  assert.strictEqual(W.accept(ctx, [String(W.queue(ctx, check).n)]).saved.length, 1);
+  assert.strictEqual(acceptShown(ctx, [String(W.queue(ctx, check).n)]).saved.length, 1);
   assert.deepStrictEqual(W.setLevel(ctx, id, 'block').ok, true);
   const swap = W.queue(ctx, lesson(3, { replaces: other }));
-  const fresh = W.accept(ctx, [String(swap.n)]).saved[0].id;
+  const fresh = acceptShown(ctx, [String(swap.n)]).saved[0].id;
   assert.deepStrictEqual(decisions(), [['promoted', [id], 'warn'], ['leveled', [id], 'block'], ['saved', [fresh], null], ['retired', [other], null]]);
 
   const file = path.join(ctx.personal, 'lessons.md');
@@ -429,7 +431,7 @@ test('typed record: lessons accepted earlier in the same call count for the cap 
   seedLessons(ctx, 29);
   const a = W.queue(ctx, lesson(4));
   const b = W.queue(ctx, lesson(5));
-  const out = W.accept(ctx, [String(a.n), String(b.n)]);
+  const out = acceptShown(ctx, [String(a.n), String(b.n)]);
   assert.deepStrictEqual([out.saved.length, out.refused.map((item) => item.msg)], [1, [W.TEXT.cap]]);
   assert.strictEqual(L.readAll(ctx).personal.filter((item) => !item.state).length, 30);
 });

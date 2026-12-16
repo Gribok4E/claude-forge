@@ -32,7 +32,7 @@ test('finalreport: the summary of a ready feature has the shape of a gate summar
   assert.deepStrictEqual(s.extra, [
     `Final verify: green for tree ${w.tree.slice(0, 7)}`,
     'Review: round 1 of 3, READY; open 0 blocker, 0 major, 0 minor; 0 findings',
-    'Reviewed by: no reviewer run is recorded',
+    'Reviewed by: forge:reviewer (1 run)',
     'Attack: no attack pass recorded',
     'Cleanup: clean',
     'Base: main, behind 0',
