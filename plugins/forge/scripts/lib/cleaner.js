@@ -715,7 +715,7 @@ function carryOver(ctx, entries) {
 
 /**
  * After the approval of finish: remove what the feature created and shrink its control folder to the kept files: { bytes }.
- * <remarks>The approved copies and baseline.json stay: /forge:fix reopens the feature, and verify and task start read them. acrows.json stays for the PR text.</remarks>
+ * <remarks>A worktree or a branch that the user keeps stays. The approved copies and baseline.json stay: /forge:fix reopens the feature, and verify and task start read them. acrows.json stays for the PR text.</remarks>
  */
 function shrink(ctx) {
   needRepo(ctx);
@@ -725,8 +725,10 @@ function shrink(ctx) {
   if (state !== 'done') throw fail('ESTATE', `the feature is "${state}", not "done"`);
   const name = ctx.feature.name;
   let bytes = 0;
+  const trees = listWorktrees(ctx.repo.top);
+  const stays = (entry) => entry.kept && (entry.kind === 'branch' || (entry.kind === 'worktree' && trees.some((wt) => paths.same(wt.path, entry.ref))));
   for (const entry of created.list(ctx, { feature: name }).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))) {
-    if (entry.kind !== 'image') bytes += removeEntry(ctx, entry).bytes;
+    if (entry.kind !== 'image' && !stays(entry)) bytes += removeEntry(ctx, entry).bytes;
   }
   const before = created.sizeOf(ctx.feature.dir);
   carryOver(ctx, created.list(ctx, { feature: name }).filter((entry) => entry.file !== path.join(ctx.controlRoot, 'created.jsonl')));

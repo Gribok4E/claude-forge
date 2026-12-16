@@ -389,12 +389,23 @@ function lockProblem(ctx) {
   return messages['G-LOCKED']({ slug: ctx.feature.name, gates: (open.length > 0 ? open : [lock.gate]).join(', '), next: lock.gate });
 }
 
+/** The refusal text for a card with the title "(withdrawn)", or null. An open task of such a card has one way back: its old title. */
+function withdrawnText(ctx, id) {
+  const card = plandoc.withdrawnTasks(fs.readFileSync(path.join(ctx.feature.docsAbs, planFile(ctx)), 'utf8')).find((item) => item.id === id);
+  if (!card) return null;
+  const t = state(ctx).tasks[id];
+  if (!t || !OPEN_STATES.includes(t.state)) return `the card of ${id} is withdrawn in ${planFile(ctx)}. Its work is in: ${card.mergedInto.join(', ') || 'no task'}`;
+  return `the card of ${id} has "(withdrawn)" in its title, but the task is open (${t.state}). Way back: write its old title in ${planFile(ctx)} again ("### ${id} <title>") `
+    + `and commit ${planFile(ctx)}. Then: ${finishCommand(id, t)}. Withdraw a card only when its task is not open.`;
+}
+
 function cardOf(ctx, id, list) {
   const all = list || cards(ctx);
-  if (all.length === 0) throw refuse('the plan has no task cards');
   const card = all.find((item) => item.id === id);
-  if (!card) throw fail('ENOTASK', `unknown task ${id}`);
-  return card;
+  if (card) return card;
+  const withdrawn = withdrawnText(ctx, id);
+  if (withdrawn) throw fail('ENOTASK', withdrawn);
+  throw all.length === 0 ? refuse('the plan has no task cards') : fail('ENOTASK', `unknown task ${id}`);
 }
 
 function approvedContract(ctx) {

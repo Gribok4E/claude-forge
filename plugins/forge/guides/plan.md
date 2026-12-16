@@ -23,6 +23,6 @@ Exit: forgectl propose plan
 After the approval:
 - The contract part above the marker is frozen. It changes only with `/forge:change <text>` (`forgectl guide change`).
 - Task cards below the marker may change. A new task is a new card. The next gate lists the changed cards.
-- Never delete an approved card. A card that is not needed or goes into another task: change its title to `### T-nnn (withdrawn)` and write `- merged-into: T-nnn` below it. The covers of that other task must name every ID of the old card. The next verify refuses a lost card.
+- Never delete an approved card. Never withdraw the card of an open task: finish the task first (`forgectl next` names it). A card that is not needed or goes into another task: change its title to `### T-nnn (withdrawn)` and write `- merged-into: T-nnn` below it. The covers of that other task must name every ID of the old card. The next verify refuses a lost card.
 - Write the full cards of milestone N+1 when milestone N is approved.
 - The gate checks the tier again. When the plan is too big, split it or record the accepted size (step 9). Tier L for a running feature is later than 1.0.

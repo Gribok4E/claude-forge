@@ -216,7 +216,7 @@ What you notice:
 - The sandbox block has no entry for `.git/worktrees` any more. `forgectl clean` prints the git commands for your terminal when the sandbox blocks it.
 - A task card of an approved plan can be withdrawn: `### T-004 (withdrawn)` with the line `- merged-into: T-003`. A deleted card is refused at the milestone, not only at the end.
 - `propose` refuses a document that is already approved with the same text. Before, it printed a line that `/forge:approve` refused.
-- `forgectl clean --keep` also keeps a branch that forge could remove.
+- `forgectl clean --keep` also keeps a branch that forge could remove. The branch stays after the approval of finish too.
 - `forgectl lint design`, `quality` and `plan` run the checks of these gates without a proposal.
 
 Changes of the code:
