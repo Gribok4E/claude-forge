@@ -421,6 +421,28 @@ test('cleaner: check and shrink', async (t) => {
   assert.ok(fs.existsSync(outside));
 });
 
+test('cleaner: shrink leaves a worktree and a branch that the user keeps, and removes the others', async (t) => {
+  const { repo, ctx } = setup(t, { arm: true });
+  const kept = addWorktree(repo, ctx, 'T-001');
+  const lone = addWorktree(repo, ctx, 'T-002');
+  const loose = addWorktree(repo, ctx, 'T-003');
+  for (const item of [kept, lone, loose]) created.add(ctx, { kind: 'branch', ref: item.branch, pid: DEAD });
+  fs.rmSync(lone.dir, { recursive: true });
+  repo.git(['worktree', 'prune']);
+  const idOf = (ref) => created.list(ctx).find((entry) => entry.ref === ref).id;
+  for (const ref of [kept.dir, kept.branch, lone.branch]) created.keep(ctx, idOf(ref), 'for the review');
+  toFinish(ctx, repo);
+  approveFixture(ctx, 'finish', { 'docs/feat/spec.md': 'sha256:x' });
+  ctx.reload();
+  cleaner.shrink(ctx);
+  const branches = repo.git(['branch', '--list', 'forge/feat/*', '--format=%(refname:short)']).trim().split('\n').sort();
+  assert.deepStrictEqual(branches, [kept.branch, lone.branch]);
+  assert.strictEqual(fs.existsSync(kept.dir), true);
+  assert.strictEqual(fs.existsSync(loose.dir), false);
+  assert.deepStrictEqual(created.list(ctx).map((entry) => [entry.ref, entry.kept]).sort(), [[kept.dir, true], [kept.branch, true], [lone.branch, true]].sort());
+  assert.strictEqual(cleaner.check(ctx).ok, true);
+});
+
 test('cleaner: the control folder of a finished feature goes when its branch is gone', async (t) => {
   const { repo, ctx } = setup(t);
   repo.git(['checkout', '-q', '-b', 'feat-b']);
