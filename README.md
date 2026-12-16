@@ -226,6 +226,7 @@ Changes of the code:
 - `scripts/`, task loop: an ID that moved to another card, a test shared by two cards and a card with tests only can be finished. After a baseline with no tests only the first task needs no red run.
 - `scripts/`, task loop: a failing test counts for the card of the first ID in its name. The test author does not start when it could store nothing. A new test file of the card may exist before `task start`.
 - `scripts/`, baseline: "no tests" is asked once per base commit.
+- `scripts/`, evidence: an edit of the same size in the same second as the last `git add` is seen now. Before, old evidence could count as fresh.
 - `scripts/`, verify: files outside the task cards are red at every level. The files that forge writes itself are accepted only when they equal the approved rules.
 - `scripts/`, review and finish: stricter rules for rejected and refuted findings. The finish report says if the attacker ran again after the last code change.
 

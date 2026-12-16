@@ -387,7 +387,8 @@ function failedRecord(plan, message) {
 }
 
 /**
- * Do the whole job of the job file: run, remove the worktree, store baseline.json, delete the job file, append baseline.recorded.
+ * Do the whole job of the job file: run, remove the worktree, store baseline.json, append baseline.recorded, delete the job file.
+ * The job file goes last: the command that waits for it reads the event right after.
  * Returns the stored record, or null when the job file is missing or not a job.
  */
 async function work(ctx) {
@@ -410,8 +411,11 @@ async function work(ctx) {
   }
   dropWorktree(ctx, job.worktree, 'baseline run');
   const stored = baseline.write(ctx, record);
-  dropJob(ctx);
-  ctx.append('baseline.recorded', baseline.eventData(stored));
+  try {
+    ctx.append('baseline.recorded', baseline.eventData(stored));
+  } finally {
+    dropJob(ctx);
+  }
   return stored;
 }
 

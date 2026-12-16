@@ -227,6 +227,20 @@ test('a file that the checkout leaves out (skip-worktree) stays in the id', () =
   assert.strictEqual(id(repo), before);
 });
 
+test('an edit of the same size in the second of the last git add changes the id, also a second later', () => {
+  const repo = makeRepo();
+  const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  wait(1000 - (Date.now() % 1000));
+  repo.write('cfg.json', '{"a":1}\n');
+  repo.raw('add', '-A');
+  const added = repo.raw('write-tree').trim();
+  repo.write('cfg.json', '{"a":2}\n');
+  wait(1100);
+  assert.notStrictEqual(id(repo, []), added, 'the edit must change the id');
+  repo.write('cfg.json', '{"a":1}\n');
+  assert.strictEqual(id(repo, []), added, 'the same files as in the index: the comparison is fair');
+});
+
 test('an edit under assume-unchanged or skip-worktree changes the id; the real index keeps its bits', () => {
   const repo = makeRepo();
   repo.write('cfg.json', '{"a":1}\n');
