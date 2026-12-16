@@ -206,9 +206,11 @@ function changedCode(ctx, range, info) {
   const isTest = matcher(rules.testGlobs);
   const isProtected = matcher(rules.protectedDefaults.concat(info.protected));
   const args = diff.rangeArgs(range.from, range.to, ctx.feature.docsRel);
-  const changed = diff.nameStatus(ctx.repo.top, args).filter((item) => item.status !== 'D').map((item) => item.path);
-  const code = changed.filter((file) => !isTest(file) && !isProtected(file) && !NOT_CODE.test(file));
-  return { changed, code, isTest, isProtected, args };
+  const isCode = (file) => !isTest(file) && !isProtected(file) && !NOT_CODE.test(file);
+  const all = diff.nameStatus(ctx.repo.top, args);
+  const changed = all.filter((item) => item.status !== 'D').map((item) => item.path);
+  const removed = all.filter((item) => item.status === 'D' && isCode(item.path)).map((item) => item.path);
+  return { changed, code: changed.filter(isCode), removed, isTest, isProtected, args };
 }
 
 function addedLines(ctx, args) {
@@ -273,6 +275,7 @@ function plan(ctx) {
     logic: Math.min(wanted, PER_FILE * files.length),
     guards: guardsDue(ctx, added, label !== FINISH && state.milestones !== null && state.milestone === state.milestones),
     files,
+    removed: code.removed.length,
     suites: { fast: info.fast, attack: info.attack },
     fastText: info.fastText,
     from: range.from,
@@ -283,13 +286,23 @@ function plan(ctx) {
   };
 }
 
+function countText(n, word) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+/** Why a plan asks for 0 faults, as a short text. */
+function zeroReason(p) {
+  const since = `since ${p.milestone === FINISH ? 'the last milestone gate' : 'the start of the milestone'}, ${String(p.from).slice(0, 7)}`;
+  if (p.files.length > 0) return `${countText(p.files.length, 'code file')} changed ${since}: the approved mutation tool covers them`;
+  return p.removed > 0 ? `only removed code (${countText(p.removed, 'file')}) ${since}` : `no code file changed ${since}`;
+}
+
 /** The text of forgectl sabotage plan. */
 function planLines(p) {
   if (p.logic === 0 && p.guards.length === 0) {
     if (p.reason || !p.milestone) return [`sabotage plan ${p.milestone || '-'}: 0 faults${p.reason ? ` (${p.reason})` : ''}. Nothing is due.`];
-    const since = p.milestone === FINISH ? 'the last milestone gate' : 'the start of the milestone';
     return [
-      `sabotage plan ${p.milestone}: 0 faults (no code file changed since ${since}). Start no saboteur.`,
+      `sabotage plan ${p.milestone}: 0 faults (${zeroReason(p)}). Start no saboteur.`,
       'record the proof for this code tree: forgectl sabotage run',
     ];
   }
@@ -727,6 +740,7 @@ async function run(ctx, options) {
     milestone: label, control: done.value.control, faults: all, mainUntouched: done.mainUntouched, worktreeRemoved: done.removed,
     planned, retry: Boolean(opts.retry), ok: false,
   };
+  if (planned === 0 && all.length === 0) result.none = zeroReason(p);
   result.ok = result.control.state === 'green' && done.mainUntouched && t.survived === accepted && t.killed + t.killedTimeout + accepted >= planned
     && all.every((f) => f.restored !== false);
   if (!done.mainUntouched) {
@@ -764,7 +778,10 @@ function resultLines(result) {
   if (t.killedTimeout > 0) parts.push(`${t.killedTimeout} killed by timeout`);
   if (t.survived > 0) parts.push(`${t.survived} survived`);
   if (t.invalid > 0) parts.push(`${t.invalid} invalid`);
-  const lines = [`sabotage ${result.milestone}: control green (${result.control.total} tests, ${secondsOf(result.control.ms)}). ${result.faults.length} faults: ${parts.join(', ')}: ${result.ok ? 'PASS' : 'RED'}`];
+  const head = `sabotage ${result.milestone}: control green (${result.control.total} tests, ${secondsOf(result.control.ms)}).`;
+  const lines = [result.none && result.ok
+    ? `${head} 0 faults planted: ${result.none}. The tests ran once and the proof is recorded.`
+    : `${head} ${result.faults.length} faults: ${parts.join(', ')}: ${result.ok ? 'PASS' : 'RED'}`];
   const shown = result.faults.slice(0, 30);
   for (const f of shown) lines.push(faultLine(f));
   if (result.faults.length > shown.length) lines.push(`  ... ${result.faults.length - shown.length} more in the evidence file`);
@@ -774,6 +791,35 @@ function resultLines(result) {
   else if (t.invalid > 0) lines.push('next: ask the saboteur once for replacements of the invalid faults, then forgectl sabotage run --from <file> --retry');
   else if (!result.ok) lines.push(`next: ${t.killed + t.killedTimeout} valid faults, ${result.planned} planned. Ask the saboteur for the missing faults.`);
   return lines;
+}
+
+/** The green run with 0 planned faults that is the newest proof of the open milestone for this code tree, with the plan of now: { event, plan } or null. */
+function zeroRun(ctx) {
+  const label = milestoneLabel(ctx);
+  const event = label ? store.lastEvent(ctx, 'sabotage.run', (item) => Boolean(item.data) && item.data.milestone === label) : null;
+  if (!event || event.data.ok !== true || event.data.planned !== 0 || event.data.tree !== ctx.live.tree()) return null;
+  try {
+    return { event, plan: plan(ctx) };
+  } catch (err) {
+    if (err.code === 'EPLAN' || err.code === 'ENOMILESTONE') return null;
+    throw err;
+  }
+}
+
+/**
+ * The refusal text when the proof of the open milestone has 0 faults although the milestone changed code, or null.
+ * @remarks Only an older forge records such a proof. It must not open the milestone gate.
+ */
+function emptyProof(ctx) {
+  const found = zeroRun(ctx);
+  if (!found || found.plan.logic + found.plan.guards.length === 0) return null;
+  return `sabotage: the proof of ${found.plan.milestone} has 0 planted faults, but ${found.plan.milestone} changed ${countText(found.plan.files.length, 'code file')}. Run: forgectl sabotage plan`;
+}
+
+/** The line of the gate summary for a milestone in which no fault was planted, with the reason, or null. */
+function gateLine(ctx) {
+  const found = zeroRun(ctx);
+  return found && found.plan.logic + found.plan.guards.length === 0 && !found.plan.reason ? `Planted faults: none, ${zeroReason(found.plan)}` : null;
 }
 
 function orderOf(name) {
@@ -805,6 +851,6 @@ function mdSection(ctx) {
 
 module.exports = {
   plan, planLines, validate, run, resultLines, mdSection, balance,
-  withWorktree, runSuite, suiteInfo, recipe, prepareCommand, qualityRules, matcher, runEnv, evidenceFile, milestoneLabel, survivors, faultKey,
+  withWorktree, runSuite, suiteInfo, recipe, prepareCommand, qualityRules, matcher, runEnv, evidenceFile, milestoneLabel, survivors, faultKey, emptyProof, gateLine,
   KINDS, GUARD_KINDS, MAX_ATTACK,
 };

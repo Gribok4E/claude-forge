@@ -208,9 +208,12 @@ test('kept for later: --keep takes the records and the branches that the sandbox
   const kept = cleaner.kept(w.ctx);
   assert.deepStrictEqual(kept.items.map((item) => [item.kind, item.ref]), [['worktree', '.claude/worktrees/a1'], ['worktree', '.claude/worktrees/b2'], ['branch', a.branch], ['branch', b.branch]]);
   assert.ok(kept.items.every((item) => item.reason === 'user: I do it after the merge'));
-  assert.deepStrictEqual(kept.commands.slice(-2), ['git worktree prune', `git branch -D '${a.branch}' '${b.branch}'`]);
+  assert.deepStrictEqual(kept.steps.map((step) => [step.command, step.reason, step.losing]).slice(-3), [
+    ['git worktree prune', 'records of worktree folders that are already gone', false],
+    [`git branch -D '${a.branch}'`, 'I do it after the merge', false], [`git branch -D '${b.branch}'`, 'I do it after the merge', false],
+  ]);
   w.open();
-  for (const step of kept.commands) assert.strictEqual(spawnSync('/bin/sh', ['-c', step], { cwd: w.repo.top, encoding: 'utf8' }).status, 0, step);
+  for (const step of kept.steps) assert.strictEqual(spawnSync('/bin/sh', ['-c', step.command], { cwd: w.repo.top, encoding: 'utf8' }).status, 0, step.command);
   assert.deepStrictEqual(cleaner.kept(w.ctx).items, [], 'nothing is left to list');
   assert.strictEqual((await w.run('--check')).code, 0, w.lines.join('\n'));
   assert.strictEqual(w.repo.git(['branch', '--list', 'forge/*']), '');
@@ -235,10 +238,12 @@ test('kept for later: work that would be lost is named apart, and other kinds ar
   const b = w.agent('b2', { dirty: true });
   await w.run();
   assert.strictEqual((await w.run('--keep', ['prune', a.br, b.wt, b.br].join(','), '--reason', 'my work')).code, 0, w.lines.join('\n'));
+  const at = w.lines.indexOf('These delete work that is not merged or not committed:');
+  assert.ok(at > 0 && w.lines.findIndex((line) => line.includes('branch -D')) > at, 'the commands that lose work are marked: ' + w.lines.join('\n'));
   assert.strictEqual((await w.run('--check')).code, 0, w.lines.join('\n'));
   const kept = cleaner.kept(w.ctx);
-  assert.deepStrictEqual(kept.commands, ['git worktree prune']);
-  assert.deepStrictEqual(kept.losing, ["git worktree remove --force '.claude/worktrees/b2'", `git branch -D '${a.branch}' '${b.branch}'`]);
+  assert.deepStrictEqual(kept.steps.filter((step) => !step.losing).map((step) => step.command), ['git worktree prune']);
+  assert.deepStrictEqual(kept.steps.filter((step) => step.losing).map((step) => step.command), ["git worktree remove --force '.claude/worktrees/b2'", `git branch -D '${a.branch}'`, `git branch -D '${b.branch}'`]);
   assert.ok(fs.existsSync(path.join(b.dir, 'left.txt')));
   const temp = created.makeTemp(w.ctx, { purpose: 'x', pid: DEAD });
   const refused = await w.run('--keep', temp.id + ',' + a.br, '--reason', 'x');
@@ -267,20 +272,73 @@ test('the finish report lists what was kept and the commands to remove it later,
     assert.ok(report.summary(w.ctx).extra.includes('Cleanup: clean'));
     report.deps.cleaner.kept = () => ({
       items: [{ id: 'c-1', kind: 'worktree', ref: '.claude/worktrees/a1', reason: 'user: later' }, { id: 'c-2', kind: 'branch', ref: 'forge/pay/T-1', reason: 'user: later' }],
-      commands: ['git worktree prune'], losing: ["git branch -D 'forge/pay/T-1'"], other: 0,
+      steps: [{ command: 'git worktree prune', reason: 'old records', losing: false }, { command: "git branch -D 'forge/pay/T-1'", reason: 'later', losing: true }], other: 0,
     });
     const extra = report.summary(w.ctx).extra;
     const at = extra.indexOf('Cleanup: clean; 2 kept by the user');
     assert.ok(at > 0, extra.join('\n'));
-    assert.deepStrictEqual(extra.slice(at + 1, at + 6), [
+    assert.deepStrictEqual(extra.slice(-5), [
       '  kept: worktree .claude/worktrees/a1 (user: later), branch forge/pay/T-1 (user: later)',
-      '  remove later, in a terminal outside Claude Code, in the repository folder:', '    git worktree prune',
-      '  these delete work that is not merged or not committed:', "    git branch -D 'forge/pay/T-1'",
+      '  You keep these. Delete one only when you no longer need it, in a terminal outside Claude Code, in the repository folder:', '    (old records)  git worktree prune',
+      '  These delete work that is not merged or not committed:', "    (later)  git branch -D 'forge/pay/T-1'",
     ]);
     const text = report.sections(w.ctx).find((section) => section.heading === 'Final report').lines.join('\n');
-    assert.match(text, /Cleanup: clean; 2 kept by the user \(worktree \.claude\/worktrees\/a1, branch forge\/pay\/T-1\)\. Remove later, in a terminal outside Claude Code: `git worktree prune`\. Deletes work that is not merged: `git branch -D 'forge\/pay\/T-1'`/);
+    assert.match(text, /Cleanup: clean; 2 kept by the user \(worktree \.claude\/worktrees\/a1, branch forge\/pay\/T-1\)\. The user keeps these\. Each command deletes one of them, only for when it is no longer needed, in a terminal outside Claude Code\. `git worktree prune` \(old records\)\. Deletes work that is not merged or not committed: `git branch -D 'forge\/pay\/T-1'` \(later\)/);
   } finally {
     clearFakes();
     w.repo.cleanup();
   }
+});
+
+test('--keep does not push the removal: it says that the user keeps the branch, with one command and one reason for each', { skip: SKIP }, async (t) => {
+  const w = world(t);
+  const a = w.agent('a1', { dirty: true });
+  const b = w.agent('b2', { dirty: true });
+  await w.run('--drop', [a.wt, b.wt].join(','));
+  assert.strictEqual((await w.run('--keep', a.br, '--reason', 'I look at it later')).code, 0, w.lines.join('\n'));
+  await w.run('--keep', 'prune,' + b.br, '--reason', 'no terminal now');
+  assert.deepStrictEqual(w.lines.slice(1), [
+    'You keep these. Delete one only when you no longer need it, in a terminal outside Claude Code, in the repository folder:',
+    '  (records of worktree folders that are already gone)  git worktree prune',
+    `  (I look at it later)  git branch -D '${a.branch}'`,
+    `  (no terminal now)  git branch -D '${b.branch}'`,
+  ]);
+  const many = { steps: Array.from({ length: 9 }, (_, i) => ({ command: 'git branch -D ' + i, reason: 'r', losing: i > 7 })) };
+  const short = cleaner.keptLines(many, 7);
+  assert.deepStrictEqual([short.length, short[8]], [9, '  2 more commands: the line "Cleanup" of verify.md lists them all']);
+});
+
+test('--check names the way that works: a blocked record goes to the user first, an open one to forgectl clean', { skip: SKIP }, async (t) => {
+  const w = world(t);
+  const a = w.agent('a1', { dirty: true });
+  const b = w.agent('b2', { dirty: true });
+  await w.run('--drop', a.wt);
+  const c = w.agent('c3');
+  assert.strictEqual((await w.run('--check')).code, 1);
+  const text = w.lines.join('\n');
+  const user = w.lines.findIndex((line) => line.startsWith('next: forgectl clean cannot do this here, the sandbox blocks .git/worktrees. The user runs'));
+  const others = w.lines.findIndex((line) => line.startsWith('next for the other 2: ask the user about what stays: forgectl clean --drop <ids>'));
+  assert.ok(user > 0 && others > user, text);
+  for (const id of [a.br, c.wt, c.br, 'prune']) assert.match(w.lines.find((line) => line.startsWith(`  ${id} `)), /the sandbox blocks git here: the user removes it/, id);
+  assert.ok(!/run forgectl clean(?! --check)/i.test(text), text);
+  assert.ok(text.includes(`forgectl clean --keep prune,${[c.wt, a.br, c.br].join(',')} `), text);
+  assert.ok(!w.steps().some((line) => line.includes(b.branch) || line.includes(b.dir)), 'the dirty worktree still needs an answer: ' + text);
+  assert.ok(cleaner.check(w.ctx).leftovers.some((item) => item.blocked), 'the gate reads the same');
+  w.open();
+  assert.strictEqual((await w.run('--check')).code, 1, 'it is still red');
+  assert.ok(w.lines.some((line) => line.startsWith('next: forgectl clean, then ask the user')), w.lines.join('\n'));
+  assert.ok(w.lines.some((line) => line.startsWith(`  ${a.br} `) && line.endsWith('can be removed: run forgectl clean')), w.lines.join('\n'));
+});
+
+test('many blocked items: the commands stay inside 40 lines and the way to keep them is printed', { skip: SKIP }, async (t) => {
+  const w = world(t);
+  const all = Array.from({ length: 10 }, (_, i) => w.agent('n' + i));
+  assert.strictEqual((await w.run('--check')).code, 1);
+  w.ctx.out.finish();
+  const steps = w.steps();
+  assert.strictEqual(steps.length, 12, steps.join('\n'));
+  assert.ok(all.every((one) => steps[11].includes(one.branch)), 'one command for the branches');
+  assert.ok(w.lines.length <= 40 && w.lines.some((line) => line.startsWith('or ask the user to keep them for now: forgectl clean --keep ')), w.lines.join('\n'));
+  w.terminal();
+  assert.strictEqual(cleaner.check(w.ctx).leftovers.some((item) => item.kind === 'branch' || item.kind === 'worktree'), false);
 });

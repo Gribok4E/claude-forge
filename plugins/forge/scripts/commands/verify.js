@@ -23,6 +23,7 @@ const REFUSAL_CODES = new Set(['EREFUSED', 'ENOTASK', 'ENOPLAN', 'ECONTROL', 'ET
 const MAX_FAILED_SHOWN = 5;
 const MAX_NOT_VERIFIED_SHOWN = 12;
 const NAME_CHARS = 110;
+const REASON_CHARS = 230;
 const LOCK_YOUNG_MS = 5000;
 const LOCK_GUARD_MS = 30000;
 const LOCK_MAX_MS = 6 * 3600 * 1000;
@@ -303,9 +304,11 @@ function hitDetails(result) {
 function stepDetails(result) {
   if (result.hitLines && result.hitLines.length > 0) return hitDetails(result);
   if (result.status === 'green' || result.status === 'skipped') return [];
-  const names = result.failed && result.failed.length > 0 ? result.failed : result.detail ? result.reasons : result.reasons.slice(1);
-  const lines = names.slice(0, MAX_FAILED_SHOWN).map((name) => `      ${cut(name, NAME_CHARS)}`);
-  if (names.length > MAX_FAILED_SHOWN) lines.push(`      ... and ${names.length - MAX_FAILED_SHOWN} more (see the log)`);
+  if (result.facts && result.facts.length > 0) return result.facts;
+  const long = !result.detail && cut(result.reasons[0] || '', REASON_CHARS).length > NAME_CHARS;
+  const names = result.failed && result.failed.length > 0 ? result.failed : result.detail || long ? result.reasons : result.reasons.slice(1);
+  const lines = names.slice(0, MAX_FAILED_SHOWN).map((name) => `      ${cut(name, REASON_CHARS)}`);
+  if (names.length > MAX_FAILED_SHOWN) lines.push(`      ... and ${names.length - MAX_FAILED_SHOWN} more`);
   return lines;
 }
 

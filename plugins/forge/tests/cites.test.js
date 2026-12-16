@@ -150,6 +150,7 @@ test('a moved line within 20 lines stays green; a deleted line is stale (L26) un
   const stale = cites.syncCites(w.ctx);
   assert.deepStrictEqual(stale.problems.map((item) => [item.code, item.id]), [['L26', 'D-004'], ['C03', 'D-004']]);
   assert.match(stale.problems[0].msg, /is stale \(the quoted line is gone\)/);
+  assert.match(stale.problems[1].msg, /not proven yet\. Repair the stale cite .+ first, then run forgectl cite again: the state changes\.$/);
   assert.strictEqual(stale.computed['D-004'], 'unverified');
   assert.strictEqual(stale.counts.stale, 1);
   assert.strictEqual(cites.computeAll(w.ctx).computed['D-004'], 'unverified', 'the read-only path sees the stale state too');
@@ -172,7 +173,8 @@ test('C03, C04, C05 and an open conflict', () => {
   w.edit('decisions', '  resolved: user 2026-12-05 (over: code src/Reports/ReportBuilder.cs:3)\n', '');
   const result = cites.syncCites(w.ctx);
   assert.deepStrictEqual(result.problems.map((item) => [item.code, item.id]), [['C03', 'D-002'], ['C05', 'D-004'], ['C04', 'D-004'], ['C03', 'D-004'], ['C03', 'D-005']]);
-  assert.match(result.problems[4].msg, /^D-005: decisions\.md says "check: verified", computed "unverified"\. Change the text\.$/);
+  assert.match(result.problems[4].msg, /^D-005: decisions\.md says "check: verified", not proven yet\. Add a readable "checked:" entry for domain, code, ticket, then write "check: verified"\. Else write "check: unverified"\.$/);
+  assert.strictEqual(result.problems[1].msg, 'D-004: the checked entry "somewhere says yes" cannot be read. Start with the source: domain, code, ticket, page or external:<name>');
   assert.deepStrictEqual([result.computed['D-002'], result.reasons['D-002']], ['conflict', `code ${CODE}:3 says something else`]);
   assert.strictEqual(result.counts.conflict, 1);
 });
@@ -217,4 +219,41 @@ test('sabotage: every broken copy of cites.js is caught', () => {
   assert.strictEqual(fails(libDir), false, 'the clean copy passes');
   assert.ok(w.ctx.feature);
   for (const variant of sabotage.CITES) assert.ok(sabotage.caught(libDir, variant, fails), 'not caught: ' + variant[1]);
+});
+
+test('C05 shows the form that can be read, for each source', () => {
+  const w = world();
+  w.edit('decisions', 'domain BR-015 agrees', 'code src/Reports/ReportBuilder.cs:5 differs; domain BR-015 says yes; ticket FIN-1 agrees; page 12 agrees; external:billing-db agrees; code unavailable (lazy)');
+  const said = cites.syncCites(w.ctx).problems.filter((item) => item.code === 'C05').map((item) => item.msg.replace(/^.* cannot be read\. /, ''));
+  assert.deepStrictEqual(said, [
+    'Allowed: code <path>:<line> agrees (or conflicts); code none (<words searched>); code unavailable (no-access)',
+    'Allowed: domain BR-nnn agrees (or conflicts); domain none (<words searched>); domain unavailable (no-access)',
+    'Allowed: ticket <key> <part> <YYYY-MM-DD> agrees (or conflicts); ticket none (<words searched>); ticket unavailable (no-access)',
+    'Allowed: page <id> v<n> agrees (or conflicts); page none (<words searched>); page unavailable (no-access)',
+    'Allowed: external:billing-db none (<words searched>); external:billing-db unavailable (no-access)',
+    'Allowed: code <path>:<line> agrees (or conflicts); code none (<words searched>); code unavailable (no-tool|no-key|no-access|attachment|outside-repo)',
+  ]);
+  for (const form of ['code src/a.js:3 agrees', 'code none (x)', 'domain BR-001 conflicts', 'ticket FIN-1 description 2026-12-01 agrees', 'page 12 v3 agrees', 'external:billing-db none (x)', 'external:billing-db unavailable (no-access)']) {
+    assert.deepStrictEqual(cites.parseChecked(form).bad, [], form);
+  }
+});
+
+test('C03 and L22 name the last state at once: no "unverified" first and "verified" after the entry is added', () => {
+  const speclint = require('../scripts/lib/speclint');
+  const w = world({ tier: 'S', ticket: null });
+  w.edit('spec', 'check: verified; carrier: R-001', 'check: n/a; carrier: R-001');
+  w.edit('spec', 'checked: domain BR-015 agrees; code', 'checked: code');
+  const way = 'the part "Decisions" of spec.md says "check: n/a", not proven yet. Add a readable "checked:" entry for domain, then write "check: verified". Else write "check: unverified".';
+  const docs = specdoc.loadDocs(w.ctx);
+  const first = cites.computeAll(w.ctx, docs);
+  assert.strictEqual(first.computed['D-001'], 'unverified', 'the state itself is not better');
+  assert.ok(first.problems.some((item) => item.code === 'C03' && item.msg === 'D-001: ' + way), JSON.stringify(first.problems));
+  const lint = (found, text) => speclint.lintDecisions({ docs: text, tier: 'S', computed: found.computed, hints: found.hints }).problems.filter((item) => item.code === 'L22').map((item) => item.msg);
+  assert.deepStrictEqual(lint(first, docs), [`D-001: ${way.replace('"check: n/a"', '"n/a"')}`]);
+  w.edit('spec', 'check: n/a; carrier: R-001', 'check: verified; carrier: R-001');
+  const early = specdoc.loadDocs(w.ctx);
+  assert.strictEqual(lint(cites.computeAll(w.ctx, early), early).length, 1, '"verified" without the entry is still red');
+  w.edit('spec', 'checked: code', 'checked: domain BR-015 agrees; code');
+  const done = specdoc.loadDocs(w.ctx);
+  assert.deepStrictEqual([lint(cites.computeAll(w.ctx, done), done), cites.computeAll(w.ctx, done).problems], [[], []]);
 });

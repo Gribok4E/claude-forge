@@ -212,9 +212,9 @@ test('findings: close refusals', (t) => {
   refuse(major, { end: 'accepted', decision: 'D-999' }, 'D-999 is not an answered decision in decisions.md.');
   refuse(major, { end: 'deferred' }, 'D-nnn is not an answered decision in decisions.md.');
   refuse(major, { end: 'fixed', commit: side, test: 'T' }, `FD-001: commit ${side} is not on this branch.`);
-  refuse(major, { end: 'fixed', commit: 'zzzz', test: 'T' }, 'FD-001: commit zzzz is not on this branch.');
+  refuse(major, { end: 'fixed', commit: 'zzzz', test: 'T' }, 'FD-001: git knows no commit "zzzz" in this repository.');
   refuse(major, { end: 'fixed', commit: 'HEAD' }, 'FD-001: name the test that proves the fix (--test), or give --no-test "<reason>" (it is listed under Weakened).');
-  refuse(major, { end: 'fixed', commit: 'HEAD~1', test: 'T' }, 'FD-001: commit HEAD~1 is not on this branch.');
+  refuse(major, { end: 'fixed', commit: 'HEAD~1', test: 'T' }, `FD-001: commit HEAD~1 is not a fix: it must come after ${head.slice(0, 7)} (the HEAD when FD-001 was added) and change code.`);
   refuse(major, { end: 'fixed', commit: head, test: 'T' }, `FD-001: commit ${head} is not a fix: it must come after ${head.slice(0, 7)} (the HEAD when FD-001 was added) and change code.`);
   refuse(major, { end: 'fixed', commit: fix }, 'FD-001: name the test that proves the fix (--test), or give --no-test "<reason>" (it is listed under Weakened).');
   refuse(human, { end: 'fixed', commit: fix, test: 'T' }, 'FD-003: name the check that missed it: --missed-by <check> --cause <code>.');
@@ -235,6 +235,31 @@ test('findings: close refusals', (t) => {
   assert.strictEqual(findings.decisionAnswered(ctx, 'D-032'), false);
   assert.strictEqual(findings.decisionAnswered(ctx, 'D-031'), true);
   assert.throws(() => findings.extend(ctx, 'D-032'), { code: 'EDECISION', message: 'D-032 is not an answered decision in decisions.md.' });
+});
+
+test('findings: close --fixed takes every commit name of git and records the full id', (t) => {
+  const { repo, ctx } = setup(t);
+  startRound(ctx, 1);
+  const id = findings.add(ctx, good()).id;
+  repo.git(['checkout', '-q', '-b', 'side']);
+  repo.write('side.txt', 'x');
+  repo.commit('side');
+  repo.git(['checkout', '-q', 'main']);
+  repo.write('src/Fix.cs', 'fix\n');
+  const fix = repo.commit('fix');
+  repo.git(['tag', 'the-fix']);
+  repo.write('src/Other.cs', 'other\n');
+  repo.commit('other');
+  const refuse = (commit, message) => assert.throws(() => findings.close(ctx, id, { end: 'fixed', commit, test: 'T' }), { code: 'ECLOSE', message });
+  refuse('side', 'FD-001: commit side is not on this branch.');
+  refuse('--all', 'FD-001: git knows no commit "--all" in this repository.');
+  refuse('HEAD~99', 'FD-001: git knows no commit "HEAD~99" in this repository.');
+  refuse('0123456789abcdef0123456789abcdef01234567', 'FD-001: commit 0123456789abcdef0123456789abcdef01234567 is not on this branch.');
+  refuse(undefined, 'FD-001: git knows no commit "(none)" in this repository.');
+  for (const name of ['HEAD~1', 'the-fix', fix.slice(0, 8), fix]) {
+    findings.close(ctx, id, { end: 'fixed', commit: name, test: 'T' });
+    assert.strictEqual(store.lastEvent(ctx, 'finding.closed').data.commit, repo.git(['rev-parse', fix]).trim(), name);
+  }
 });
 
 test('findings: fixed needs green', (t) => {

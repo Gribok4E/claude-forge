@@ -88,7 +88,7 @@ function checkSpec(ctx, options) {
   const cite = opts.cite || cites.computeAll(ctx, docs);
   const abuse = speclint.loadAbuse(ctx.pluginRoot);
   const result = speclint.lintSpec({
-    docs, tier: control.tier, gate: opts.gate || 'spec', ticket: control.ticket || null, computed: cite.computed,
+    docs, tier: control.tier, gate: opts.gate || 'spec', ticket: control.ticket || null, computed: cite.computed, hints: cite.hints,
     categories: abuse.categories, actors: abuse.actors, coverageLines: catalogueOf(ctx).coverageLines || null,
     events: store.events(ctx, { type: RUN_EVENTS }), lintSet: approvedCodes(ctx), previousSpec: approvedSpec(ctx, docs.rel.spec),
   });
@@ -136,7 +136,8 @@ function runDecisions(ctx, argv) {
   const docs = loadDocs(ctx, ['decisions']);
   const control = ctx.feature.control;
   const lines = catalogueOf(ctx).coverageLines || null;
-  const result = speclint.lintDecisions({ docs, tier: control.tier, coverageLines: lines, computed: cites.computeAll(ctx, docs).computed });
+  const cite = cites.computeAll(ctx, docs);
+  const result = speclint.lintDecisions({ docs, tier: control.tier, coverageLines: lines, computed: cite.computed, hints: cite.hints });
   const closed = docs.decisions.coverage.filter((item) => /^(answered|not relevant|assumed) \(.+\)$/.test(item.end)).length;
   const wanted = (lines && lines[control.tier]) || speclint.COVERAGE[control.tier] || speclint.COVERAGE.M;
   const ok = !isRed(result.problems);

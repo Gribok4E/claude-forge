@@ -46,6 +46,21 @@ function parseChecked(line) {
   return out;
 }
 
+const FORMS = {
+  code: 'code <path>:<line> agrees (or conflicts)',
+  domain: 'domain BR-nnn agrees (or conflicts)',
+  ticket: 'ticket <key> <part> <YYYY-MM-DD> agrees (or conflicts)',
+  page: 'page <id> v<n> agrees (or conflicts)',
+};
+
+/** The forms that parseChecked accepts for the source of an entry that cannot be read. */
+function allowedForms(text) {
+  const word = text.split(/\s/)[0];
+  if (!SOURCE.test(word)) return 'Start with the source: domain, code, ticket, page or external:<name>';
+  const form = FORMS[word === 'pages' ? 'page' : word];
+  return 'Allowed: ' + [form, `${word} none (<words searched>)`, `${word} unavailable (${/unavailable/.test(text) ? UNAVAILABLE.join('|') : 'no-access'})`].filter(Boolean).join('; ');
+}
+
 function keyOf(source, ref) {
   return `${source}|${ref}`;
 }
@@ -75,6 +90,22 @@ function computeCheck(item, requiredSources, snapshots) {
     return result('unverified', 'user is the only source');
   }
   return result('verified', 'every source was read');
+}
+
+/**
+ * What to do before the text "check:" is changed, or null when the computed state is final.
+ * <remarks>A missing, unreadable or stale entry makes the state "unverified" only until the entry is repaired. The state after the repair is named when every answer of the source but a conflict gives the same one.</remarks>
+ */
+function repairHint(item, required, snaps, check) {
+  if (check.state !== 'unverified') return null;
+  if (check.reason.startsWith('stale cite')) return `Repair the ${check.reason} first, then run forgectl cite again: the state changes.`;
+  const entries = parseChecked(item.checked || '').entries;
+  const missing = required.filter((source) => !entries.some((entry) => entry.source === source));
+  if (missing.length === 0) return null;
+  const after = computeCheck(Object.assign({}, item, { checked: [item.checked || ''].concat(missing.map((source) => `${source} none (x)`)).join('; ') }), required, snaps);
+  if (after.state !== 'verified' && after.reason !== 'user is the only source') return null;
+  const when = after.state === 'verified' ? '' : ' when a source agrees';
+  return `Add a readable "checked:" entry for ${missing.join(', ')}, then write "check: verified"${when}. Else write "check: unverified".`;
 }
 
 function citesFile(ctx) {
@@ -231,13 +262,13 @@ function runAll(ctx, docs, options) {
     ctx, docs, approved: null,
     place: docs.decisionsIn === 'spec' ? 'the part "Decisions" of spec.md' : 'decisions.md', notes: [], modelRead: new Set(),
   };
-  const out = { computed: {}, reasons: {}, problems: job.problems, notes: job.notes, notChecked: [], modelRead: [], counts: { rules: 0, verified: 0, unverified: 0, conflict: 0, stale: 0 } };
+  const out = { computed: {}, reasons: {}, hints: {}, problems: job.problems, notes: job.notes, notChecked: [], modelRead: [], counts: { rules: 0, verified: 0, unverified: 0, conflict: 0, stale: 0 } };
   const notChecked = new Map();
   const fresh = [];
   for (const item of docs.decisions.items) {
     if (!item.id || !/^D-/.test(item.id) || item.state === 'withdrawn') continue;
     const parsed = parseChecked(item.checked || '');
-    for (const bad of parsed.bad) job.problems.push(fault('C05', item.id, `${item.id}: the checked entry "${bad.slice(0, 80)}" cannot be read`));
+    for (const bad of parsed.bad) job.problems.push(fault('C05', item.id, `${item.id}: the checked entry "${bad.slice(0, 80)}" cannot be read. ${allowedForms(bad)}`));
     const snaps = [];
     for (const entry of parsed.entries) {
       const snap = checkEntry(job, item, entry, stored.get(`${item.id}|${keyOf(entry.source, entry.ref)}`));
@@ -250,11 +281,12 @@ function runAll(ctx, docs, options) {
     const check = computeCheck(item, required, snaps);
     out.computed[item.id] = check.state;
     out.reasons[item.id] = check.reason;
+    out.hints[item.id] = repairHint(item, required, snaps, check);
     out.counts.rules += 1;
     out.counts[check.state] += 1;
     for (const source of check.notChecked) notChecked.set(source, (notChecked.get(source) || 0) + 1);
     if (item.state === 'decided' && item.f.check !== check.state) {
-      job.problems.push(fault('C03', item.id, `${item.id}: ${job.place} says "check: ${item.f.check || ''}", computed "${check.state}". Change the text.`));
+      job.problems.push(fault('C03', item.id, `${item.id}: ${job.place} says "check: ${item.f.check || ''}", ${out.hints[item.id] ? `not proven yet. ${out.hints[item.id]}` : `computed "${check.state}". Change the text.`}`));
     }
   }
   out.notChecked = [...notChecked].map(([source, count]) => ({ source, count }));

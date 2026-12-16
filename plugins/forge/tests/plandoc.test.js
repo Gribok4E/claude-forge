@@ -378,6 +378,26 @@ test('plandoc: P10 task references and P11 covered IDs', () => {
   assert.deepStrictEqual(msgs((w) => w.edit('plan', '- covers: AC-002.1, AC-002.2', '- covers: AC-002.1')), ['P11 AC-002.2 is in a coverage row of M2 but in the covers of no task of M2']);
 });
 
+test('plandoc: P10 a "rules:" line with rows is refused with the right form', () => {
+  const line = (rules) => lintWith((w) => w.edit('plan', '- covers: AB-001\n- rules: BR-001', `- covers: AB-001\n- rules: ${rules}`)).map((item) => `${item.id} ${item.msg}`);
+  assert.deepStrictEqual(line('BR-001 (BR-001.1 to BR-001.3)'), ['P10 T-002: the "rules:" line takes whole rules only. Write "- rules: BR-001" and name the rows in the tests line: "- tests: rows BR-001.1 to BR-001.3; ..."']);
+  assert.deepStrictEqual(line('BR-001 (BR-001.1, BR-001.3), BR-002'), ['P10 T-002: the "rules:" line takes whole rules only. Write "- rules: BR-001, BR-002" and name the rows in the tests line: "- tests: rows BR-001.1, BR-001.3; ..."']);
+  assert.deepStrictEqual(line('BR-001, BR-002'), []);
+});
+
+test('plandoc: P10 rows that a later milestone names need the rule in a card there, as the milestone verify reads it', () => {
+  const plan = (edit) => lintWith(edit).map((item) => `${item.id} ${item.msg}`);
+  const note = (w) => w.edit('plan', '| AC-002.1 | e2e | |', '| AC-002.1 | e2e | rows BR-001.4 to BR-001.6 |');
+  const refused = ['P10 M2 names BR-001.4, BR-001.5, BR-001.6, but no card of M2 has the rule: the verify of M1 will want these tests. Write "- rules: BR-001" into the card of M2 that proves them.'];
+  assert.deepStrictEqual(plan(note), refused);
+  assert.deepStrictEqual(plan((w) => w.edit('plan', '### T-003 Customer filter\n', '### T-003 Customer filter\n- tests: rows BR-001.4 to BR-001.6\n')), refused);
+  assert.deepStrictEqual(plan((w) => {
+    note(w);
+    w.edit('plan', '### T-003 Customer filter\n', '### T-003 Customer filter\n- rules: BR-001\n');
+  }), []);
+  assert.deepStrictEqual(plan((w) => w.edit('plan', '| AB-001 | integration | |', '| AB-001 | integration | rows BR-001.1 to BR-001.3 |')), [], 'rows of the milestone that has the rule');
+});
+
 test('plandoc: P12 full cards for M0 and M1, P13 design sections need a task', () => {
   const stub = lintWith((w) => w.edit('plan', '- tests: Ab_001 with two tenants\n- size: S\n', ''));
   assert.deepStrictEqual(stub.map((item) => `${item.id} ${item.msg}`), ['P12 T-002 (M1) must be a full card: no tests (the tests to write first); size is not S, M or L']);

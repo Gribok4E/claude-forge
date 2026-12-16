@@ -1,7 +1,10 @@
 'use strict';
 const path = require('node:path');
 
+const failfacts = require('../lib/failfacts');
+
 const MAX_NAMES = 4;
+const LOG_LINES = 4;
 const WORD = { running: 'running', ok: 'ok', failed: 'failed', lost: 'lost' };
 
 function optional(name) {
@@ -44,10 +47,13 @@ function logOf(ctx, job) {
 function jobLines(ctx, jobs) {
   const lines = [];
   const of = (state) => jobs.filter((item) => item.state === state);
-  for (const job of of('failed')) lines.push(`job ${job.job} failed (exit ${job.code}). Read its log: ${logOf(ctx, job)}`);
+  for (const job of of('failed')) {
+    const last = failfacts.tail(logOf(ctx, job), { lines: LOG_LINES });
+    lines.push(`job ${job.job} failed (exit ${job.code}). ${last.length > 0 ? 'Its last lines are below. ' : `Run it again: forgectl ${job.argv.join(' ')}. `}Log: ${logOf(ctx, job)}`, ...last);
+  }
   for (const job of of('lost')) lines.push(`job ${job.job} was stopped before its end. Run it again: forgectl ${job.job}. Log: ${logOf(ctx, job)}`);
   for (const job of of('running')) lines.push(`job ${job.job} is running${seconds(job.ms)}. Do not wait for it.`);
-  for (const job of of('ok').filter((item) => item.result)) lines.push(`job ${job.job}: ${job.result} (exit ${job.code}). Read its log: ${logOf(ctx, job)}`);
+  for (const job of of('ok').filter((item) => item.result)) lines.push(`job ${job.job}: ${job.result} (exit ${job.code}). Show it: forgectl ${job.argv.join(' ')}. Log: ${logOf(ctx, job)}`);
   const ok = of('ok').filter((item) => !item.result);
   if (ok.length > 0) lines.push(`jobs done: ${names(ok)}. Logs: ${path.join(ctx.feature.dir, 'logs')}`);
   return lines;

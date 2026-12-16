@@ -124,8 +124,18 @@ test('coverage: stale report', () => {
     const old = new Date(Date.now() - 3600 * 1000);
     fs.utimesSync(path.join(made.repo.top, 'TestResults', 'coverage.xml'), old, old);
     fs.utimesSync(path.join(made.repo.top, 'coverage', 'lcov.info'), old, old);
-    assert.throws(() => coverage.runFor(made.fresh(), { scope: 'milestone' }), { code: 'ESTALE', message: /^coverage: the report TestResults\/coverage\.xml is older than the last change of src\/.+\. Run \.\/dev check again\.$/ });
+    assert.throws(() => coverage.runFor(made.fresh(), { scope: 'milestone' }), { code: 'ESTALE', message: /^coverage: the report TestResults\/coverage\.xml is older than the last change of src\/.+\. Run the line "task:" of "Verify commands" again\.$/ });
     assert.strictEqual(store.lastEvent(made.fresh(), 'coverage.run'), null);
+  } finally {
+    made.repo.cleanup();
+  }
+});
+
+test('coverage: a profile with no report glob names the flag to use', () => {
+  const made = build({ design: require('./fixtures/09b/g2-helper').DESIGN.replace('**/coverage.xml, **/lcov.info', '-') });
+  try {
+    const none = coverage.runFor(made.fresh(), { scope: 'milestone' });
+    assert.deepStrictEqual([none.ok, none.line], [false, 'coverage: the quality profile names no report. Run the tests with coverage, then forgectl coverage --milestone --report <file>. Result: not verified.']);
   } finally {
     made.repo.cleanup();
   }
@@ -136,7 +146,10 @@ test('coverage: no report, mode none, tier S, task scope', () => {
   try {
     const none = coverage.runFor(made.fresh(), { scope: 'milestone' });
     assert.deepStrictEqual([none.ok, none.measured, none.notVerified], [false, false, 'no-result-files']);
-    assert.strictEqual(none.line, 'coverage: no report found for **/coverage.xml, **/lcov.info. Run the check step first (./dev check). Result: not verified.');
+    assert.strictEqual(none.line, 'coverage: no report found for **/coverage.xml, **/lcov.info. Run the check step first (the line "task:" of "Verify commands"). Result: not verified.');
+    made.repo.write(process.platform === 'win32' ? 'dev.cmd' : 'dev', '#!/bin/sh\n');
+    assert.match(coverage.runFor(made.fresh(), { scope: 'milestone' }).line, /Run the check step first \(\.\/dev check\)\. Result: not verified\.$/);
+    fs.rmSync(path.join(made.repo.top, process.platform === 'win32' ? 'dev.cmd' : 'dev'));
     assert.strictEqual(store.lastEvent(made.fresh(), 'coverage.run'), null);
     assert.strictEqual(coverage.runFor(made.fresh(), { scope: 'milestone', reports: ['nope.info'] }).ok, false);
     assert.deepStrictEqual(coverage.mdSection(made.fresh()), ['Diff coverage: not measured.']);

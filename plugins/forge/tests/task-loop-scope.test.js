@@ -182,7 +182,7 @@ test('BK-046: tier S, a card with no covered IDs that a change reopened closes w
   taskloop.start(ctx, 'T-001');
   toy.write('tests/value.cases', 'AC-001.1 stores the value | src/value.txt | new\n');
   toy.write('src/value.txt', 'new\n');
-  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-001')), 'no test failed: a test must fail before the code exists', 'not on a first round');
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-001')), 'no test failed: a test must fail before the code exists. Code of T-001 is there already: src/value.txt. Way out: take it out, run forgectl task red T-001, then write it again.', 'not on a first round');
   fs.rmSync(path.join(toy.top, 'src', 'value.txt'));
   await taskloop.red(ctx, 'T-001');
   toy.write('src/value.txt', 'new\n');

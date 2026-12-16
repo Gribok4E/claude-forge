@@ -95,6 +95,15 @@ test('verifymd: a weakened item that an approval covered stays in the record aft
   assert.ok(!text.includes('Weakened checks: none.'));
 });
 
+test('verifymd: "Weakened checks: none." stands alone, never above an item', () => {
+  const toy = make();
+  toy.ctx = ctxFor(toy.repo);
+  toy.ctx.append('test.reopened', { task: 'T-002', file: 'test/a.test.js', reason: 'the helper throws', decision: null });
+  const part = verifymd.render(ctxFor(toy.repo)).split('## Weakened\n\n')[1].split('\n\n## ')[0];
+  assert.match(part, /^- reopened test test\/a\.test\.js \(T-002\): the helper throws$/m);
+  assert.ok(!part.includes('Weakened checks: none.'), part);
+});
+
 test('verifymd: without the report module of area 07 it writes its own short sections', () => {
   const toy = make();
   const finalreport = require('../scripts/lib/finalreport');
@@ -103,6 +112,13 @@ test('verifymd: without the report module of area 07 it writes its own short sec
   try {
     const text = verifymd.render(ctxFor(toy.repo));
     assert.match(text, /## Findings\n\nNo finding is recorded\.\n/);
+    toy.ctx = ctxFor(toy.repo);
+    for (const [id, verdict] of [['FD-001', null], ['FD-002', 'refuted']]) {
+      toy.ctx.append('finding.added', { id, source: 'review', round: 1, agent: 'reviewer', severity: 'minor', title: 'Problem', file: 'src/a.js', line: 1, proof: 'p', fp: id });
+      if (verdict) toy.ctx.append('finding.judged', { id, verdict, note: 'n', by: 'verifier' });
+      toy.ctx.append('finding.closed', { id, end: 'refuted', reason: 'no' });
+    }
+    assert.match(verifymd.render(ctxFor(toy.repo)), /- FD-001 minor rejected by Claude: Problem\n- FD-002 minor rejected by a verifier: Problem\n/);
     assert.match(text, /## Final report\n\n- final verify: not run\n- verdict: NOT DONE: \d+ of \d+ items open, \d+ not verified\n/);
   } finally {
     finalreport.sections = sections;

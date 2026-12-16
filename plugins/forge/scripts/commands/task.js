@@ -64,7 +64,10 @@ async function run(ctx, argv) {
   try {
     result = await call(ctx, args);
   } catch (err) {
-    if (err && REFUSAL_CODES.has(err.code)) throw refusal(1, err.message);
+    if (err && REFUSAL_CODES.has(err.code)) {
+      if (Array.isArray(err.details)) ctx.out.lines(err.details);
+      throw refusal(1, err.message);
+    }
     throw err;
   }
   ctx.out.lines(result.lines);

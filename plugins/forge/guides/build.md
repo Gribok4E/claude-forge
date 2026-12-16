@@ -26,6 +26,7 @@ Code is written only inside a task. Every task ends with one commit, and every c
    6. Commit: one commit, the subject starts with the task ID, in the message format of the repo. Stage explicit paths. Then `forgectl next`.
 5. A frozen test looks wrong: do not edit it. Compare it with the spec.
    - The spec supports you: `forgectl task reopen-test <file> --reason "<why>"` (10 characters or more). It is listed at the gate. The third one in a milestone needs a decision of the user.
+     Change the test inside its task: `forgectl task start <T>` leaves a reopened file open while nobody changed it, and `forgectl task red <T>` freezes it. Code that was written after the first red run may stay: a test that was red before needs no new failure.
    - The spec is unclear: ask the user.
 <!-- forge:if tier=M,L -->
 6. A needed file is outside the card: add the path to the card in `plan.md`, below the line `<!-- forge:tasks -->`. Then run green again. Never edit the part above that line.
@@ -43,6 +44,7 @@ Code is written only inside a task. Every task ends with one commit, and every c
 <!-- forge:end -->
 
 What the commands refuse, and what to do:
+- `no test failed`: the answer names the way out. Code of this task is there already: take it out, run red, write it again. Code from before the task does it already: `--unchanged`, or an enabling card when the card names no IDs.
 - `uncommitted code`: commit the green task first. Forge accepts a commit only when it holds the code that was green.
 - `the commit of <T> does not hold the code that was green`: run `forgectl task green <T>` again, then commit only that code.
 - `files outside the card`: remove the change, or follow step 6.

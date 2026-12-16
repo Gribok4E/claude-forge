@@ -394,3 +394,13 @@ test('guide finish: the tier S path writes test-guide.md from the template, and 
     if (!['change', 'base'].includes(lint.name)) assert.ok(text.includes(`| \`${lint.name}\` |`), `lint ${lint.name} is in the table`);
   }
 });
+
+test('gate finish: a leftover that the sandbox blocks is red and does not send Claude to forgectl clean', async () => {
+  const w = world();
+  w.state.leftovers.push({ id: 'prune', kind: 'worktree', ref: '1 worktree record(s)', reason: 'blocked', blocked: true });
+  const result = (await runLints(w.ctx)).clean;
+  const way = 'The sandbox blocks a removal. Run forgectl clean --check: it prints the commands for the user';
+  assert.deepStrictEqual([result.ok, result.lines[1]], [false, way]);
+  const can = gate.canApprove(w.ctx);
+  assert.ok(!can.ok && can.reason.includes('1 leftover(s) of forge. ' + way), can.reason);
+});

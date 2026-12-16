@@ -222,9 +222,14 @@ function staleCheck(top, reports, files) {
     const changed = mtime(path.join(top, ...file.split('/')));
     if (changed !== null && changed > newest + STALE_SLACK_MS) {
       const report = slash(reports[0]);
-      throw fail('ESTALE', `coverage: the report ${report} is older than the last change of ${file}. Run ./dev check again.`, { report, file });
+      throw fail('ESTALE', `coverage: the report ${report} is older than the last change of ${file}. Run ${checkStep(top)} again.`, { report, file });
     }
   }
+}
+
+/** The way to run the check step: the launcher of the repo, else the line of the plan. */
+function checkStep(top) {
+  return require('./launcher').findLauncher(top) ? './dev check' : 'the line "task:" of "Verify commands"';
 }
 
 /**
@@ -237,7 +242,7 @@ function staleCheck(top, reports, files) {
 function run(top, options) {
   const opts = options || {};
   const reports = (opts.reports || []).map(slash);
-  if (reports.length === 0) throw fail('ENOREPORT', 'coverage: no report found. Run the check step first (./dev check). Result: not verified.');
+  if (reports.length === 0) throw fail('ENOREPORT', `coverage: no report found. Run the check step first (${checkStep(top)}). Result: not verified.`);
   const reportTop = opts.reportTop || top;
   const added = addedLines(top, opts);
   if (opts.checkStale !== false) staleCheck(reportTop, reports, [...added.keys()]);
@@ -338,9 +343,13 @@ function runFor(ctx, options) {
   const split = splitByAge(reportTop, findReports(reportTop, row.reports), opts.sinceMs);
   const reports = [...new Set(split.fresh.concat(missing ? [] : named))];
   if (reports.length === 0 || missing) {
-    const globs = missing || row.reports.join(', ') || '(no report glob in the profile)';
+    if (!missing && row.reports.length === 0) {
+      const flag = scope === 'task' ? `--task ${opts.task}` : `--${scope}`;
+      return notMeasured(scope, row, mode, 'no-result-files', `coverage: the quality profile names no report. Run the tests with coverage, then forgectl coverage ${flag} --report <file>. Result: not verified.`, small);
+    }
+    const globs = missing || row.reports.join(', ');
     const old = !missing && split.ignored.length > 0 ? ` (${split.ignored.length} older reports are not from this run, first ${split.ignored[0]})` : '';
-    return notMeasured(scope, row, mode, 'no-result-files', `coverage: no report found for ${globs}${old}. Run the check step first (./dev check). Result: not verified.`, small);
+    return notMeasured(scope, row, mode, 'no-result-files', `coverage: no report found for ${globs}${old}. Run the check step first (${checkStep(top)}). Result: not verified.`, small);
   }
   const data = quality.data();
   const result = run(top, {

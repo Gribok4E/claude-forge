@@ -13,10 +13,11 @@ const ID = /\b[A-Z]{1,5}-\d{1,4}\b/g;
 const MAX_COPY_FILES = 500;
 const MAX_DIFF_CELLS = 4000000;
 const MAX_ITEM_CHARS = 200;
-const MAX_LINT_LINES = 5;
+const MAX_LINT_LINES = 20;
+const FILL_LINES = 34;
 const NO_TESTS = 'No automated tests in this repo.';
 const CUT_MARK = ' (see the full lists)';
-/** Summary lines that end with a path the reader must open: they are printed whole, the other lines are cut by ctx.out.line. */
+/** Summary lines that end with a path the user may open: they are printed whole, the other lines are cut by ctx.out.line. */
 const PATH_LINE = /^(?:Changed since last approval|Full lists): /;
 const AGENT_DIR = '.claude/worktrees/';
 const REJECTED_NOTE = 'This gate was rejected 3 times. Stop patching. Ask the user what is wrong at the root.';
@@ -401,9 +402,9 @@ function changedOutside(ctx) {
   return { names: kept, error: null, agents: agents.length };
 }
 
-function listText(items) {
+function cutList(items) {
   const list = (Array.isArray(items) ? items : []).map(oneLine).filter((item) => item !== '');
-  if (list.length === 0) return 'none';
+  if (list.length === 0) return { text: 'none', rest: [] };
   let text = '';
   let used = 0;
   for (const item of list) {
@@ -412,7 +413,15 @@ function listText(items) {
     text = next;
     used += 1;
   }
-  return used === list.length ? text : `${text}; and ${list.length - used} more${CUT_MARK}`;
+  if (used === list.length) return { text, rest: [] };
+  return { text: `${text}; and ${list.length - used} more${CUT_MARK}`, rest: list.slice(used) };
+}
+
+/** The items that the cut summary lines leave out, at most max lines: the line to type must stay inside the 40 lines of a command. Claude may not open the lists file, so they are printed. */
+function restLines(rest, max) {
+  if (rest.length <= max) return rest;
+  if (max < 2) return [];
+  return rest.slice(0, max - 1).concat(`  ... ${rest.length - max + 1} more: only the user can open the file`);
 }
 
 function lineCount(top, doc) {
@@ -579,9 +588,14 @@ function printSummary(ctx, gate, info) {
   const full = [
     'Sources not checked:', ...s.sourcesNotChecked, 'Weakened:', ...s.weakened, 'Not verified:', ...notVerified, 'Veto list (O3):', ...s.veto,
   ];
-  const texts = [s.sourcesNotChecked, s.weakened, notVerified, s.veto].map(listText);
-  lines.push('Sources not checked: ' + texts[0], 'Weakened: ' + texts[1], 'Not verified: ' + texts[2], 'Veto list (O3): ' + texts[3]);
-  if (texts.some((text) => text.endsWith(CUT_MARK))) lines.push('Full lists: ' + (writeLog(ctx, gate.name + '-lists', full, info.stamp) || '(not written)'));
+  const lists = [['Sources not checked', s.sourcesNotChecked], ['Weakened', s.weakened], ['Not verified', notVerified], ['Veto list (O3)', s.veto]]
+    .map(([title, items]) => Object.assign({ title }, cutList(items)));
+  lines.push(...lists.map((item) => `${item.title}: ${item.text}`));
+  const rest = lists.flatMap((item) => item.rest.map((line) => `  ${item.title}: ${line}`));
+  if (rest.length > 0) {
+    lines.push('Full lists: ' + (writeLog(ctx, gate.name + '-lists', full, info.stamp) || '(not written)'));
+    lines.push(...restLines(rest, FILL_LINES - lines.length - 3));
+  }
   if (ctx.feature && unlocksCode(ctx, gate)) lines.push('Changed outside docs: ' + outsideLine(ctx));
   lines.push(`To approve, the user types alone on one line:  /forge:approve ${gate.name} ${state.proposalId(info.hashes, gate.kind === 'adopt' ? ctx.gateArgs : [])}`);
   if (info.n >= 4) lines.push(REJECTED_NOTE);
@@ -647,7 +661,8 @@ async function runWith(ctx, argv, deps) {
   if (lints.failed.length > 0) {
     const log = writeLog(ctx, gate.name + '-lint', lints.log, stamp);
     const code = refuse(ctx, 'P06', `lint failed: ${lints.failed.join(', ')}. Fix and propose again. Log: ${log || '(not written)'}`);
-    if (!ctx.feature || !log || isAdopt) lints.lines.slice(0, MAX_LINT_LINES).forEach((line) => ctx.out.line('  ' + line));
+    lints.lines.slice(0, MAX_LINT_LINES).forEach((line) => ctx.out.line('  ' + line));
+    if (lints.lines.length > MAX_LINT_LINES) ctx.out.line(`  ... ${lints.lines.length - MAX_LINT_LINES} more: fix these, then propose again`);
     return code;
   }
 

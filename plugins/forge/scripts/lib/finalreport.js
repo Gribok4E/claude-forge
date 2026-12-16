@@ -11,6 +11,7 @@ const NO_FINAL = 'no green final verify for the current code. Claude runs: forge
 const OTHER_CONTRACT = 'the green final verify is for another approved plan or baseline. Claude runs: forgectl verify --final';
 const MAX_CELL = 80;
 const MAX_EXTRA = 20;
+const MAX_KEPT = 7;
 const MAX_ROWS = 60;
 const FALLBACK = [
   '## Findings', '{{findings}}', '', '{{practices}}', '',
@@ -148,7 +149,7 @@ function cleanState(ctx) {
 
 /** What the user keeps for later, see kept() in cleaner.js. */
 function keptState(ctx) {
-  const none = { items: [], commands: [], losing: [], other: 0 };
+  const none = { items: [], steps: [], other: 0 };
   const cleaner = lib(ctx, 'cleaner');
   return cleaner && typeof cleaner.kept === 'function' ? quiet(() => cleaner.kept(ctx), none) : none;
 }
@@ -270,16 +271,26 @@ function requirementsText(f) {
   return `${r.automatedGreen} of ${r.total} IDs have a passed test${rest.length > 0 ? '; ' + rest.join(', ') : ''}`;
 }
 
+const BY_VERIFIER = 'rejected by a verifier';
+const BY_CLAUDE = 'rejected by Claude';
+
+/** The end of a finding in words that say who decided it. The stored end "refuted" also stands for a minor finding that Claude closed alone. */
+function endWord(finding) {
+  if (finding.end === 'refuted') return finding.verdict === 'refuted' ? BY_VERIFIER : BY_CLAUDE;
+  if (finding.end === 'accepted' || finding.end === 'deferred') return `${finding.end} by the user`;
+  return finding.end || 'open';
+}
+
 function endCounts(list) {
   const ends = {};
-  for (const item of list) ends[item.end || 'open'] = (ends[item.end || 'open'] || 0) + 1;
-  return ['fixed', 'refuted', 'accepted', 'deferred', 'duplicate', 'open'].filter((end) => ends[end] > 0).map((end) => `${ends[end]} ${end}`).join(', ');
+  for (const item of list) ends[endWord(item)] = (ends[endWord(item)] || 0) + 1;
+  return ['fixed', BY_VERIFIER, BY_CLAUDE, 'accepted by the user', 'deferred by the user', 'duplicate', 'open'].filter((end) => ends[end] > 0).map((end) => `${ends[end]} ${end}`).join(', ');
 }
 
 function reviewText(f) {
   const r = f.round;
   if (!r || r.round === 0) return 'no review round yet';
-  const counts = endCounts(f.shown);
+  const counts = endCounts(f.shown) + (f.shown.some((item) => item.end === 'refuted') ? '; reasons: verify.md, "Findings"' : '');
   return `round ${r.round} of ${r.max}, ${r.decision}; open ${r.open.blocker} blocker, ${r.open.major} major, ${r.open.minor} minor; ${plural(f.shown.length, 'finding')}${counts ? ' (' + counts + ')' : ''}`;
 }
 
@@ -312,13 +323,14 @@ function cleanupHead(f) {
   return cleanupState(f) + (f.kept.items.length > 0 ? `; ${f.kept.items.length} kept by the user` : '');
 }
 
-/** The cleanup line of verify.md: the state, what the user keeps and the commands that remove it later. */
+/** The cleanup line of verify.md: the state, what the user keeps and one command for each kept thing, with the reason of the user. */
 function cleanupText(f) {
   if (f.kept.items.length === 0) return cleanupState(f);
-  const code = (steps) => steps.map((step) => '`' + step + '`').join(', ');
+  const code = (losing) => f.kept.steps.filter((step) => step.losing === losing).map((step) => '`' + step.command + '` (' + oneLine(step.reason, 60) + ')').join(', ');
   const out = [`${cleanupHead(f)} (${keptNames(f, false)})`];
-  if (f.kept.commands.length > 0) out.push(`Remove later, in a terminal outside Claude Code: ${code(f.kept.commands)}`);
-  if (f.kept.losing.length > 0) out.push(`Deletes work that is not merged: ${code(f.kept.losing)}`);
+  if (f.kept.steps.length > 0) out.push('The user keeps these. Each command deletes one of them, only for when it is no longer needed, in a terminal outside Claude Code');
+  if (code(false)) out.push(code(false));
+  if (code(true)) out.push(`Deletes work that is not merged or not committed: ${code(true)}`);
   if (f.kept.other > 0) out.push('The other items: `forgectl clean --drop <ids>`');
   return out.join('. ');
 }
@@ -327,8 +339,7 @@ function cleanupText(f) {
 function keptLines(f) {
   if (f.kept.items.length === 0) return [];
   const out = ['  kept: ' + keptNames(f, true)];
-  if (f.kept.commands.length > 0) out.push('  remove later, in a terminal outside Claude Code, in the repository folder:', ...f.kept.commands.map((step) => '    ' + step));
-  if (f.kept.losing.length > 0) out.push('  these delete work that is not merged or not committed:', ...f.kept.losing.map((step) => '    ' + step));
+  out.push(...require('./cleaner').keptLines(f.kept, MAX_KEPT).map((line) => '  ' + line));
   if (f.kept.other > 0) out.push('  the other items: forgectl clean --drop <ids>');
   return out;
 }
@@ -358,7 +369,7 @@ function countText(list) {
 function proofOf(finding) {
   const closed = finding.closed || {};
   if (finding.end === 'fixed') return closed.test ? `test ${closed.test}` : closed.noTest ? `no test: ${closed.noTest}` : `commit ${closed.commit || '?'}`;
-  if (finding.end === 'refuted') return (finding.judged && finding.judged.note) || closed.reason || 'refuted';
+  if (finding.end === 'refuted') return (finding.judged && finding.judged.note) || closed.reason || 'no reason is recorded';
   if (finding.end === 'accepted' || finding.end === 'deferred') return closed.decision || '-';
   if (finding.end === 'duplicate') return closed.duplicateOf ? `same as ${closed.duplicateOf}` : 'duplicate';
   return finding.verdict ? `verdict: ${finding.verdict}` : '-';
@@ -366,9 +377,9 @@ function proofOf(finding) {
 
 function findingLines(list) {
   if (list.length === 0) return ['No findings were recorded.'];
-  const rows = list.slice(0, MAX_ROWS).map((f) => `| ${f.id} | ${f.severity} | ${f.source} | ${cell(f.title)} | ${f.end || 'open'} | ${cell(proofOf(f))} |`);
+  const rows = list.slice(0, MAX_ROWS).map((f) => `| ${f.id} | ${f.severity} | ${f.source} | ${cell(f.title)} | ${endWord(f)} | ${cell(proofOf(f))} |`);
   const more = list.length > MAX_ROWS ? [`${list.length - MAX_ROWS} more findings: forgectl review-check list`] : [];
-  return ['| ID | Severity | Source | Title | End | Proof |', '|---|---|---|---|---|---|'].concat(rows, more);
+  return ['| ID | Severity | Source | Title | End | Proof or reason |', '|---|---|---|---|---|---|'].concat(rows, more);
 }
 
 function practiceLines(rows) {
@@ -392,9 +403,10 @@ function summary(ctx) {
   what.push(`Requirements: ${requirementsText(f)}`);
   const extra = [
     `Final verify: ${verifyText(f)}`, `Review: ${reviewText(f)}`, reviewerText(ctx, f), `Attack: ${attackText(f)}`,
-    `Cleanup: ${cleanupHead(f)}`, ...keptLines(f), `Base: ${baseText(f)}`, `Size: ${sizeText(f)}`,
+    `Cleanup: ${cleanupHead(f)}`, `Base: ${baseText(f)}`, `Size: ${sizeText(f)}`,
   ].filter(Boolean);
   if (f.done && f.done.length > 0) extra.push(`Open items: ${f.done.slice(0, 5).map((item) => item.id).join(', ')}. Run forgectl done`);
+  extra.push(...keptLines(f));
   const sources = quiet(() => require('./gateparts').sourcesNotChecked(ctx), []);
   return { what: what.slice(0, 3), extra: extra.slice(0, MAX_EXTRA), sourcesNotChecked: sources, weakened: f.weakened, notVerified: f.notVerified, veto: [] };
 }

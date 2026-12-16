@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const MAX_FACTS = 12;
 const USAGE = 'forgectl wave plan [--milestone Mn] | start | status | merge | abort | authors [--milestone Mn]';
 const AUTOMATED = ['e2e', 'integration', 'unit'];
 const MAX_FILES = 5;
@@ -365,6 +366,8 @@ function mergeLines(ctx, result, failedBefore) {
   const gain = `gain ${result.gain}x`;
   if (result.state === 'merged') lines.push(`wave ${record.id}: MERGED. ${gain}`);
   else lines.push(`wave ${record.id}: FAILED (${failedBefore + 1} of 2 allowed in M${record.milestone}). ${gain}`);
+  const facts = result.firstTest && result.firstTest.status !== 'green' ? result.firstTest.facts || [] : [];
+  if (facts.length > 0) lines.push('what failed in the test of the wave:', ...facts.slice(0, MAX_FACTS));
   return lines;
 }
 

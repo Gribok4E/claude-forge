@@ -203,7 +203,7 @@ test('P05: a missing part key names the part, not only the file', async () => {
   assert.deepStrictEqual(w.events('gate.proposed'), []);
 });
 
-test('P06: a red lint means no proposal; the log holds the lines', async () => {
+test('P06: a red lint means no proposal; the screen and the log hold the lines', async () => {
   const w = build();
   const mods = world.modules();
   mods.spec.lints = () => [
@@ -217,19 +217,19 @@ test('P06: a red lint means no proposal; the log holds the lines', async () => {
   assert.ok(found, r.lines[0]);
   const log = fs.readFileSync(found[1], 'utf8');
   assert.match(log, /trace: FAILED\n {2}R-002 has no acceptance test\nbudget: FAILED\n {2}spec\.md has 900 lines\ncite: ok\n/);
-  assert.strictEqual(r.lines.length, 1, 'with a feature folder the lines stay in the log');
+  assert.deepStrictEqual(r.lines.slice(1), ['  R-002 has no acceptance test', '  spec.md has 900 lines'], 'Claude may not open the log, so the lines are on the screen');
   assert.deepStrictEqual(w.events('gate.proposed'), []);
   assert.strictEqual(fs.existsSync(path.join(w.top, '.git', 'forge', 'feat', 'presented')), false);
 });
 
-test('P06 for adopt: no feature folder holds the log, so the first 5 lint lines are printed', async () => {
+test('P06 for adopt: no feature folder holds the log, the first 20 lint lines are printed', async () => {
   const repo = makeRepo({ files: world.FILES });
   made.push(repo);
   const box = world.collector();
   const ctx = helper.ctxFor(repo, { origin: 'cli', command: 'propose', stream: box.stream });
   const adopt = world.gateModule([{ path: 'docs/feat/spec.md' }], {
     lints: () => [
-      { name: 'adopt', run: () => ({ ok: false, lines: ['adopt: verify.md has no tier.', 'Give  --tier S|M|L.', 'c', 'd', 'e', 'f'] }) },
+      { name: 'adopt', run: () => ({ ok: false, lines: ['adopt: verify.md has no tier.', 'Give  --tier S|M|L.', ...Array.from({ length: 30 }, (_, i) => `n${i}`)] }) },
       { name: 'late', run: () => ({ ok: false, warn: true, lines: ['a warning is not printed'] }) },
     ],
   });
@@ -237,7 +237,7 @@ test('P06 for adopt: no feature folder holds the log, so the first 5 lint lines 
   ctx.out.finish();
   assert.strictEqual(code, 1);
   assert.match(box.lines[0], /^REFUSED P06: lint failed: adopt\. Fix and propose again\. Log: /);
-  assert.deepStrictEqual(box.lines.slice(1), ['  adopt: verify.md has no tier.', '  Give --tier S|M|L.', '  c', '  d', '  e']);
+  assert.deepStrictEqual(box.lines.slice(1), ['  adopt: verify.md has no tier.', '  Give --tier S|M|L.', ...Array.from({ length: 18 }, (_, i) => `  n${i}`), '  ... 12 more: fix these, then propose again']);
   assert.deepStrictEqual(propose.lib.adoptProposals(ctx), []);
 });
 
@@ -376,6 +376,9 @@ test('a re-proposed design: "Full lists" names the lists log, the full diff name
   assert.match(path.basename(lists[1]), /^\d{8}T\d{6}Z-propose-design-lists\.log$/);
   assert.match(path.basename(diff[1]), /^\d{8}T\d{6}Z-propose-design-diff\.log$/);
   assert.ok(fs.readFileSync(lists[1], 'utf8').includes('D-139 a decision'));
+  assert.ok(r.lines.some((line) => line.startsWith('  Veto list (O3): D-103 a decision')), r.lines.join('\n'));
+  assert.match(r.lines.find((line) => line.includes('only the user can open the file')), /^ {2}\.\.\. \d+ more/);
+  assert.ok(r.lines.length <= 36 && /\/forge:approve design /.test(r.lines[r.lines.length - 1]), 'the line to type is the last line');
   assert.ok(fs.readFileSync(diff[1], 'utf8').includes('+ changed D-001'));
   assert.strictEqual(path.basename(lists[1]).slice(0, 16), path.basename(diff[1]).slice(0, 16));
 });

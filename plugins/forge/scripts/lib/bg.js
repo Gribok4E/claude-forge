@@ -221,12 +221,12 @@ function viewOf(record, now, events) {
   return {
     job: record.job, state, code: record.endedAt ? record.code : null, ms, logRel: record.logRel || logRelOf(record.job),
     gate: record.gate || null, pid: Number.isInteger(record.pid) ? record.pid : null, startedAt: record.startedAt || null,
-    result: record.endedAt && record.code !== 0 ? resultOf(record) : null,
+    result: record.endedAt && record.code !== 0 ? resultOf(record) : null, argv: Array.isArray(record.argv) ? record.argv.map(String) : [record.job],
   };
 }
 
 /**
- * The jobs of the feature, by name: listJobs(ctx) -> [{ job, state: 'running'|'ok'|'failed'|'lost'|'replaced', code, ms, logRel, gate, pid, startedAt, result }].
+ * The jobs of the feature, by name: listJobs(ctx) -> [{ job, state: 'running'|'ok'|'failed'|'lost'|'replaced', code, ms, logRel, gate, pid, startedAt, result, argv }].
  * @remarks 'lost' means: no end record and the process is gone. 'replaced' means: the job failed and a later run of the same command was green. result is the text of a non-zero exit named in the results of the job row; that job is 'ok'. No feature gives an empty list.
  */
 function listJobs(ctx) {

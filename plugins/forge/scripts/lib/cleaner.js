@@ -107,6 +107,53 @@ function deadRecords(worktrees, entries) {
     .map((wt) => ({ path: wt.path, branch: wt.branch, locked: wt.locked }));
 }
 
+function writable(target) {
+  try {
+    fs.accessSync(target, fs.constants.W_OK);
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+/** The worktrees whose git record cannot be changed from here: [path]. A sandbox keeps .git/worktrees read-only. */
+function blockedRecords(ctx, worktrees) {
+  const root = path.join(ctx.repo.commonDir, 'worktrees');
+  let names = [];
+  try {
+    names = fs.readdirSync(root);
+  } catch (err) {
+    return [];
+  }
+  const closed = !writable(root);
+  const out = [];
+  for (const name of names) {
+    let target = null;
+    try {
+      target = path.dirname(path.resolve(root, name, fs.readFileSync(path.join(root, name, 'gitdir'), 'utf8').trim()));
+    } catch (err) {
+      continue;
+    }
+    if ((closed || !writable(path.join(root, name))) && worktrees.some((wt) => paths.same(wt.path, target))) out.push(target);
+  }
+  return out;
+}
+
+/**
+ * What a plan wants to remove and git cannot change from here: { items: [{ entry, reason, locked }], records }.
+ * <remarks>records: true when a dead worktree record of the plan is blocked. A branch is blocked together with its worktree.</remarks>
+ */
+function blockedOf(ctx, w, cleanPlan) {
+  const closed = blockedRecords(ctx, w.worktrees);
+  const isClosed = (target) => closed.some((item) => paths.same(item, target));
+  const items = [];
+  for (const entry of cleanPlan.remove) {
+    const wt = entry.kind === 'worktree' ? worktreeAt(w, entry.ref) : entry.kind === 'branch' ? w.worktrees.find((item) => item.branch === entry.ref) : null;
+    if (wt && isClosed(wt.path)) items.push({ entry, reason: 'operation not permitted', locked: entry.kind === 'worktree' && wt.locked });
+  }
+  return { items, records: cleanPlan.records.some((record) => isClosed(record.path)) };
+}
+
 function recordMark(wtPath) {
   return unknownId('record', paths.canon(wtPath));
 }
@@ -581,6 +628,7 @@ function plan(ctx, options) {
   }
   out.records = deadRecords(w.worktrees, out.gone.concat(out.remove)).filter((item) => !isKeptRecord(out, item));
   if (out.records.length > 0) drop.delete('prune');
+  out.blocked = blockedOf(ctx, w, out);
   out.notKept = Array.from(drop);
   out.prunable = out.records.length;
   out.foreignWorktrees = foreignCount(ctx, w, entries);
@@ -692,16 +740,31 @@ async function apply(ctx, cleanPlan) {
   return result;
 }
 
+const BLOCKED = 'the sandbox blocks git here: the user removes it, forgectl clean --check prints how';
+
+/** What still needs a removal or a decision: [{ id, kind, ref, reason, blocked }]. blocked: true only when forgectl clean cannot remove it from here. */
 function leftoversOf(cleanPlan) {
   const out = [];
   const push = (entry, reason) => out.push({ id: entry.id, kind: entry.kind, ref: entry.ref, reason });
-  for (const entry of cleanPlan.remove) push(entry, 'can be removed: run forgectl clean');
+  const blocked = cleanPlan.blocked || { items: [], records: false };
+  for (const entry of cleanPlan.remove) {
+    if (blocked.items.some((item) => item.entry.id === entry.id)) out.push({ id: entry.id, kind: entry.kind, ref: entry.ref, reason: BLOCKED, blocked: true });
+    else push(entry, 'can be removed: run forgectl clean');
+  }
   for (const item of cleanPlan.keep) if (!item.decided) push(item.entry, item.reason);
   for (const entry of cleanPlan.unknown) if (!entry.kept) push(entry, 'not in the list');
   for (const image of cleanPlan.images) if (!image.kept) out.push({ id: image.id, kind: 'image', ref: image.ref, reason: 'image: ' + image.reason });
   for (const item of cleanPlan.doneFeatures) out.push({ id: item.feature, kind: 'control', ref: item.feature, reason: 'finished feature whose branch is gone: run forgectl clean' });
-  if (cleanPlan.records.length > 0) out.push({ id: 'prune', kind: 'worktree', ref: `${cleanPlan.records.length} worktree record(s)`, reason: 'the folder is gone: run forgectl clean' });
+  if (cleanPlan.records.length > 0) {
+    const record = { id: 'prune', kind: 'worktree', ref: `${cleanPlan.records.length} worktree record(s)` };
+    out.push(Object.assign(record, blocked.records ? { reason: 'the folder is gone; ' + BLOCKED, blocked: true } : { reason: 'the folder is gone: run forgectl clean' }));
+  }
   return out;
+}
+
+/** Can forgectl clean remove something of this plan from here? */
+function removable(cleanPlan) {
+  return leftoversOf(cleanPlan).some((item) => !item.blocked && /: run forgectl clean$/.test(item.reason));
 }
 
 /** Is anything left that needs a removal or a decision: { ok, leftovers: [{ id, kind, ref, reason }] }. No side effect. */
@@ -737,8 +800,9 @@ function shortRef(ctx, ref) {
 }
 
 /**
- * What the user keeps for later: { items: [{ id, kind, ref, reason }], commands, losing, other }.
- * <remarks>The commands run in the repository folder. losing: the commands that delete work which is not merged or not committed.
+ * What the user keeps for later: { items: [{ id, kind, ref, reason }], steps: [{ command, reason, losing }], other }.
+ * <remarks>One step removes one thing, so the user can run one and leave the others. The commands run in the repository folder.
+ * losing: the command deletes work that is not merged or not committed. Such steps come last.
  * other: the number of items that are no worktree and no branch; "forgectl clean --drop" takes them. No side effect.</remarks>
  */
 function kept(ctx) {
@@ -766,14 +830,35 @@ function kept(ctx) {
     const found = judge(ctx, w, entry);
     if (!found.never) (found.action === 'remove' ? safe : lost).branch.push(entry.ref);
   }
-  const each = (command, refs) => (refs.length > 0 ? [refs.map((ref) => `git worktree ${command} ${quote(shortRef(ctx, ref))}`).join(' && ')] : []);
-  const branches = (refs) => (refs.length > 0 ? ['git branch -D ' + refs.map(quote).join(' ')] : []);
+  const reasonOf = (kind, ref) => String((items.find((item) => item.kind === kind && item.ref === ref) || {}).reason || 'kept by the user').replace(/^user: /, '');
+  const trees = (command, refs, losing) => refs.map((ref) => ({ command: `git worktree ${command} ${quote(shortRef(ctx, ref))}`, reason: reasonOf('worktree', shortRef(ctx, ref)), losing }));
+  const branches = (refs, losing) => refs.map((ref) => ({ command: `git branch -D ${quote(ref)}`, reason: reasonOf('branch', ref), losing }));
+  const prune = view.keptRecords.length > 0 ? [{ command: 'git worktree prune', reason: 'records of worktree folders that are already gone', losing: false }] : [];
   return {
     items,
-    commands: [].concat(each('unlock', unlock), each('remove --force', safe.remove), view.keptRecords.length > 0 ? ['git worktree prune'] : [], branches(safe.branch)),
-    losing: [].concat(each('unlock', lost.unlock), each('remove --force', lost.remove), branches(lost.branch)),
+    steps: [].concat(
+      trees('unlock', unlock, false), trees('remove --force', safe.remove, false), prune, branches(safe.branch, false),
+      trees('unlock', lost.unlock, true), trees('remove --force', lost.remove, true), branches(lost.branch, true),
+    ),
     other: items.filter((item) => !KEEPABLE.includes(item.kind)).length,
   };
+}
+
+const KEEP_HEAD = 'You keep these. Delete one only when you no longer need it, in a terminal outside Claude Code, in the repository folder:';
+const LOSE_HEAD = 'These delete work that is not merged or not committed:';
+
+/** The steps of kept() as text: one line for each command with the reason of the user, at most max commands. */
+function keptLines(keptState, max) {
+  const shown = keptState.steps.slice(0, max || keptState.steps.length);
+  const line = (step) => `  (${step.reason.replace(/\s+/g, ' ').trim().slice(0, 60)})  ${step.command}`;
+  const losing = shown.filter((step) => step.losing);
+  const safe = shown.filter((step) => !step.losing);
+  const more = keptState.steps.length - shown.length;
+  return [].concat(
+    safe.length > 0 ? [KEEP_HEAD, ...safe.map(line)] : [],
+    losing.length > 0 ? (safe.length > 0 ? [] : [KEEP_HEAD]).concat(LOSE_HEAD, losing.map(line)) : [],
+    more > 0 ? [`  ${more} more command${more === 1 ? '' : 's'}: the line "Cleanup" of verify.md lists them all`] : [],
+  );
 }
 
 /** Remove one entry now, without the owner and phase rules: { removed, bytes, reason }. Used by created.remove. */
@@ -905,4 +990,4 @@ function machineClean(personal) {
   return { removed, bytes: removed.reduce((sum, item) => sum + item.bytes, 0) };
 }
 
-module.exports = { plan, apply, check, kept, keepIds, quote, scanUnknown, shrink, machine, machineClean, removeEntry, pathCheck, leftoversOf };
+module.exports = { plan, apply, check, kept, keptLines, keepIds, quote, scanUnknown, shrink, machine, machineClean, removeEntry, pathCheck, leftoversOf, removable };

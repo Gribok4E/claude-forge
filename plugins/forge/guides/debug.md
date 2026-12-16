@@ -1,10 +1,10 @@
 Used by: phase build, after the second failed run of `forgectl task green`
-Reads: the failing test names and the log path that `forgectl task green` printed
+Reads: the failing tests and their messages that `forgectl task green` printed
 Exit: forgectl task green <T>
 
 A third failed run stops the task. So find the cause before you run again.
 
-1. Read the failing test names and the first error in the log. Do not run the tests again yet.
+1. Read the failing tests and their messages in the output of `forgectl task green`. Do not open the log: it is in the folder of forge, for the user. Do not run the tests again yet.
 2. Write one cause guess in one sentence: `forgectl note "<T> guess: <text>"`.
 3. Prove the guess. Read the code path, or add one assertion or one log line. With a running stack, read the trace of the request first: `forgectl signals trace <id>`.
 4. Fix the cause, not the symptom.

@@ -100,6 +100,9 @@ test('done: findings of the open fix, leftovers of forge and an unapproved weake
   assert.match(none.open[0].text, /^weakened without an approval: w:d282ec\. Give a reason: forgectl diffcheck reason <key> "<why>"; the next approval \(m<N> or finish\) covers it$/);
   assert.strictEqual(none.open[1].text, '1 leftover(s) of forge (temp /tmp/x). Run: forgectl clean, then forgectl clean --check');
   assert.strictEqual(none.open[1].id, 30);
+  const blocked = { check: () => ({ ok: false, leftovers: [{ id: 'prune', kind: 'worktree', ref: '1 worktree record(s)', blocked: true }] }) };
+  const hand = done.verdict(ctx, { stage: 1, modules: Object.assign({}, modules, { cleaner: blocked }) }).open.find((row) => row.key === 'workspace-clean');
+  assert.strictEqual(hand.text, '1 leftover(s) of forge (worktree 1 worktree record(s)). Run: forgectl clean --check', 'forgectl clean cannot remove it here');
 
   ctx.append('fix.opened', { n: 2, kind: 'bug', ref: null });
   const fix = done.verdict(ctxFor(toy.repo), { stage: 1, modules });

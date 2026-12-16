@@ -213,10 +213,12 @@ test('taskloop: full cycle (start, red, green, commit settle, next start)', asyn
   toy.write('tests/value.cases', CASES_2);
   const red = await taskloop.red(ctx, 'T-002');
   assert.match(red.lines[0], /^T-002 red \(run r-0002, \d+ s\)$/);
-  assert.deepStrictEqual(red.lines.slice(1, 5), [
+  assert.deepStrictEqual(red.lines.slice(1, 7), [
     'failing: 2 new, 0 known   total 3',
     '  toy :: AC-001.1 stores the value',
+    '      wrong value',
     '  toy :: AC_001_2 refuses an empty text',
+    '      wrong value',
     'frozen: 1 test files (0 held, 1 new)',
   ]);
   assert.strictEqual(red.lines[red.lines.length - 1], 'log: .git/forge/toy/evidence/r-0002.log');
@@ -482,7 +484,7 @@ test('taskloop: red without a failing test, without an AC test, without results 
 
   assert.strictEqual(taskloop.state(ctx).tasks['T-002'].state, 'started');
   assert.deepStrictEqual(store.events(ctx, { type: 'task.red' }), []);
-  assert.strictEqual(await message(() => taskloop.green(ctx, 'T-002')), 'T-002 has no red record. Run: forgectl task red T-002');
+  assert.strictEqual(await message(() => taskloop.green(ctx, 'T-002')), 'T-002 has no red record. Run: forgectl task red T-002. When no test fails there, its answer names the way out.');
 });
 
 test('taskloop: frozen test edited, file outside the card, tree change during the run', async () => {
@@ -639,7 +641,9 @@ test('taskloop: a run that cannot start does not count, two in a row say STOP', 
   const toy = make({ taskLine: './missing-launcher check' });
   const { ctx } = toy;
   taskloop.start(ctx, 'T-001');
-  const first = await message(() => taskloop.green(ctx, 'T-001'));
+  const refused = await loop.refusalOf(() => taskloop.green(ctx, 'T-001'));
+  const first = refused.message;
+  assert.ok(refused.details.some((line) => line.includes('missing-launcher')), 'the output of the run is on the screen');
   assert.match(first, /^T-001 error: .*\. The run does not count\. Run it again\. log: /);
   const second = await message(() => taskloop.green(ctx, 'T-001'));
   assert.match(second, /^STOP: the environment fails twice\. Run \/forge:doctor and tell the user\. log: /);
@@ -770,11 +774,13 @@ test('task hold: only test files, must fail, must build', async () => {
   assert.strictEqual(await message(() => taskloop.hold(ctx, 'M1', author)), 'no failing test for: AC-001.3. If code that exists already does this, ask the user, then: forgectl task hold M1 --from <dir> --unchanged <IDs> --decision D-nnn');
 
   put('tests/accept.cases', CASES_2 + 'AC-001.3 reads the value | src/read/out.txt | new\n');
-  const built = await loop.withMode('noresults', () => message(() => taskloop.hold(ctx, 'M1', author)));
-  assert.match(built, /^the run wrote no test results \(do the tests build\?\)\. log: /);
+  const unbuilt = await loop.withMode('noresults', () => loop.refusalOf(() => taskloop.hold(ctx, 'M1', author)));
+  assert.ok(unbuilt.details.includes('  toy: the build failed'), unbuilt.details.join('\n'));
+  assert.match(unbuilt.message, /^the run wrote no test results \(do the tests build\?\)\. log: /);
 
   put('tests/base.cases', 'Base keeps working | src/base.txt | broken\n');
   assert.strictEqual(await message(() => taskloop.hold(ctx, 'M1', author)), 'tests that passed before fail now: toy :: Base keeps working');
+  assert.deepStrictEqual((await loop.refusalOf(() => taskloop.hold(ctx, 'M1', author))).details.slice(1), ['  toy :: Base keeps working', '      wrong value']);
   put('tests/base.cases', 'Base keeps working | src/base.txt | broken\nA new helper case | src/read/out.txt | new\n');
   assert.strictEqual(
     await message(() => taskloop.hold(ctx, 'M1', author)),
@@ -812,7 +818,7 @@ test('task reopen-test: not frozen, the reason, the open task goes back, the thi
   });
   assert.strictEqual(taskloop.state(ctx).tasks['T-002'].state, 'started');
   assert.deepStrictEqual(store.gateView(toy.top).frozen, {}, 'the gate hook lets the file go');
-  assert.strictEqual(await message(() => taskloop.green(ctx, 'T-002')), 'T-002 has no red record. Run: forgectl task red T-002');
+  assert.strictEqual(await message(() => taskloop.green(ctx, 'T-002')), 'T-002 has no red record. Run: forgectl task red T-002. When no test fails there, its answer names the way out.');
 
   await taskloop.red(ctx, 'T-002');
   taskloop.reopenTest(ctx, 'tests/value.cases', { reason: 'the second reason is long enough' });
@@ -1249,7 +1255,7 @@ test('rework: next names the stale tasks, and task start keeps a reopened held t
   assert.strictEqual(taskloop.nextStep(ctx).line, 'A change made done tasks stale. Build them again: T-002. Next task: forgectl task start T-002');
   const opened = taskloop.reopenTest(ctx, 'tests/held/accept.cases', { reason: 'change C-001: the value is now refused' });
   assert.match(opened.lines[0], /^tests\/held\/accept\.cases is open again/);
-  assert.strictEqual(opened.lines[1], 'No task is open. Do not start a task yet: the start freezes the file as it is. First change the test and commit it, then start its task.');
+  assert.strictEqual(opened.lines[1], 'No task is open. Start its task and change the test there: the red run freezes the file again.');
   const edited = CASES_2 + 'AC-001.1 keeps the value | src/value.txt | new\n';
   toy.write('tests/held/accept.cases', edited);
   toy.commit('change the reopened test');

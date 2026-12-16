@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const cites = require('../lib/cites');
+const decisions = require('../lib/decisions');
 const gateparts = require('../lib/gateparts');
 const speclint = require('../lib/speclint');
 const specdoc = require('../lib/specdoc');
@@ -578,15 +579,34 @@ function checkerLine(ctx) {
   return parts.length > 0 ? 'Checked by: ' + parts.join(', ') : 'Checked by: no checker run is recorded';
 }
 
+const ANSWERED = ['recommended', 'other', 'free'];
+const AFTER_CHECK = /^(gate-[a-z0-9-]+|checker|attacker)$/;
+
 /**
- * The checker findings Claude closed itself since the last spec approval: one line each.
- * @remarks They are the notes "closed ..." of step 12 of the guide spec. The user did not see the finding, so the gate shows it.
+ * The decisions that answer a closed finding: the D- ids of the note, or [] when one of them is no answer of the user to a finding.
+ * @remarks A decision from a question round before the checkers ran is no answer about the finding. Nor is a row that Claude picked itself.
  */
-function closedLines(ctx) {
+function answersOf(docs, text) {
+  const ids = [...new Set(text.match(/\bD-\d{3}\b/g) || [])];
+  const rows = ids.map((id) => docs.decisions.items.find((item) => item.id === id));
+  return rows.every((row) => row && row.state === 'decided' && ANSWERED.includes(row.f.picked) && AFTER_CHECK.test(row.origin)) ? ids : [];
+}
+
+/**
+ * The checker findings that were closed with a note since the last spec approval: one line each, with who decided.
+ * @remarks They are the notes "closed ..." of step 12 of the guide spec. Claude writes the note and the decision row, so the line says what the user did not record.
+ */
+function closedLines(ctx, docs) {
   const list = store.events(ctx, { type: ['note.added', 'gate.approved'] });
   const last = list.map((event) => event.type === 'gate.approved' && event.data && event.data.gate === 'spec').lastIndexOf(true);
   const notes = list.slice(last + 1).filter((event) => event.type === 'note.added' && /^closed\b/i.test(String((event.data || {}).text || '').trim()));
-  return notes.map((event) => `checker finding closed by Claude, not asked: ${cut(String(event.data.text).trim().replace(/^closed\s*/i, ''), 120)}`);
+  return notes.map((event) => {
+    const text = String(event.data.text).trim().replace(/^closed\s*/i, '');
+    const ids = answersOf(docs, text);
+    const open = ids.filter((id) => decisions.unrecorded(ctx, id) !== null);
+    const who = ids.length === 0 ? 'by Claude, not asked' : `with your answer in ${ids.join(', ')}${open.length > 0 ? ' (written by Claude: check it)' : ''}`;
+    return `checker finding closed ${who}: ${cut(text, 120)}`;
+  });
 }
 
 function planLines(ctx, docs) {
@@ -637,7 +657,7 @@ function summary(ctx) {
   return {
     what,
     sourcesNotChecked: cite.notChecked.map((item) => `${item.source} (${count(item.count, 'rule')})`),
-    weakened: targets.accepted.map((name) => `data target ${name} is not local and accepted${targets.decision ? ` (${targets.decision})` : ''}`).concat(closedLines(ctx)),
+    weakened: targets.accepted.map((name) => `data target ${name} is not local and accepted${targets.decision ? ` (${targets.decision})` : ''}`).concat(closedLines(ctx, docs)),
     notVerified,
     veto: stats.defaults.map(label),
     extra: capped(extra),

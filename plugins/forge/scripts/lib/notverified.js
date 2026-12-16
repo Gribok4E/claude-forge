@@ -79,14 +79,45 @@ function label(record) {
   return record.scope === 'final' ? 'final' : `M${record.milestone}`;
 }
 
+/** The reason in a line of a skipped step that only says again that the step did not run: text, '' without a reason, null for a line with a fact of its own. */
+function skipReason(id, line) {
+  const own = [`the step "${id}" did not measure`, id].find((head) => line === head || line.startsWith(head + ': '));
+  return own === undefined ? null : line.slice(own.length + 2).replace(/\s*(Result: not|Not) verified\.$/, '').replace(/\.$/, '');
+}
+
+/** The skipped steps of all records: [{ id, at: [label], runs: [run], reasons: [text], topics: [text] }], one for each step. */
 function skippedSteps(records) {
-  const out = [];
+  const found = new Map();
   for (const record of records) {
     for (const step of record.steps || []) {
-      if (step.status === 'skipped') out.push(entry('skipped-step', `${label(record)}: the step "${step.id}" did not run (${record.run}).`, null, []));
+      if (step.status !== 'skipped') continue;
+      if (!found.has(step.id)) found.set(step.id, { id: step.id, at: [], runs: [], reasons: [], topics: [] });
+      const item = found.get(step.id);
+      item.at.push(label(record));
+      item.runs.push(record.run);
+      for (const line of step.notVerified || []) {
+        const reason = typeof line === 'string' ? skipReason(step.id, line) : null;
+        if (reason && !item.reasons.includes(reason)) item.reasons.push(reason);
+      }
     }
   }
-  return out;
+  return [...found.values()];
+}
+
+function skippedText(item) {
+  const why = item.reasons.length > 0 ? ': ' + item.reasons.join('; ') : '';
+  const topics = item.topics.length > 0 ? ` Not checked by it: ${item.topics.join(', ')}.` : '';
+  return `${item.at.join(', ')}: the step "${item.id}" did not run (${item.runs.join(', ')})${why}.${topics}`;
+}
+
+/** Takes the lines "<topic> (signals <step> was skipped)" out of the area lines when the list already holds that skipped step. The topic moves to its line. */
+function withoutSkipLines(skipped, lines) {
+  return lines.filter((line) => {
+    const m = /^(.+) \(signals (\S+) was skipped\)$/.exec(line.text);
+    const item = m ? skipped.find((one) => one.id === m[2]) : undefined;
+    if (item && !item.topics.includes(m[1])) item.topics.push(m[1]);
+    return !item;
+  });
 }
 
 function flaky(records) {
@@ -103,7 +134,15 @@ function baseline(ctx, mods) {
   return capped('baseline', failed, 'known failing tests').concat(capped('baseline', cannot, 'things that could not run'));
 }
 
-function stepLines(records) {
+/** Is the line about a topic that the line of its skipped step names? Then the topic takes the words of the line, with the reason in them. */
+function isTopic(skipped, id, line) {
+  const item = skipped.find((one) => one.id === id);
+  const at = item ? item.topics.findIndex((topic) => line === topic || (line.startsWith(topic + ' (') && line.endsWith(')'))) : -1;
+  if (at !== -1) item.topics[at] = line;
+  return at !== -1;
+}
+
+function stepLines(records, skipped) {
   const out = [];
   const seen = new Set();
   const add = (text) => {
@@ -112,8 +151,14 @@ function stepLines(records) {
     out.push(entry('step', text.slice(0, MAX_TEXT), null, []));
   };
   for (const record of records) {
-    for (const step of record.steps || []) (step.notVerified || []).forEach(add);
-    (record.notVerified || []).forEach(add);
+    const said = new Set();
+    for (const step of record.steps || []) {
+      for (const line of step.notVerified || []) {
+        if (step.status === 'skipped' && typeof line === 'string' && (skipReason(step.id, line) !== null || isTopic(skipped, step.id, line))) said.add(line);
+        else add(line);
+      }
+    }
+    (record.notVerified || []).filter((line) => !said.has(line)).forEach(add);
   }
   return out;
 }
@@ -158,20 +203,23 @@ function notes(ctx) {
 /**
  * The "not verified" list of the feature: list(ctx) -> [{ source, text, check, ids }].
  * The order of the sources is fixed: mark, skipped-step, flaky, baseline, step, area, done, note, fixed. The three fixed lines are always there.
- * @remarks One line per fact: a step or area line that names a fixed fact in other words is left out.
+ * @remarks One line per fact: a step or area line that names a fixed fact in other words is left out. A skipped step has one line with its milestones, its runs and its reasons.
  * options.modules: { baseline, signals, donelist } replaces a provider module (tests; null = not installed).
  */
 function list(ctx, options) {
   if (!ctx || !ctx.feature) throw fail('ENOFEATURE', 'no forge feature on this branch');
   const mods = options && options.modules;
   const records = latestRecords(ctx);
+  const skipped = skippedSteps(records);
+  const areas = withoutSkipLines(skipped, area(ctx, mods));
+  const steps = stepLines(records, skipped);
   return [
     ...marks(ctx),
-    ...skippedSteps(records),
+    ...skipped.map((item) => entry('skipped-step', skippedText(item), null, [])),
     ...flaky(records),
     ...baseline(ctx, mods),
-    ...stepLines(records),
-    ...area(ctx, mods),
+    ...steps,
+    ...areas.filter((line) => !steps.some((item) => item.text === line.text)),
     ...doneItems(ctx, mods),
     ...notes(ctx),
     ...FIXED.map((text) => entry('fixed', text, null, [])),

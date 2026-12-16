@@ -219,6 +219,29 @@ test('gate-milestone: the summary and a real proposal', async () => {
   assert.ok(refused.lines.concat(refused.error || '').join('\n').includes('no green verify for the current code'), refused.lines.join('\n'));
 });
 
+test('gate-milestone: a sabotage proof with 0 faults is named in the summary, and it is refused when the milestone changed code', async () => {
+  const toy = make();
+  loop.heldFixture(ctxFor(toy.repo), 1);
+  walk.writeGuide(toy);
+  const proof = () => {
+    const ctx = ctxFor(toy.repo);
+    ctx.append('sabotage.run', { milestone: 'M1', tree: ctx.live.tree(), ok: true, control: 'green', planned: 0, killed: 0, guards: [] });
+  };
+  assert.strictEqual((await runVerify(toy)).code, 0);
+  proof();
+  const line = /^Planted faults: none, no code file changed since the start of the milestone, [0-9a-f]{7}$/;
+  assert.ok(gate.summary(gateCtx(toy)).extra.some((item) => line.test(item)), gate.summary(gateCtx(toy)).extra.join('\n'));
+  assert.strictEqual(gate.canApprove(gateCtx(toy)).ok, true);
+
+  toy.write('src/extra.js', 'module.exports = (x) => x > 1;\n');
+  toy.commit('code of M1');
+  proof();
+  assert.ok(!gate.summary(gateCtx(toy)).extra.some((item) => line.test(item)));
+  const refused = gate.canApprove(gateCtx(toy));
+  assert.strictEqual(refused.ok, false);
+  assert.ok(refused.lines.includes('sabotage: the proof of M1 has 0 planted faults, but M1 changed 1 code file. Run: forgectl sabotage plan'), refused.lines.join('\n'));
+});
+
 test('gate-milestone: the built plugin asks for the proofs of every stage, with the real done list', async () => {
   const toy = make();
   loop.heldFixture(ctxFor(toy.repo), 1);

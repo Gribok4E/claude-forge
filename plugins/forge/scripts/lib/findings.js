@@ -510,14 +510,14 @@ function namesFinding(ctx, decision, id) {
   return row !== null && new RegExp('\\b' + id + '\\b').test(row.lines.join('\n'));
 }
 
-/** The commit id for "HEAD"; any other text comes back as it is. */
+/** The full id of the commit that a name means for git ("HEAD~1", a branch, a tag, a short id), or null. */
 function commitOf(ctx, text) {
-  if (text !== 'HEAD') return text;
-  return gitlib.headSha(ctx.repo.top) || text;
+  if (typeof text !== 'string' || text === '' || text.startsWith('-')) return null;
+  const found = gitlib.git(ctx.repo.top, ['rev-parse', '--verify', '--quiet', `${text}^{commit}`]);
+  return found.code === 0 ? found.stdout.trim() : null;
 }
 
 function onBranch(ctx, sha) {
-  if (typeof sha !== 'string' || !/^[0-9a-f]{4,40}$/i.test(sha)) return false;
   try {
     return gitlib.isAncestor(ctx.repo.top, sha, 'HEAD');
   } catch (err) {
@@ -526,15 +526,15 @@ function onBranch(ctx, sha) {
 }
 
 /** The fault of a fix commit, or null. The commit must come after the HEAD at which the finding was added and must change files. */
-function fixCommitFault(ctx, finding, sha) {
+function fixCommitFault(ctx, finding, name) {
   const id = finding.id;
-  if (!onBranch(ctx, sha)) return `${id}: commit ${sha || '(none)'} is not on this branch.`;
+  const commit = commitOf(ctx, name);
+  if (commit === null && !/^[0-9a-f]{7,40}$/i.test(String(name))) return `${id}: git knows no commit "${name || '(none)'}" in this repository.`;
+  if (commit === null || !onBranch(ctx, commit)) return `${id}: commit ${name} is not on this branch.`;
   if (typeof finding.head !== 'string' || finding.head === '') return null;
-  const full = gitlib.git(ctx.repo.top, ['rev-parse', '--verify', '--quiet', sha + '^{commit}']);
-  const commit = full.code === 0 ? full.stdout.trim() : sha;
   const after = commit !== finding.head && gitlib.isAncestor(ctx.repo.top, finding.head, commit);
   const changed = after && gitlib.git(ctx.repo.top, ['diff', '--quiet', finding.head, commit]).code !== 0;
-  if (!changed) return `${id}: commit ${sha} is not a fix: it must come after ${finding.head.slice(0, 7)} (the HEAD when ${id} was added) and change code.`;
+  if (!changed) return `${id}: commit ${name} is not a fix: it must come after ${finding.head.slice(0, 7)} (the HEAD when ${id} was added) and change code.`;
   return null;
 }
 
@@ -571,7 +571,7 @@ function closeFault(ctx, finding, c) {
   if (c.end === 'accepted' || c.end === 'deferred') return decisions.unrecorded(ctx, c.decision);
   if (c.end === 'duplicate') return duplicateFault(ctx, finding, c);
   if (c.end !== 'fixed') return null;
-  const commitFault = fixCommitFault(ctx, finding, commitOf(ctx, c.commit));
+  const commitFault = fixCommitFault(ctx, finding, c.commit);
   if (commitFault) return commitFault;
   const hasTest = typeof c.test === 'string' && c.test.trim() !== '';
   const hasNoTest = typeof c.noTest === 'string' && c.noTest.trim() !== '';
@@ -591,7 +591,7 @@ function close(ctx, id, options) {
   const fault = closeFault(ctx, finding, c);
   if (fault) throw fail('ECLOSE', fault);
   ctx.append('finding.closed', clean({
-    id, end: c.end, commit: commitOf(ctx, c.commit), test: c.test, noTest: cut(c.noTest, CUT.note), reason: cut(c.reason, CUT.note),
+    id, end: c.end, commit: c.end === 'fixed' ? commitOf(ctx, c.commit) : undefined, test: c.test, noTest: cut(c.noTest, CUT.note), reason: cut(c.reason, CUT.note),
     decision: c.decision, duplicateOf: c.duplicateOf, missedBy: c.missedBy, cause: c.cause,
   }));
 }

@@ -198,6 +198,19 @@ function matches(record, filter) {
   return true;
 }
 
+/**
+ * The commit at which milestone n starts, or null: milestoneStart(ctx, 2). M1 starts at the first approval of the plan, a later milestone at the
+ * last approval of the gate before it that came before its first "task start". Without such an approval the HEAD at that first start counts.
+ * @remarks A gate that is approved again while the milestone is open never moves the start: the code written before it stays in the range.
+ */
+function milestoneStart(ctx, n) {
+  const gate = n > 1 ? 'm' + (n - 1) : 'plan';
+  const first = store.events(ctx, { type: 'task.started', where: (event) => Boolean(event.data) && event.data.milestone === n })[0] || null;
+  const before = store.events(ctx, { type: 'gate.approved', where: (event) => Boolean(event.data) && event.data.gate === gate && Boolean(event.head) && (!first || event.seq < first.seq) });
+  const start = (n > 1 ? before[before.length - 1] : before[0]) || first;
+  return (start && start.head) || null;
+}
+
 /** Evidence records, newest first: list(ctx, { scope, kind, tree, milestone, task, finished }). */
 function list(ctx, filter) {
   const want = filter || {};
@@ -492,5 +505,5 @@ function testPassed(ctx, name) {
 
 module.exports = {
   newRun, read, list, findGreen, resumeSteps, markStale, isStale, acStatus, formatTrace, counts, testPassed, sameTest, milestoneNumber,
-  planNote, ruleMilestones, KINDS, SCOPES,
+  planNote, ruleMilestones, milestoneStart, KINDS, SCOPES,
 };

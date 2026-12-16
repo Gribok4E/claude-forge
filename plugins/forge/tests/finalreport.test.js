@@ -73,7 +73,7 @@ test('finalreport: a fix without a test and an accepted finding are listed under
     'FD-001 (major) fixed without a test: only a log text changed',
     'FD-002 (minor) accepted by the user, D-031: Slow list',
   ]);
-  assert.match(s.extra[1], /2 findings \(1 fixed, 1 accepted\)$/);
+  assert.match(s.extra[1], /2 findings \(1 fixed, 1 accepted by the user\)$/);
 });
 
 test('finalreport: sections gives "Findings" with both tables and "Final report" with the fixed lines', () => {
@@ -85,8 +85,8 @@ test('finalreport: sections gives "Findings" with both tables and "Final report"
   const found = report.sections(w.ctx);
   assert.deepStrictEqual(found.map((section) => section.heading), ['Findings', 'Final report']);
   const lines = found[0].lines;
-  assert.strictEqual(lines[0], '| ID | Severity | Source | Title | End | Proof |');
-  assert.strictEqual(lines[2], '| FD-001 | major | review | Covers all of / nothing | refuted | src/app.js:1 already checks it |');
+  assert.strictEqual(lines[0], '| ID | Severity | Source | Title | End | Proof or reason |');
+  assert.strictEqual(lines[2], '| FD-001 | major | review | Covers all of / nothing | rejected by a verifier | src/app.js:1 already checks it |');
   assert.strictEqual(lines[3], '| FD-002 | minor | review | Problem FD-002 | open | - |');
   const at = lines.indexOf('| Practice | Status | Place or reason |');
   assert.ok(at > 3, 'the practice table follows the findings');
@@ -214,4 +214,18 @@ test('finalreport: with the sandbox off, "sandbox off" is the first Weakened ite
   } finally {
     fs.rmSync(off, { recursive: true, force: true });
   }
+});
+
+test('finalreport: --rejected says who decided: Claude alone or a verifier, and the reason is in the row', () => {
+  const w = world();
+  w.ctx.append('finding.added', finding('FD-001', { severity: 'major' }));
+  w.ctx.append('finding.judged', { id: 'FD-001', verdict: 'refuted', note: 'src/app.js:1 already checks it', by: 'verifier' });
+  w.ctx.append('finding.closed', { id: 'FD-001', end: 'refuted', reason: 'refuted by the verifier' });
+  w.ctx.append('finding.added', finding('FD-002'));
+  w.ctx.append('finding.closed', { id: 'FD-002', end: 'refuted', reason: 'the code follows D-012' });
+  const line = report.summary(w.ctx).extra.find((item) => item.startsWith('Review: '));
+  assert.match(line, /2 findings \(1 rejected by a verifier, 1 rejected by Claude; reasons: verify\.md, "Findings"\)$/);
+  const rows = report.sections(w.ctx)[0].lines;
+  assert.strictEqual(rows[2], '| FD-001 | major | review | Problem FD-001 | rejected by a verifier | src/app.js:1 already checks it |');
+  assert.strictEqual(rows[3], '| FD-002 | minor | review | Problem FD-002 | rejected by Claude | the code follows D-012 |');
 });

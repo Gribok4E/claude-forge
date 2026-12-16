@@ -284,7 +284,7 @@ function logPlace(docs) {
   return docs && docs.decisionsIn === 'spec' ? 'the part "Decisions" of spec.md' : 'decisions.md';
 }
 
-function lintLog(decisions, computed, add, docs) {
+function lintLog(decisions, computed, add, docs, hints) {
   const place = logPlace(docs);
   if (docs.decisionsIn === 'decisions' && !decisions.hasMarker) add('L20', 'decisions', `decisions.md has no line ${specdoc.MARKERS.decisions}`);
   for (const item of decisions.items) {
@@ -306,7 +306,8 @@ function lintLog(decisions, computed, add, docs) {
     if (item.f.picked === 'recommended' && !item.f.basis) add('L23', item.id, `${item.id}: "picked: recommended" needs "basis:" (an ID, path:line, the ticket, or "none")`);
     if (item.kind !== 'rule') continue;
     const want = computed[item.id] || 'unverified';
-    if (item.f.check !== want) add('L22', item.id, `${item.id}: ${place} says "${item.f.check || ''}", computed from the cite records: "${want}". Change the text to "${want}".`);
+    const hint = (hints || {})[item.id];
+    if (item.f.check !== want) add('L22', item.id, `${item.id}: ${place} says "${item.f.check || ''}", ${hint ? `not proven yet. ${hint}` : `computed from the cite records: "${want}". Change the text to "${want}".`}`);
     if (want === 'conflict') add('L22', item.id, `${item.id} has an open conflict between sources. Ask the user.`);
   }
 }
@@ -416,7 +417,7 @@ function lintSpec(options) {
   const touched = lintChanges(spec, rules, add);
   lintTables(spec, add);
   lintAbuse(spec, opts, touched, rules, add, uniq);
-  lintLog(decisions, opts.computed, add, opts.docs);
+  lintLog(decisions, opts.computed, add, opts.docs, opts.hints);
   lintCoverage(decisions, coverageList(opts.coverageLines, opts.tier), add);
   lintOpen(spec, decisions, opts.gate, add);
   const due = lintRuns(opts, spec, touched, rules, add);
@@ -439,7 +440,7 @@ function lintDraft(docs) {
 function lintDecisions(options) {
   const opts = Object.assign({ tier: 'M', gate: 'spec', computed: {} }, options);
   const { problems, add } = collector();
-  lintLog(opts.docs.decisions, opts.computed, add, opts.docs);
+  lintLog(opts.docs.decisions, opts.computed, add, opts.docs, opts.hints);
   lintCoverage(opts.docs.decisions, coverageList(opts.coverageLines, opts.tier), add);
   lintOpen(opts.docs.spec, opts.docs.decisions, opts.gate, add);
   return { problems };

@@ -54,10 +54,8 @@ function shortSha(top, rev) {
 // #region Range
 
 function milestoneBase(ctx, n) {
-  const gate = n <= 1 ? 'plan' : 'm' + (n - 1);
-  const event = store.lastEvent(ctx, 'gate.approved', (item) => item.data && item.data.gate === gate);
   const control = ctx.feature.control;
-  return (event && event.head) || (control.base && control.base.sha) || null;
+  return require('./evidence').milestoneStart(ctx, n) || (control.base && control.base.sha) || null;
 }
 
 function isCommit(to) {

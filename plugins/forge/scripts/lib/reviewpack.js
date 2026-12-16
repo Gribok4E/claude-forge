@@ -100,8 +100,8 @@ function firstFrom(ctx, scope, milestone) {
     return headOfEvent(ctx, store.lastEvent(ctx, 'fix.opened')) || branchFrom;
   }
   if (scope === 'milestone') {
-    const before = milestone > 1 ? 'm' + (milestone - 1) : 'plan';
-    return headOfEvent(ctx, store.lastEvent(ctx, 'gate.approved', (e) => e.data.gate === before)) || branchFrom;
+    const from = require('./evidence').milestoneStart(ctx, milestone);
+    return (from && short(ctx.repo.top, from)) || branchFrom;
   }
   return branchFrom;
 }

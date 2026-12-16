@@ -704,8 +704,44 @@ function lintTaskRefs(w, tasks, milestones, add) {
     for (const id of item.design) {
       if (w.sections && !w.sections.all.includes(id)) add('P10', `${item.id}: design names ${id}, which is not a section of design.md`);
     }
-    for (const id of item.rules) {
+    const rows = ruleRowsFault(item);
+    if (rows) add('P10', rows);
+    for (const id of rows ? [] : item.rules) {
       if (!w.rules.has(id)) add('P10', `${item.id}: rules names ${id}, which is not in the domain file`);
+    }
+  }
+}
+
+/** The fault of a "rules:" line that names rows ("BR-006 (BR-006.1 to BR-006.3)"), with the right form, or null. */
+function ruleRowsFault(item) {
+  const raw = item.rules.join(', ');
+  if (!item.rules.some((part) => /BR-\d{3}/.test(part) && !/^BR-\d{3}$/.test(part))) return null;
+  const rules = [...new Set(raw.match(/BR-\d{3}/g))].join(', ');
+  const rows = (raw.match(/BR-\d{3}\.\d+(?:\s*(?:\.\.|to|-|–)\s*(?:BR-\d{3}\.)?\d+)?/g) || []).join(', ');
+  return `${item.id}: the "rules:" line takes whole rules only. Write "- rules: ${rules}"${rows ? ` and name the rows in the tests line: "- tests: rows ${rows}; ..."` : ''}`;
+}
+
+/** P10 when a milestone names rule rows that the verify of an earlier milestone wants: no card from this milestone on has the rule in its "rules:" line. */
+function lintRuleRows(w, tasks, cover, milestones, add) {
+  const evidence = require('./evidence');
+  const { rowsOf } = require('./taskloop');
+  const spans = evidence.ruleMilestones(w.ctx, cover.map, tasks);
+  const first = milestones[0] && milestones[0].id;
+  const before = new Set();
+  for (const milestone of milestones) {
+    const notes = milestone.rows.map((row) => row.note).concat(tasks.filter((item) => item.milestone === milestone.id).map((item) => item.tests || ''));
+    const late = new Map();
+    for (const row of notes.flatMap((text) => [...rowsOf(text)])) {
+      const rule = row.split('.')[0];
+      if (before.has(row) || !w.rules.has(rule)) continue;
+      before.add(row);
+      const wanted = spans.has(rule) ? spans.get(rule).last : first;
+      if (evidence.milestoneNumber(wanted) >= evidence.milestoneNumber(milestone.id)) continue;
+      late.set(rule, { wanted, rows: (late.has(rule) ? late.get(rule).rows : []).concat(row) });
+    }
+    for (const [rule, found] of late) {
+      const shown = found.rows.slice(0, 6).join(', ') + (found.rows.length > 6 ? ', ...' : '');
+      add('P10', `${milestone.id} names ${shown}, but no card of ${milestone.id} has the rule: the verify of ${found.wanted} will want these tests. Write "- rules: ${rule}" into the card of ${milestone.id} that proves them.`);
     }
   }
 }
@@ -761,6 +797,7 @@ function lintTasks(w, text, cover, milestones, budgets, add) {
   const size = sizeProblem(text, (id) => require('./decisions').problem(w.ctx, id));
   if (size) add('P9', size);
   lintTaskRefs(w, tasks, milestones, add);
+  lintRuleRows(w, tasks, cover, milestones, add);
   lintWithdrawn(text, tasks, add);
   lintTestWords(tasks, add);
   lintTestFiles(tasks, milestones, add);

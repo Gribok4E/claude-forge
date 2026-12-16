@@ -280,8 +280,13 @@ test('cards/jobs: status and next lines for each job state; no job gives no line
   assert.deepStrictEqual(card.status(ctx), ['jobs: 1 running (retro) | 1 failed (coldstart) | 1 lost (clean) | 1 ok (facts)']);
   const next = card.next(ctx);
   assert.strictEqual(next.length, 4);
-  assert.strictEqual(next[0], `job coldstart failed (exit 1). Read its log: ${path.join(ctx.feature.dir, 'logs', 'bg-coldstart.log')}`);
+  assert.strictEqual(next[0], `job coldstart failed (exit 1). Run it again: forgectl coldstart. Log: ${path.join(ctx.feature.dir, 'logs', 'bg-coldstart.log')}`);
   assert.match(next[1], /^job clean was stopped before its end\. Run it again: forgectl clean\. Log: /);
+  fs.mkdirSync(path.join(ctx.feature.dir, 'logs'), { recursive: true });
+  fs.writeFileSync(path.join(ctx.feature.dir, 'logs', 'bg-coldstart.log'), 'one\ntwo\nthree\nfour\nthe port is in use\n');
+  const shown = card.next(ctx);
+  assert.match(shown[0], /^job coldstart failed \(exit 1\)\. Its last lines are below\. Log: /);
+  assert.deepStrictEqual(shown.slice(1, 5), ['  two', '  three', '  four', '  the port is in use']);
   assert.match(next[2], /^job retro is running \d+ s\. Do not wait for it\.$/);
   assert.match(next[3], /^jobs done: facts\. Logs: /);
   assert.ok(card.name === 'jobs' && Number.isFinite(card.order) && typeof card.resume === 'undefined');
@@ -297,7 +302,7 @@ test('bg: a non-zero exit named in the results of the job row is an ok result, n
   assert.deepStrictEqual(view.map((item) => [item.job, item.state, item.code, item.result]), [['clean', 'ok', 1, 'leftovers found'], ['retro', 'failed', 2, null]]);
   assert.deepStrictEqual(card.status(ctx), ['jobs: 1 failed (retro) | 1 ok (clean)']);
   const next = card.next(ctx);
-  assert.strictEqual(next[1], `job clean: leftovers found (exit 1). Read its log: ${path.join(ctx.feature.dir, 'logs', 'bg-clean.log')}`);
+  assert.strictEqual(next[1], `job clean: leftovers found (exit 1). Show it: forgectl clean --check. Log: ${path.join(ctx.feature.dir, 'logs', 'bg-clean.log')}`);
   assert.ok(!next.some((line) => /job clean failed|jobs done/.test(line)), next.join('\n'));
 });
 

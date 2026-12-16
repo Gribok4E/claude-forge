@@ -433,3 +433,16 @@ test('coldstart: steps.mapResult of area 05 reads a green, a red and a skipped r
   assert.equal(skipped.status, 'skipped');
   assert.ok(skipped.notVerified.some((text) => text.includes('no launcher')), skipped.notVerified.join(' | '));
 });
+
+test('coldstart: a red run prints the last lines of its failure log', async (t) => {
+  const { repo, ctx } = makeToy(patched('ignored-file'));
+  t.after(() => repo.cleanup());
+  const out = [];
+  ctx.out = { line: (line) => out.push(line), lines: (lines) => out.push(...lines) };
+  assert.equal(await command.run(ctx, [], optionsFor(repo)), 1);
+  const at = out.findIndex((line) => line.startsWith(' failure log: '));
+  assert.ok(at > 0, out.join('\n'));
+  const shown = out.slice(at + 1, out.findIndex((line) => / record: /.test(line)));
+  assert.ok(shown.length > 0 && shown.length <= 16 && out.length <= 40, out.join('\n'));
+  assert.ok(shown.some((line) => /^ {2}.*Error: ENOENT/.test(line)), out.join('\n'));
+});

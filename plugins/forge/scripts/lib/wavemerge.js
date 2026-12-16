@@ -1,6 +1,8 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const failfacts = require('./failfacts');
+const { testName } = require('./baseline');
 const wavestore = require('./wavestore');
 const waveplan = require('./waveplan');
 
@@ -55,7 +57,14 @@ function logFileOf(ctx) {
   return path.join(dir, `wave-test-${ctx.now().getTime()}-${process.pid}.log`);
 }
 
-/** Run the "task" row of the verify block in a checkout: waveTest(ctx, cwd) -> { status: 'green' | 'red', total, failed: [name], logFile }. */
+/** What failed: the tests outside the baseline with their messages, else the last lines of the output. */
+function factsOf(set, judged, logFile) {
+  const names = new Set(judged.newFailed);
+  const tests = failfacts.failedTests(set.result.tests.filter((test) => names.has(testName(test))), { lines: 2 });
+  return tests.length > 0 ? tests : failfacts.tail(logFile);
+}
+
+/** Run the "task" row of the verify block in a checkout: waveTest(ctx, cwd) -> { status: 'green' | 'red', total, failed: [name], facts: [line], logFile }. */
 async function waveTest(ctx, cwd) {
   const runner = require('./runner');
   const verdict = require('./verdict');
@@ -69,11 +78,11 @@ async function waveTest(ctx, cwd) {
   try {
     const run = await runner.runLine(argv, { cwd: runCwd, env: Object.assign({}, process.env, ctx.env), resultsDir, logFile, scope: 'task', contract });
     const files = runner.collectResults(contract, { cwd: runCwd, resultsDir, sinceMs: run.startedMs });
-    if (files.length === 0) return { status: verdict.judgeExit(run.exit) === 'green' ? 'green' : 'red', total: 0, failed: [], logFile };
+    if (files.length === 0) return { status: verdict.judgeExit(run.exit) === 'green' ? 'green' : 'red', total: 0, failed: [], facts: failfacts.tail(logFile), logFile };
     const set = verdict.readRun(files, { pluginRoot: ctx.pluginRoot });
     const baseline = optional('baseline');
     const judged = verdict.judge(set, run.exit, baseline ? quietly(() => baseline.read(ctx)) : null);
-    return { status: judged.status === 'green' ? 'green' : 'red', total: set.total, failed: verdict.failedNames(set), logFile };
+    return { status: judged.status === 'green' ? 'green' : 'red', total: set.total, failed: verdict.failedNames(set), facts: judged.status === 'green' ? [] : factsOf(set, judged, logFile), logFile };
   } finally {
     fs.rmSync(resultsDir, { recursive: true, force: true, maxRetries: 3 });
   }

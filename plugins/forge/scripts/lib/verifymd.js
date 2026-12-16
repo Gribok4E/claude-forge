@@ -130,14 +130,16 @@ function provider(ctx, lib, fallback) {
 }
 
 function weakened(ctx, records) {
-  const out = provider(ctx, 'diffcheck', []);
+  const checks = provider(ctx, 'diffcheck', []);
+  const none = checks.length === 1 && /^Weakened checks: none\.$/.test(checks[0]);
+  const out = none ? [] : checks.slice();
   const st = safe(() => taskloop.state(ctx), { reopened: [], reworks: {}, tasks: {} });
   for (const item of st.reopened) out.push(`- reopened test ${item.file} (${item.task || '-'}): ${cell(item.reason)}${item.decision ? ` [${item.decision}]` : ''}`);
   for (const name of [...new Set(records.flatMap((record) => record.flaky || []))].sort()) out.push(`- flaky test: ${cell(name)}`);
   for (const key of Object.keys(st.reworks).sort()) out.push(`- rework of ${key === 'finish' ? 'finish' : 'M' + key}: ${st.reworks[key]}`);
   const noRed = Object.keys(st.tasks).filter((id) => st.tasks[id].enabling && ['green', 'done'].includes(st.tasks[id].state)).sort();
   if (noRed.length > 0) out.push(`- tasks without a red proof: ${noRed.join(', ')}`);
-  return out.length > 0 ? out : ['Nothing.'];
+  return out.length > 0 ? out : none ? checks : ['Nothing.'];
 }
 
 function findings(ctx) {
@@ -146,7 +148,7 @@ function findings(ctx) {
   const all = safe(() => lib.list(ctx, {}), null);
   if (!Array.isArray(all)) return [NOT_RUN];
   if (all.length === 0) return ['No finding is recorded.'];
-  return all.slice(0, MAX_ROWS).map((item) => `- ${item.id} ${item.severity || ''} ${item.end || item.state || (item.open === false ? 'closed' : 'open')}: ${cell(item.title)}`);
+  return all.slice(0, MAX_ROWS).map((item) => `- ${item.id} ${item.severity || ''} ${(item.end === 'refuted' ? (item.verdict === 'refuted' ? 'rejected by a verifier' : 'rejected by Claude') : item.end) || item.state || (item.open === false ? 'closed' : 'open')}: ${cell(item.title)}`);
 }
 
 function notVerified(ctx) {

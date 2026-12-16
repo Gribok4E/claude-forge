@@ -159,12 +159,18 @@ function cleanCheck(ctx) {
   return { ok: found.ok === true, leftovers: Array.isArray(found.leftovers) ? found.leftovers : [], error: null };
 }
 
+const BLOCKED = 'The sandbox blocks a removal. Run forgectl clean --check: it prints the commands for the user';
+
+function isBlocked(found) {
+  return found.leftovers.some((item) => item.blocked === true);
+}
+
 function cleanLint(ctx) {
   return lint('clean', () => {
     const found = cleanCheck(ctx);
     if (found.ok) return green();
     if (found.error) return red([`clean: ${found.error}`]);
-    return red(found.leftovers.map((item) => `clean: ${item.id} ${item.kind} ${item.ref}: ${item.reason}`).concat('Run forgectl clean, then forgectl clean --check'));
+    return red(found.leftovers.map((item) => `clean: ${item.id} ${item.kind} ${item.ref}: ${item.reason}`).concat(isBlocked(found) ? BLOCKED : 'Run forgectl clean, then forgectl clean --check'));
   });
 }
 
@@ -321,7 +327,7 @@ module.exports = {
     } catch (err) {
       clean = { ok: false, leftovers: [], error: oneLine(err.message) };
     }
-    if (!clean.ok) reasons.push(clean.error ? `the cleanup was not checked (${clean.error})` : `${clean.leftovers.length} leftover(s) of forge. Claude runs: forgectl clean`);
+    if (!clean.ok) reasons.push(clean.error ? `the cleanup was not checked (${clean.error})` : `${clean.leftovers.length} leftover(s) of forge. ${isBlocked(clean) ? BLOCKED : 'Claude runs: forgectl clean'}`);
     return { ok: reasons.length === 0, reason: reasons.join('; ') };
   },
 

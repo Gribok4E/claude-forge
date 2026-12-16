@@ -121,7 +121,7 @@ test('commands-09b: coverage prints the result and returns the documented codes'
     repo.write('src/Orders/Audit.cs', 'class Audit\n{\n}\n');
     repo.commit('feat: refund');
     const none = call(coverageCmd, repo, []);
-    assert.deepStrictEqual([none.code, none.lines], [1, ['coverage: no report found for **/coverage.xml, **/lcov.info. Run the check step first (./dev check). Result: not verified.']]);
+    assert.deepStrictEqual([none.code, none.lines], [1, ['coverage: no report found for **/coverage.xml, **/lcov.info. Run the check step first (the line "task:" of "Verify commands"). Result: not verified.']]);
     const da = Array.from({ length: 10 }, (_, i) => `DA:${i + 3},${i < 8 ? 1 : 0}`);
     repo.write('coverage/lcov.info', ['SF:src/Orders/Refund.cs', ...da, 'end_of_record', ''].join('\n'));
     const red = call(coverageCmd, repo, ['--milestone']);

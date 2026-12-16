@@ -4,6 +4,8 @@ const hash = require('./hash');
 const live = require('./live');
 const plandoc = require('./plandoc');
 const runner = require('./runner');
+const baselineLib = require('./baseline');
+const failfacts = require('./failfacts');
 const taskloop = require('./taskloop');
 const verdict = require('./verdict');
 const evidence = require('./evidence');
@@ -12,6 +14,7 @@ const MAX_REASONS = 5;
 const MAX_DATA_CHARS = 4000;
 const TEXT_CHARS = 200;
 const MAX_HIT_LINES = 10;
+const FACT_LINES = 8;
 const WINDOW_SMALL = ['observe', 'guide'];
 const WINDOW_FULL = ['observe', 'rules-export', 'rules-routes', 'ui', 'guide', 'drill'];
 
@@ -304,21 +307,25 @@ async function runLine(ctx, step, env) {
   });
   const out = { exit: r.exit, seconds: r.seconds, reasons: [], failed: [] };
   if (env.lineState && !Number.isFinite(env.lineState.firstStartedMs)) env.lineState.firstStartedMs = r.startedMs;
-  if (r.exit === 124 || r.exit === 127) return Object.assign(out, { status: 'error', reasons: [cut(r.error || `exit ${r.exit}`, TEXT_CHARS)] });
+  const last = () => failfacts.tail(env.run.logFile, { lines: FACT_LINES, indent: '      ' });
+  if (r.exit === 124 || r.exit === 127) return Object.assign(out, { facts: last(), status: 'error', reasons: [cut(r.error || `exit ${r.exit}`, TEXT_CHARS)] });
   noteDevFolder(ctx, env);
   const files = env.run.keep(step.id, runner.collectResults(env.contract, { cwd: env.cwd, resultsDir, sinceMs: r.startedMs, untilMs: r.endedMs }));
   if (env.lineState) env.lineState.files += files.length;
   if (files.length === 0) {
     const status = verdict.judgeExit(r.exit);
     if (status === 'green' && step.needResults && (!env.lineState || env.lineState.files === 0)) {
-      return Object.assign(out, { status: 'red', reasons: ['no result file'] });
+      return Object.assign(out, { facts: last(), status: 'red', reasons: ['no result file'] });
     }
-    return Object.assign(out, { status, reasons: status === 'green' ? [] : [`exit code ${r.exit}`] });
+    return Object.assign(out, { facts: status === 'green' ? [] : last(), status, reasons: status === 'green' ? [] : [`exit code ${r.exit}`] });
   }
   const set = verdict.readRun(files, { pluginRoot: ctx.pluginRoot });
   const judged = verdict.judge(set, r.exit, env.baseline, { tightened: env.tightened });
+  const blocking = new Set(judged.newFailed);
+  const failed = set.result.tests.filter((test) => test.outcome === 'failed' && blocking.has(baselineLib.testName(test)));
+  const facts = judged.status === 'green' ? [] : failed.length > 0 ? failfacts.failedTests(failed, { lines: 2, indent: '      ' }) : last();
   return Object.assign(out, {
-    status: judged.status, reasons: judged.reasons, counts: verdict.countsOf(set), failed: verdict.failedNames(set), detail: countsText(set, env.baseline),
+    facts, status: judged.status, reasons: judged.reasons, counts: verdict.countsOf(set), failed: verdict.failedNames(set), detail: countsText(set, env.baseline),
     ids: set.ids, tightened: judged.status === 'green' ? verdict.tightened(set, env.baseline) : [],
   });
 }
@@ -416,7 +423,8 @@ function plan(ctx, scope, options) {
 }
 
 /**
- * Run one step: runStep(ctx, step, env) -> { status, seconds, counts, reasons, failed, notVerified, data, detail, exit, ids, tightened }.
+ * Run one step: runStep(ctx, step, env) -> { status, seconds, counts, reasons, failed, notVerified, data, detail, exit, ids, tightened, facts }.
+ * facts: what failed in a command line, for the screen: the failed tests with their messages, else the last lines of the output. Never stored.
  * env: { run, scope, milestone, task, tier, top, cwd, tree, contract, baseline, runEnv, timeoutMs, lineState, tightened, modules, stage, startedMs }.
  * status: 'green', 'red', 'error' or 'skipped'. Never throws: an error of a step is the status 'error'.
  */

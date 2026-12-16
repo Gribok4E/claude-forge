@@ -128,6 +128,8 @@ test('wavemerge: interaction bug -> bisect names the task, the rest is merged', 
   assert.strictEqual(lines[6], 'main thread takes over: T-004 (guilty)');
   assert.strictEqual(lines[7], `  git cherry-pick --no-commit ${w.start.slice(0, 7)}..${c.branch}`);
   assert.match(lines[8], /^wave w1: FAILED \(1 of 2 allowed in M1\)\. gain [\d.]+x$/);
+  assert.strictEqual(lines[9], 'what failed in the test of the wave:');
+  assert.ok(lines.length > 10, 'without result files the last lines of the output follow');
   assert.ok(lines.length <= 40);
   assert.deepStrictEqual(commitsOver(w, w.start).length, 2);
   assert.ok(fs.existsSync(path.join(w.repo.top, 'src', 'a', 'boom.txt')));
@@ -249,8 +251,16 @@ test('wavemerge: waveTest gives green and red by the exit code of the task row',
   const green = await wavemerge.waveTest(ctx, w.repo.top);
   assert.deepStrictEqual([green.status, green.total, green.failed], ['green', 0, []]);
   w.repo.write('RED', 'red\n');
+  w.repo.write('check.js', `${w.repo.read('check.js').split('process.exit')[0]}const dir = process.env.FORGE_RESULTS_DIR || 'out';
+if (fs.existsSync('RED')) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(dir + '/x.xml', '<testsuites><testsuite name="t" tests="1"><testcase classname="t" name="adds"><failure message="2 is not 3"/></testcase></testsuite></testsuites>');
+}
+process.exit(fs.existsSync('RED') ? 1 : 0);
+`);
   const red = await wavemerge.waveTest(ctx, w.repo.top);
   assert.strictEqual(red.status, 'red');
+  assert.deepStrictEqual(red.facts, ['  t :: adds', '      2 is not 3'], 'Claude may not open the log');
   assert.match(fs.readFileSync(red.logFile, 'utf8'), /check\.js/);
   assert.deepStrictEqual(fs.readdirSync(ctx.tempRoot).filter((name) => name.startsWith('wave-results-')), []);
 });

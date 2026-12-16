@@ -11,6 +11,8 @@ const sabotage = lib('sabotage');
 const command = require('../scripts/commands/sabotage');
 const brief = require('../scripts/briefs/saboteur');
 const created = require('../scripts/lib/created');
+const evidence = require('../scripts/lib/evidence');
+const reviewpack = require('../scripts/lib/reviewpack');
 const store = require('../scripts/lib/store');
 const { makeWorld, suiteSource } = require('./fixtures/09b-g3/world');
 
@@ -113,6 +115,92 @@ test('sabotage: the milestone range is the one of diffcheck: it starts at the ga
   w.repo.write('src/later.js', "'use strict';\nmodule.exports = (x) => x > 1;\n");
   w.repo.commit('later code');
   assert.deepStrictEqual(sabotage.plan(w.ctx).files.map((f) => f.file), ['src/audit.js', 'src/calc.js', 'src/later.js'], 'code before the first task stays in the range');
+});
+
+function startTask(w, task, milestone) {
+  w.ctx.append('task.started', { task, milestone, enabling: false, checkout: 'main' });
+}
+
+test('sabotage: a plan that is approved again in the middle of M1 does not move the start of the milestone', async () => {
+  const w = world({ audit: true });
+  const start = store.lastEvent(w.ctx, 'gate.approved', (e) => e.data.gate === 'plan').head;
+  startTask(w, 'T-001', 1);
+  approveFixture(w.ctx, 'plan', ['docs/feat/plan.md#contract'], { milestones: 2 });
+  w.ctx.reload();
+  const plan = sabotage.plan(w.ctx);
+  assert.deepStrictEqual([plan.milestone, plan.logic, plan.files.map((f) => f.file)], ['M1', 4, ['src/audit.js', 'src/calc.js']]);
+  assert.strictEqual(evidence.milestoneStart(w.ctx, 1), start);
+  await assert.rejects(async () => command.run(w.ctx, ['run']), (err) => err.exit === 2, 'no proof without faults');
+  assert.strictEqual(store.lastEvent(w.ctx, 'sabotage.run'), null);
+  assert.strictEqual(reviewpack.open(w.ctx, { scope: 'milestone', milestone: 1 }).range.from, w.repo.git(['rev-parse', '--short', start]).trim(), 'the review reads the same range');
+});
+
+test('sabotage: code committed between two approvals of the plan, before the first task, is in M1', () => {
+  const w = world();
+  approveFixture(w.ctx, 'plan', ['docs/feat/plan.md#contract'], { milestones: 2 });
+  w.ctx.reload();
+  assert.deepStrictEqual(sabotage.plan(w.ctx).files.map((f) => f.file), ['src/audit.js', 'src/calc.js']);
+});
+
+test('sabotage: M2 starts at the last approval of m1 before its first task; a later one does not move it', () => {
+  const w = world();
+  startTask(w, 'T-001', 1);
+  approveFixture(w.ctx, 'm1', []);
+  w.repo.write('src/rework.js', "'use strict';\nmodule.exports = (x) => x > 1;\n");
+  w.repo.commit('rework of M1');
+  approveFixture(w.ctx, 'm1', []);
+  w.ctx.reload();
+  assert.deepStrictEqual(sabotage.plan(w.ctx).files, [], 'the rework belongs to M1');
+  startTask(w, 'T-003', 2);
+  w.repo.write('src/two.js', "'use strict';\nmodule.exports = (x) => x > 2;\n");
+  w.repo.commit('code of M2');
+  approveFixture(w.ctx, 'plan', ['docs/feat/plan.md#contract'], { milestones: 2 });
+  approveFixture(w.ctx, 'm1', []);
+  w.ctx.reload();
+  const plan = sabotage.plan(w.ctx);
+  assert.deepStrictEqual([plan.milestone, plan.files.map((f) => f.file)], ['M2', ['src/two.js']]);
+});
+
+test('sabotage: a proof with 0 faults says why and never PASS; it does not count when the milestone changed code', async () => {
+  const w = world();
+  startTask(w, 'T-001', 1);
+  assert.strictEqual(sabotage.gateLine(w.ctx), null);
+  assert.strictEqual(sabotage.emptyProof(w.ctx), null, 'no proof yet: the done list says so');
+  w.ctx.append('sabotage.run', { milestone: 'M1', tree: w.ctx.live.tree(), ok: true, control: 'green', planned: 0, killed: 0, guards: [] });
+  assert.strictEqual(sabotage.emptyProof(w.ctx), 'sabotage: the proof of M1 has 0 planted faults, but M1 changed 2 code files. Run: forgectl sabotage plan');
+  assert.strictEqual(sabotage.gateLine(w.ctx), null);
+  w.ctx.append('sabotage.run', { milestone: 'M1', tree: w.ctx.live.tree(), ok: true, control: 'green', planned: 4, killed: 4, guards: [] });
+  assert.strictEqual(sabotage.emptyProof(w.ctx), null);
+
+  const tool = world();
+  startTask(tool, 'T-001', 1);
+  const copy = path.join(tool.ctx.feature.paths.approved, 'design', 'docs', 'feat', 'design.md');
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  const profile = '# Design\n\n## DS-07 Quality profile\n\n| check | tool | command | report | source | mode | threshold |\n|---|---|---|---|---|---|---|\n| mutation | x | x | - | repo | gate | 60 |\n';
+  fs.writeFileSync(copy, profile);
+  tool.repo.write('docs/feat/design.md', profile);
+  approveFixture(tool.ctx, 'design', ['docs/feat/design.md']);
+  tool.repo.write('src/api.js', "'use strict';\nmodule.exports = (user) => user.permissions.includes('x');\n");
+  tool.repo.commit('a guard');
+  tool.ctx.reload();
+  const due = sabotage.plan(tool.ctx);
+  assert.deepStrictEqual([due.logic, due.guards.length > 0], [0, true], JSON.stringify(due));
+  tool.ctx.append('sabotage.run', { milestone: 'M1', tree: tool.ctx.live.tree(), ok: true, control: 'green', planned: 0, killed: 0, guards: [] });
+  assert.match(sabotage.emptyProof(tool.ctx), /^sabotage: the proof of M1 has 0 planted faults, but M1 changed 3 code files\./, 'a guard fault is due next to the mutation tool');
+  assert.strictEqual(sabotage.gateLine(tool.ctx), null);
+
+  const gone = world();
+  startTask(gone, 'T-001', 1);
+  approveFixture(gone.ctx, 'm1', []);
+  fs.rmSync(path.join(gone.repo.top, 'src', 'old.js'));
+  gone.repo.commit('remove old code');
+  gone.ctx.reload();
+  assert.match(sabotage.planLines(sabotage.plan(gone.ctx))[0], /^sabotage plan M2: 0 faults \(only removed code \(1 file\) since the start of the milestone, [0-9a-f]{7}\)\. Start no saboteur\.$/);
+  gone.ctx.out.finish();
+  assert.strictEqual(await command.run(gone.ctx, ['run']), 0);
+  gone.ctx.out.finish();
+  assert.ok(!/PASS/.test(gone.text()), gone.text());
+  assert.match(sabotage.gateLine(gone.ctx), /^Planted faults: none, only removed code \(1 file\) since the start of the milestone, [0-9a-f]{7}$/);
 });
 
 test('sabotage: a guard fault is due when the milestone adds such a guard, and once only', () => {
@@ -283,14 +371,14 @@ test('sabotage: phase finish with no code change renews the proof for the new co
   const plan = sabotage.plan(w.ctx);
   assert.deepStrictEqual([plan.milestone, plan.logic, plan.guards, plan.files, plan.reason], ['finish', 0, [], [], undefined]);
   assert.deepStrictEqual(sabotage.planLines(plan), [
-    'sabotage plan finish: 0 faults (no code file changed since the last milestone gate). Start no saboteur.',
+    `sabotage plan finish: 0 faults (no code file changed since the last milestone gate, ${sabotage.plan(w.ctx).from.slice(0, 7)}). Start no saboteur.`,
     'record the proof for this code tree: forgectl sabotage run',
   ]);
   assert.strictEqual(await command.run(w.ctx, ['run']), 0);
   const event = store.lastEvent(w.ctx, 'sabotage.run').data;
   assert.deepStrictEqual([event.milestone, event.ok, event.planned, event.control, event.tree], ['finish', true, 0, 'green', w.ctx.live.tree()]);
   w.ctx.out.finish();
-  assert.match(w.text(), /^sabotage finish: control green \(4 tests, .*\)\. 0 faults: 0 killed: PASS$/m);
+  assert.match(w.text(), /^sabotage finish: control green \(4 tests, .*\)\. 0 faults planted: no code file changed since the last milestone gate, [0-9a-f]{7}\. The tests ran once and the proof is recorded\.$/m);
 });
 
 test('sabotage: phase finish asks for faults only in the code changed after the last milestone gate', async () => {
@@ -310,12 +398,12 @@ test('sabotage: phase finish asks for faults only in the code changed after the 
 
 test('sabotage: a milestone with no changed code file records the proof with no fault file; tier S still refuses', async () => {
   const w = world();
-  approveFixture(w.ctx, 'plan', ['docs/feat/plan.md#contract'], { milestones: 2 });
-  w.ctx.append('task.started', { task: 'T-001', milestone: 1, enabling: false, checkout: 'main' });
+  approveFixture(w.ctx, 'm1', []);
+  startTask(w, 'T-003', 2);
   w.repo.write('notes.txt', 'no code\n');
   w.repo.commit('chore: notes');
   w.ctx.reload();
-  assert.match(sabotage.planLines(sabotage.plan(w.ctx))[0], /^sabotage plan M1: 0 faults \(no code file changed since the start of the milestone\)\. Start no saboteur\.$/);
+  assert.match(sabotage.planLines(sabotage.plan(w.ctx))[0], /^sabotage plan M2: 0 faults \(no code file changed since the start of the milestone, [0-9a-f]{7}\)\. Start no saboteur\.$/);
   assert.strictEqual(await command.run(w.ctx, ['run']), 0);
   assert.deepStrictEqual([store.lastEvent(w.ctx, 'sabotage.run').data.ok, store.lastEvent(w.ctx, 'sabotage.run').data.planned], [true, 0]);
   const small = world({ tier: 'S' });

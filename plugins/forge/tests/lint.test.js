@@ -124,6 +124,16 @@ test('lint all: the four parts, one cites.checked event, red when one part is re
   assert.ok(red.lines.some((line) => /^T\d\d .*D-099/.test(line)), red.lines.join('\n'));
 });
 
+test('lint spec and lint decisions name the missing checked entry and the text to write after it', () => {
+  const w = checked(world());
+  w.edit('decisions', 'domain BR-015 agrees', 'domain somewhere');
+  for (const argv of [['spec'], ['decisions']]) {
+    const run = runCommand(w, 'lint', argv);
+    assert.strictEqual(run.code, 1);
+    assert.ok(run.lines.some((line) => /^L22 .*not proven yet\. Add a readable "checked:" entry for domain, then write "check: verified"/.test(line)), run.lines.join('\n'));
+  }
+});
+
 test('lint all: an open conflict of a cite is red', () => {
   const w = checked(world());
   w.edit('decisions', '  resolved: user 2026-12-05 (over: code src/Reports/ReportBuilder.cs:3)\n', '');

@@ -111,6 +111,9 @@ function standardLines(ctx, n, options) {
   const cold = coldStartLine(ctx, rows, options || deps);
   if (cold) lines.push(cold);
   if (cold) short.push(cold);
+  const empty = require('../lib/sabotage').emptyProof(ctx);
+  if (empty) lines.push(empty);
+  if (empty) short.push(empty);
   return { ok: lines.length === 0, lines, short };
 }
 
@@ -365,6 +368,8 @@ module.exports = {
     if (noRed.length > 0) extra.push(`Tasks without a red proof: ${noRed.join(', ')}`);
     extra.push(...lessonLines(record));
     extra.push(severityLine(ctx, n));
+    const noFault = require('../lib/sabotage').gateLine(ctx);
+    if (noFault) extra.push(noFault);
     extra.push(`Test it: ${guideRel(ctx)}, part M${n}`);
     extra.push(`Then type the last line of this proposal (/forge:approve m${n} and its id), or write what is wrong.`);
     return {

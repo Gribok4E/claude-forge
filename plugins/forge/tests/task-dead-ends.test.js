@@ -91,7 +91,7 @@ test('task red --unchanged: code that the task wrote before its red run is refus
   taskloop.start(ctx, 'T-002');
   toy.write('tests/more.cases', REFUSE + READ);
   toy.write('src/refuse.txt', 'yes\n');
-  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'no test failed: a test must fail before the code exists');
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-002')), 'no test failed: a test must fail before the code exists. Code of T-002 is there already: src/refuse.txt. Way out: take it out, run forgectl task red T-002, then write it again.');
   recordDecision(ctx, 'D-001');
   assert.match(
     await message(() => taskloop.red(ctx, 'T-002', { unchanged: ['AC-001.2', 'AC-001.3'], decision: 'D-001' })),
@@ -151,7 +151,7 @@ test('a started card that becomes an enabling card: green for test files only, r
   editPlan(toy, 'enabling: T-001\n- covers: AC-001.3\n', 'enabling: T-001\n');
   toy.write('src/hidden.txt', 'code without a red run\n');
   assert.match(await message(() => taskloop.green(ctx, 'T-003')), /^T-003 has no red record\. Its card became an enabling card after the start, and code changed: src\/hidden\.txt\./);
-  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-003')), 'no test failed: a test must fail before the code exists');
+  assert.strictEqual(await message(() => taskloop.red(ctx, 'T-003')), 'no test failed: a test must fail before the code exists. Code of T-003 is there already: src/hidden.txt. Way out: take it out, run forgectl task red T-003, then write it again.');
   fs.rmSync(path.join(toy.top, 'src', 'hidden.txt'));
   assert.match(await message(() => taskloop.red(ctx, 'T-003')), /is an enabling task.*forgectl task green T-003$/);
   assert.match((await taskloop.green(ctx, 'T-003')).lines[0], /^T-003 green/);
@@ -236,7 +236,7 @@ test('baseline level none: only the first task is enabling, the next one is test
   assert.ok(!second.lines.some((line) => line.startsWith('enabling:')), second.lines.join('\n'));
   toy.write('src/refuse.txt', 'yes\n');
   toy.write('src/read/out.txt', 'new\n');
-  assert.strictEqual(await message(() => taskloop.green(ctx, 'T-002')), 'T-002 has no red record. Run: forgectl task red T-002');
+  assert.strictEqual(await message(() => taskloop.green(ctx, 'T-002')), 'T-002 has no red record. Run: forgectl task red T-002. When no test fails there, its answer names the way out.');
   fs.rmSync(path.join(toy.top, 'src', 'refuse.txt'));
   fs.rmSync(path.join(toy.top, 'src', 'read'), { recursive: true });
   toy.write('tests/more.cases', REFUSE + READ);

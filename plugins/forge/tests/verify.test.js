@@ -387,6 +387,17 @@ test('verify --canary: says "not verified" while the check is not part of this v
   assert.deepStrictEqual([ok.code, ok.lines], [0, ['canary: every step can fail']]);
 });
 
+test('verify: a long reason of a step is readable to its end, and a short one is printed once', async () => {
+  const run = (reason) => verify(ready(), ['--milestone', 'M1'], {
+    stage: 2, modules: Object.assign({}, walk.NO_MODULES, { diffcheck: { run: () => ({ ok: false, red: [reason] }) } }),
+  });
+  const long = await run(`${'the rule of the house is broken in this file '.repeat(3)}THE-END`);
+  assert.strictEqual(long.code, 1);
+  assert.ok(long.lines.some((line) => line.endsWith('THE-END')), long.lines.join('\n'));
+  const short = await run('one short reason');
+  assert.strictEqual(short.lines.filter((line) => line.includes('one short reason')).length, 1, short.lines.join('\n'));
+});
+
 test('verify: output limit: 500 failing tests print at most 40 lines and the log path is the last line', async () => {
   const many = Array.from({ length: 500 }, (unused, i) => `Case ${String(i).padStart(3, '0')} fails | src/value.txt | no`).join('\n') + '\n';
   const toy = ready({ files: { 'tests/many.cases': many } });
@@ -394,7 +405,9 @@ test('verify: output limit: 500 failing tests print at most 40 lines and the log
   assert.strictEqual(r.code, 1);
   assert.ok(r.lines.length <= 40, String(r.lines.length));
   assert.match(r.lines[r.lines.length - 1], /^log: /);
-  assert.ok(r.lines.includes('      ... and 45 more (see the log)'), r.lines.join('\n'));
+  assert.ok(r.lines.includes('      ... and 495 more'), r.lines.join('\n'));
+  const at = r.lines.findIndex((line) => line.includes('Case 000 fails'));
+  assert.strictEqual(r.lines[at + 1], '          wrong value', 'the message is on the screen: Claude may not open the log');
 });
 
 function childEnv(toy) {

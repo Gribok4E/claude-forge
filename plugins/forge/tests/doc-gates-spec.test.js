@@ -61,3 +61,23 @@ test('BK-110: lint all runs the rules lint of the gate: 20 abuse rows are red', 
   assert.match(run.lines[0], /^lint all: FAIL .*, rules FAIL$/);
   assert.ok(run.lines.some((line) => /20 rows; the limit is 16/.test(line)), run.lines.join('\n'));
 });
+
+test('a finding closed with an answer of the user after the checkers names the answer; a default or an older answer stays "not asked"', () => {
+  const w = checked(world());
+  const file = SPEC.replace('spec.md', 'decisions.md');
+  const row = (id, origin, picked) => `- ${id} risk decided 2026-12-16 ${origin}\n  Q: Are these findings outside the product? A: yes, close them. Rejected: keep one.\n  picked: ${picked}; rec: none; basis: none; check: n/a; carrier: no effect (closed findings)\n`;
+  w.repo.write(file, w.repo.read(file).trimEnd() + '\n' + row('D-101', 'gate-spec', 'other') + row('D-102', 'attacker', 'default') + row('D-103', 'round-1', 'other'));
+  const ctx = ctxFor(w.repo);
+  for (const text of ['closed note risk AB-012: kg as grams, user closed it in D-101', 'closed note gap AB-011: D-101 and D-102', 'closed note gap AB-013: D-103', 'closed note gap AB-014: D-199']) store.append(ctx, 'note.added', { text });
+  const decisions = require('../scripts/lib/decisions');
+  const said = () => gate.summary(ctxFor(w.repo)).weakened;
+  assert.deepStrictEqual(said(), [
+    'checker finding closed with your answer in D-101 (written by Claude: check it): note risk AB-012: kg as grams, user closed it in D-101',
+    'checker finding closed by Claude, not asked: note gap AB-011: D-101 and D-102',
+    'checker finding closed by Claude, not asked: note gap AB-013: D-103',
+    'checker finding closed by Claude, not asked: note gap AB-014: D-199',
+  ]);
+  const typed = ctxFor(w.repo, { origin: 'typed' });
+  store.append(typed, decisions.EVENT, { id: 'D-101', hash: decisions.hashOf(decisions.find(typed, 'D-101')) });
+  assert.strictEqual(said()[0], 'checker finding closed with your answer in D-101: note risk AB-012: kg as grams, user closed it in D-101');
+});

@@ -157,7 +157,7 @@ function extraOpen(ctx, rows, open, given) {
     const found = tryFact(() => cleaner.check(ctx));
     const left = found && Array.isArray(found.leftovers) ? found.leftovers : [];
     if (found && found.ok === false && left.length > 0) {
-      addOpen(open, rows, 'workspace-clean', 30, `${left.length} leftover(s) of forge (${left[0].kind} ${left[0].ref}). Run: forgectl clean, then forgectl clean --check`);
+      addOpen(open, rows, 'workspace-clean', 30, `${left.length} leftover(s) of forge (${left[0].kind} ${left[0].ref}). Run: ${left.some((item) => item.blocked) ? '' : 'forgectl clean, then '}forgectl clean --check`);
     }
   }
   open.sort((a, b) => a.id - b.id);

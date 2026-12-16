@@ -1,5 +1,7 @@
 'use strict';
+const path = require('node:path');
 const coldstart = require('../lib/coldstart');
+const failfacts = require('../lib/failfacts');
 
 const USAGE = 'forgectl coldstart [--level] [--if-needed] [--allow-dirty] [--keep] [--work <dir>] [--step-timeout <seconds>]';
 const PER_LINE = 3;
@@ -51,7 +53,7 @@ function leakText(leaks) {
 }
 
 /** The printed lines of a record, at most 40. */
-function render(record) {
+function render(record, last) {
   const short = (id) => String(id || '').slice(0, 8) || '-';
   const level = record.level === null ? '' : `  level ${record.level}`;
   const lines = [`coldstart ${record.result}  tree ${short(record.tree)}  commit ${short(record.commit)}  ${seconds(record.totalMs)} s${level}`];
@@ -66,7 +68,7 @@ function render(record) {
   if (record.dirty) lines.push(' dirty tree: no gate accepts this record');
   if (record.mode === 'level') lines.push(' mode: level (a measurement, not a proof)');
   lines.push(` not verified: ${record.notVerified.join(', ')}`);
-  if (record.log) lines.push(` failure log: ${record.log}`);
+  if (record.log) lines.push(` failure log: ${record.log}`, ...(last || []));
   if (record.kept) lines.push(` kept: ${record.kept.clone}`);
   lines.push(` record: ${record.record}`);
   return lines;
@@ -86,7 +88,7 @@ module.exports = {
       if (err && err.code === 'ECOLDREFUSED') throw refusal(1, err.message);
       throw err;
     }
-    ctx.out.lines(render(record));
+    ctx.out.lines(render(record, record.log ? failfacts.tail(path.join(ctx.feature.dir, ...record.log.split('/')), { lines: 16 }) : []));
     return record.result === 'red' && record.mode !== 'level' ? 1 : 0;
   },
 };

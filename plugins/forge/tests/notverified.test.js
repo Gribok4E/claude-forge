@@ -142,3 +142,34 @@ test('notverified: add appends an event, and nothing removes a line', () => with
   assert.strictEqual(store.events(ctx, { type: 'notverified.added' }).length, 2);
   assert.deepStrictEqual(Object.keys(notverified).sort(), ['FIXED', 'SOURCES', 'add', 'list']);
 }));
+
+test('notverified: a skipped step is one line with its milestones, runs, reason and topic; other facts of the step stay', () => withToy({ plan: false }, (toy, ctx) => {
+  const observe = { id: 'observe', status: 'skipped', notVerified: ['signals in the tap (the stack is not up)', 'the step "observe" did not measure: signals observe: the stack is not up, so there is no tap. Not verified.'] };
+  const drill = (why) => ({ id: 'drill', status: 'skipped', notVerified: [`drill: signals drill: ${why}`] });
+  record(ctx, { milestone: 'M1' }, (r) => {
+    r.steps = [observe, drill('not for a library.')];
+    r.notVerified = observe.notVerified.concat('the verify budget was used up');
+  });
+  record(ctx, { kind: 'final', scope: 'final', milestone: undefined }, (r) => {
+    r.steps = [observe, drill('no stack'), { id: 'guide', status: 'skipped', notVerified: ['the step "guide" did not measure'] },
+      { id: 'coldstart', status: 'skipped', notVerified: ['git submodules and LFS files in the clean clone', 'the step "coldstart" did not measure: no launcher'] }];
+  });
+  const modules = Object.assign({}, NONE, { signals: { notVerifiedEntries: () => ['git submodules and LFS files in the clean clone', 'signals in the tap (signals observe was skipped)', 'health drill (signals drill was skipped)', 'alerts (signals trace was skipped)'] } });
+  assert.deepStrictEqual(notverified.list(ctx, { modules }).map((item) => item.text).slice(0, -3), [
+    'M1, final: the step "observe" did not run (r-0001, r-0002): signals observe: the stack is not up, so there is no tap. Not checked by it: signals in the tap (the stack is not up).',
+    'M1, final: the step "drill" did not run (r-0001, r-0002): signals drill: not for a library; signals drill: no stack. Not checked by it: health drill.',
+    'final: the step "guide" did not run (r-0002).',
+    'final: the step "coldstart" did not run (r-0002): no launcher.',
+    'the verify budget was used up',
+    'git submodules and LFS files in the clean clone',
+    'alerts (signals trace was skipped)',
+  ]);
+}));
+
+test('notverified: a step that ran keeps its own lines, also next to an area line about a skip', () => withToy({ plan: false }, (toy, ctx) => {
+  record(ctx, { milestone: 'M1' }, (r) => {
+    r.steps = [{ id: 'observe', status: 'green', notVerified: ['signals in the tap (only stdout)', 'observe: one signal was late'] }];
+  });
+  const modules = Object.assign({}, NONE, { signals: { notVerifiedEntries: () => ['signals in the tap (signals observe was skipped)'] } });
+  assert.deepStrictEqual(notverified.list(ctx, { modules }).map((item) => item.text).slice(0, -3), ['signals in the tap (only stdout)', 'observe: one signal was late', 'signals in the tap (signals observe was skipped)']);
+}));

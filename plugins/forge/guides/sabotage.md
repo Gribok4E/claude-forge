@@ -1,11 +1,11 @@
 Used by: milestone close and phase finish in tier M and L; never in tier S or quick mode
 Reads: the output of `forgectl sabotage plan`, the fault file, the result of `forgectl sabotage run`
-Exit: forgectl sabotage run prints PASS, or the user accepts each fault that survived
+Exit: forgectl sabotage run prints PASS or `0 faults planted`, or the user accepts each fault that survived
 
 A sabotage run proves that the tests can fail. A script plants small faults in a throwaway copy of the code and runs the tests. A test must go red for each fault.
 
 1. Run only after `forgectl verify --milestone` is green and the stack is down. Commit first: the copy is made from HEAD.
-2. Run `forgectl sabotage plan`. `0 faults ... Nothing is due`: stop. `0 faults ... Start no saboteur`: run `forgectl sabotage run` with no file, then stop. It runs the tests once in the copy and records the proof for this code tree.
+2. Run `forgectl sabotage plan`. `0 faults ... Nothing is due`: stop. `0 faults ... Start no saboteur`: run `forgectl sabotage run` with no file, then stop. It runs the tests once in the copy and records the proof for this code tree. The output and the gate summary say why no fault was planted. The gate refuses such a proof when the milestone changed code.
 3. Run `forgectl brief saboteur`. Start one `forge:saboteur` with the printed brief line. It writes `docs/<feature>/.forge-in/faults.json`.
 4. Run `forgectl sabotage run --from docs/<feature>/.forge-in/faults.json`.
 5. A refused fault (`sabotage: fault <id>: <reason>.`): nothing ran. Ask the saboteur to fix that fault, then run step 4 again.
@@ -34,4 +34,5 @@ Differences
 - With an approved mutation tool (mode `gate`) the run holds guard faults only.
 - At most 3 faults use the suite `attack`. They run last, with the stack started once.
 - Phase finish: every commit after the last milestone gate (a finish task, README.md) makes the proof stale. Run steps 1 to 8 again before `forgectl done`. The plan then covers only the code changed after the last milestone gate, and it asks for no second guard fault.
+- The start of a milestone is fixed. A plan that is approved again in the middle of it does not move the start.
 - The fault file is deleted after a PASS. After a red run it stays for `--retry`.
