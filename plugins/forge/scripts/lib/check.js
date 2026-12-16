@@ -101,6 +101,13 @@ function documentChecks(ctx, list) {
           `forgectl propose ${name}`, { gate: name, path: doc, approvedDir: dir, upgrade: true }));
         continue;
       }
+      const added = state.uncoveredIds(c, name);
+      if (added.length > 0) {
+        list.push(item('K03', 'warn',
+          `${doc} changed after the approval of gate ${name}. It must cover the new ${added.slice(0, 8).join(', ')}. Code is locked. When the row and the task are in: forgectl propose ${name}. Then the user types the line that it prints`,
+          `forgectl propose ${name}`, { gate: name, path: doc, approvedDir: dir }));
+        continue;
+      }
       const locked = c.kind === 'program' ? '' : ' Code is locked.';
       const undo = REVERTABLE.includes(path.posix.basename(doc)) ? `forgectl change revert ${doc}` : 'undo it with Edit';
       list.push(item('K03', 'warn',

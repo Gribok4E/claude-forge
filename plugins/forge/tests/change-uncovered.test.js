@@ -249,6 +249,55 @@ test('BK-095 at tier M: the approved plan put back after the spec approval does 
   assert.doesNotMatch(s.ok('change', 'status'), /: closed/);
 });
 
+test('a new AC written by hand, with no /forge:change, keeps code locked until the plan covers it', () => {
+  const s = approvedSession();
+  s.w.edit('spec', AC, `${AC}\n${AC_NEW}`);
+  s.commit();
+  assert.match(s.approve('spec'), /Still locked: plan\. Next: forgectl next/);
+  assert.match(s.code(), /code is locked.*approval of: plan/);
+  const way = 'write the coverage row and the task of AC-002.3 in plan.md, commit it, then forgectl propose plan';
+  assert.ok(s.ok('next').includes(way), s.ok('next'));
+  assert.match(s.refused('propose', 'plan'), /P4.*AC-002\.3/);
+
+  s.w.edit('plan', ROW, `${ROW}\n${ROW_NEW}`);
+  s.w.edit('plan', COVERS, '- covers: AC-002.1, AC-002.2, AC-002.3\n');
+  s.commit();
+  assert.match(s.ok('next'), /forgectl propose plan/, 'the edited plan has a way on without /forge:change');
+  assert.doesNotMatch(s.ok('next'), /\/forge:change/);
+  assert.match(s.approve('plan'), /Code is open/);
+  assert.strictEqual(s.code(), '');
+});
+
+test('a new AC written by hand and taken out again opens code with the spec approval; an edit with no new ID adds no gate', () => {
+  const s = approvedSession();
+  s.w.edit('spec', 'then the answer is 404.', 'then the answer is 204.');
+  s.commit();
+  assert.match(s.approve('spec'), /Code is open/, 'no new ID');
+  s.w.edit('spec', AC, `${AC}\n${AC_NEW}`);
+  s.commit();
+  assert.match(s.approve('spec'), /Still locked: plan/);
+  s.w.edit('spec', AC_NEW, '- AC-002.3 (withdrawn)');
+  s.commit();
+  assert.match(s.approve('spec'), /Code is open/);
+  assert.strictEqual(s.code(), '');
+});
+
+test('a new AC written by hand, then a /forge:change: the ID moves to the change, and the change closes with the plan', () => {
+  const s = approvedSession();
+  s.w.edit('spec', AC, `${AC}\n${AC_NEW}`);
+  s.commit();
+  assert.match(s.approve('spec'), /Still locked: plan/);
+  s.change('D-014', 'Two filters both count.');
+  assert.match(s.ok('change', 'impact'), /then forgectl propose plan$|propose plan$/m);
+  s.w.edit('plan', ROW, `${ROW}\n${ROW_NEW}`);
+  s.w.edit('plan', COVERS, '- covers: AC-002.1, AC-002.2, AC-002.3\n');
+  s.commit();
+  s.ok('change', 'impact');
+  assert.match(s.approve('plan'), /Code is open/);
+  assert.strictEqual(s.code(), '');
+  assert.match(s.ok('change', 'status'), /^change D-014: closed/);
+});
+
 test('BK-095 at tier S: the gate spec holds the plan part and refuses a new AC with no row; with the row one approval opens code', () => {
   const s = session({ tier: 'S' });
   checkers(s);

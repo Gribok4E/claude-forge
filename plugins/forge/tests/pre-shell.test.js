@@ -536,7 +536,7 @@ test('roles: a role that writes no file gets no shell write; reading commands pa
     denied(hook('echo x > app.js', as(role)), `forge: role ${role} writes no file (echo x > app.js).`, role + ' redirect');
   }
   silent(hook('git diff HEAD~1 2>/dev/null | head', as('reviewer')), 'reviewer reads');
-  silent(hook('echo x > app.js', as('builder')), 'builder writes code');
+  denied(hook('echo x > app.js', as('builder')), WRITES + 'app.js. Code is locked.', 'a builder too while code is locked');
   silent(hook('echo x > "$OUT"'), 'main thread, a file that is not known');
 });
 
@@ -694,6 +694,24 @@ test('BK-001: while code is locked the main thread gets no shell write to a code
   denied(hook('cd src && git diff | git apply -R'), WRITES + 'files of the repo.', 'patch from stdin');
   denied(harness.runHook('pre-write', Object.assign(input('echo x > src/app.cs'), { tool_name: 'mcp__ide__execute_terminal_command' }), { env: world.env }), WRITES, 'mcp shell');
   denied(hook('git clean -fd; echo x > src/app.cs'), WRITES, 'a deny wins over an ask');
+});
+
+test('while code is locked a subagent gets no shell write to a code file either; documents and outside files pass', () => {
+  const sub = (type) => ({ agent_id: 'a-1', agent_type: type });
+  for (const type of ['general-purpose', 'forge:builder', 'helper']) {
+    for (const command of ['echo hi > src/app.cs', "sed -i '' s/App/Bad/ src/app.cs", 'cp /tmp/x src/app.cs']) {
+      denied(hook(command, sub(type)), WRITES + 'src/app.cs. Code is locked.', type + ': ' + command);
+    }
+    silent(hook('ls > /tmp/forge-x.txt', sub(type)), type);
+  }
+  silent(hook('echo x >> docs/feat/design.md', sub('general-purpose')), 'a document');
+  const open = harness.armedRepo({ branch: 'feature/feat' });
+  try {
+    open.approveAll();
+    silent(harness.runHook('pre-shell', input('echo x > src/app.cs', Object.assign({ cwd: open.top }, sub('general-purpose'))), { env: open.env }), 'approved');
+  } finally {
+    open.cleanup();
+  }
 });
 
 test('BK-001: documents, files outside the repo and reading commands pass while code is locked', () => {

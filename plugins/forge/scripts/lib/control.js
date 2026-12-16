@@ -49,23 +49,39 @@ function taskOf(c, id, milestone) {
  */
 function markNew(c, seq, ids) {
   if (!c.change) return;
-  const old = c.change.uncovered || {};
+  const old = Object.assign({}, c.added, c.change.uncovered);
+  delete c.added;
   delete c.change.uncovered;
   if (ids.length > 0) c.change.uncovered = Object.fromEntries(ids.map((id) => [id, old[id] || seq]));
 }
 
+/** The same for new IDs that were written with no /forge:change: the approval of their document names them. */
+function markAdded(c, seq, ids) {
+  const old = c.added || {};
+  delete c.added;
+  if (ids.length > 0) c.added = Object.fromEntries(ids.map((id) => [id, old[id] || seq]));
+}
+
+function laterThan(marks, seq) {
+  const left = Object.entries(marks || {}).filter(([, at]) => at > seq);
+  return left.length > 0 ? Object.fromEntries(left) : null;
+}
+
 /** The plan proposed at seq is approved: its lint checked every ID named before. A newer ID stays open. */
 function coverNew(c, seq) {
-  const left = Object.entries((c.change && c.change.uncovered) || {}).filter(([, at]) => at > seq);
-  if (!c.change || !c.change.uncovered) return;
-  delete c.change.uncovered;
-  if (left.length > 0) c.change.uncovered = Object.fromEntries(left);
+  for (const [holder, key] of [[c, 'added'], [c.change, 'uncovered']]) {
+    if (!holder || !holder[key]) continue;
+    const left = laterThan(holder[key], seq);
+    delete holder[key];
+    if (left) holder[key] = left;
+  }
 }
 
 function approve(c, e, d) {
   if (typeof d.gate !== 'string') return;
   const g = gateOf(c, d.gate);
   if (d.gate === 'plan') coverNew(c, g.proposed ? g.proposed.seq : e.seq);
+  else if (Array.isArray(d.uncovered)) markAdded(c, e.seq, d.uncovered.filter((id) => typeof id === 'string'));
   g.approved = {
     seq: e.seq, t: e.t, hashes: d.hashes || {}, tree: d.tree || null, forge: e.forge || null,
     lintSet: d.lintSet === undefined ? null : d.lintSet,

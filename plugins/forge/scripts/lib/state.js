@@ -60,13 +60,13 @@ function own(gate, current) {
   return 'none';
 }
 
-/** The new IDs of the open change that have no coverage row in the approved plan. Only gate plan holds them: see the fold of change.assessed. */
+/** The new IDs that have no coverage row in the approved plan, from the open change or written by hand. Only gate plan holds them: see the folds of change.assessed and gate.approved. */
 function uncoveredIds(control, gate) {
-  const change = gate === 'plan' && control ? control.change : null;
-  return change && change.uncovered ? Object.keys(change.uncovered) : [];
+  if (gate !== 'plan' || !control) return [];
+  return Object.keys(Object.assign({}, control.added, control.change && control.change.uncovered));
 }
 
-/** Own state of a document gate of a record: own(), or uncovered for an approved plan that does not hold every new ID of the open change. */
+/** Own state of a document gate of a record: own(), or uncovered for an approved plan that does not hold every new ID. */
 function ownOf(control, gate, current) {
   const value = own(control.gates[gate], current);
   return value === 'approved' && uncoveredIds(control, gate).length > 0 ? 'uncovered' : value;
@@ -150,13 +150,14 @@ function milestoneWalk(control, out) {
   return current;
 }
 
-/** The way back for new IDs without a coverage row in the approved plan.md. */
-function rowText(ids) {
-  return `write the coverage row and the task of ${ids.slice(0, 8).join(', ')}${ids.length > 8 ? ` (+${ids.length - 8} more)` : ''} in plan.md, commit it, run forgectl change impact, then forgectl propose plan`;
+/** The way back for new IDs without a coverage row in the approved plan.md. With no open change there is no impact run. */
+function rowText(ids, byHand) {
+  return `write the coverage row and the task of ${ids.slice(0, 8).join(', ')}${ids.length > 8 ? ` (+${ids.length - 8} more)` : ''} in plan.md, commit it, ${byHand ? '' : 'run forgectl change impact, '}then forgectl propose plan`;
 }
 
 function documentPhase(control, first, out) {
   const gate = control.gates[first.name];
+  const changeId = control.change && control.change.id;
   const untouched = !gate || (!gate.approved && !gate.proposed && gate.proposals === 0);
   out.phase = first.isFirst && first.own === 'none' && untouched && !control.playback ? 'discover' : PHASE_OF[first.name];
   if (first.own === 'proposed') {
@@ -164,14 +165,14 @@ function documentPhase(control, first, out) {
     out.next = { who: 'user', cmd: approveLine(gate, first.name) };
   } else if (first.own === 'stale') {
     out.reopened = first.name;
-    out.next = control.change && control.change.id
+    out.next = changeId
       ? { who: 'claude', cmd: `forgectl change impact, then forgectl propose ${first.name} (change ${control.change.id} is open)` }
-      : out.lock.upgrade
+      : out.lock.upgrade || uncoveredIds(control, first.name).length > 0
         ? { who: 'claude', cmd: `forgectl propose ${first.name}, then the user types the line that it prints` }
         : { who: 'user', cmd: '/forge:change <what changed>, or undo the edit' };
   } else if (first.own === 'uncovered') {
     out.reopened = first.name;
-    out.next = { who: 'claude', cmd: rowText(uncoveredIds(control, first.name)) + ` (change ${control.change.id} is open)` };
+    out.next = { who: 'claude', cmd: rowText(uncoveredIds(control, first.name), !changeId) + (changeId ? ` (change ${changeId} is open)` : '') };
   } else if (first.own === 'redo') {
     out.next = { who: 'claude', cmd: 'forgectl propose ' + first.name };
   } else {

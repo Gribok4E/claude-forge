@@ -161,9 +161,12 @@ function guardRules(h, command, rules, state, load) {
   return verdict('ask', gate.messages['S-ASK'](values));
 }
 
-/** Deny a shell write of the main thread to a code file while code is locked. The gate of the write tools judges each file (D11: a speed bump, not a wall). */
+/**
+ * Deny a shell write to a code file while code is locked, in the main thread and in a subagent.
+ * <remarks>The gate of the write tools judges each file (D11: a speed bump, not a wall). A subagent is judged like the main thread: only the lock counts here, not its role.</remarks>
+ */
 function lockedWrite(h, command, load) {
-  if (h.actor.isSubagent || !MAY_WRITE.test(command)) return null;
+  if (!MAY_WRITE.test(command)) return null;
   const cwd = h.input.cwd || process.cwd();
   const writes = require('../lib/shellwrites').targets(command, { cwd, powershell: h.input.tool_name === 'PowerShell' });
   if (writes.length === 0) return null;
@@ -175,7 +178,7 @@ function lockedWrite(h, command, load) {
     return states.get(found.repo.top);
   };
   for (const item of writes) {
-    const req = { tool: 'Bash', targets: [item.path], cwd, agentType: h.actor.agentType, isSubagent: false };
+    const req = { tool: 'Bash', targets: [item.path], cwd, agentType: h.actor.isSubagent ? null : h.actor.agentType, isSubagent: false };
     const result = gate.decide(req, Object.assign({}, deps, { loadState }));
     const state = states.get(result.top);
     const frozen = result.code === 'G-FROZEN' && Boolean(state) && !state.lock.open;

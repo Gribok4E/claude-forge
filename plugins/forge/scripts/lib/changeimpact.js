@@ -337,6 +337,16 @@ function compute(ctx) {
 }
 
 /**
+ * The new IDs of a document edited with no /forge:change that have no coverage row in the approved plan.md, for the approval of its gate.
+ * @remarks null when the question does not apply: an open change answers it with its impact run, and before the first plan approval the plan lint does.
+ */
+function addedByHand(ctx, gate) {
+  const control = needFeature(ctx).control;
+  if (control.change || gate === 'plan' || !docGates(ctx).includes(gate) || !docGates(ctx).includes('plan')) return null;
+  return compute(ctx).unplanned;
+}
+
+/**
  * The evidence that the impact makes out of date: { tasks, milestones, final }.
  * @remarks The final evidence is also out of date when the change adds a proven ID or a task, or edits the contract part of plan.md:
  * the final run did not test them.
@@ -513,4 +523,4 @@ function revert(ctx, name) {
 
 // #endregion
 
-module.exports = { VERSION, file, current, isOpen, isFresh, approvedGates, docHashes, changedDocs, gateStates, compute, assess, open, status, revert };
+module.exports = { VERSION, file, current, isOpen, isFresh, approvedGates, docHashes, changedDocs, gateStates, compute, addedByHand, assess, open, status, revert };

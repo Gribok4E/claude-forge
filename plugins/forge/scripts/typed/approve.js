@@ -269,6 +269,8 @@ async function approveGate(ctx, gate, info, id) {
     lintSet: lintNames(mod, ctx),
     prompt: (info.ticket && info.ticket.prompt_id) || null,
   }, can.extras), shown);
+  const added = require('../lib/changeimpact').addedByHand(ctx, gate.name);
+  if (added !== null) data.uncovered = added;
   const featureName = ctx.feature.name;
   const result = store.append(ctx, 'gate.approved', data);
 

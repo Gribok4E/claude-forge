@@ -217,11 +217,11 @@ What you notice:
 
 - The id in `/forge:approve <gate> <id>` is required. Without it forge refuses and prints the full line. Only `/forge:approve adopt` works without an id.
 - A decision that lets a check pass counts only after you record it. Forge prints `/forge:approve D-nnn <id>`. Type that line, then Claude runs the command again. This covers `task red` and `task hold` with `--unchanged`, `task retry`, `task reopen-test --decision`, `review-check` with `--accepted`, `--deferred` and `--more`, `targets confirm --accept`, `risk D-nnn`, a destructive data change and `size-accepted`. The gate `finish` lists every ID that passed with `--unchanged`.
-- While code is locked, the shell of the main session may not write a code file with `>`, `>>`, a heredoc, `tee`, `sed -i`, `cp`, `mv` or `git apply`. Documents of the feature and files outside the repo stay allowed: send a log there. `git commit -n` is refused like `--no-verify`.
+- While code is locked, the shell may not write a code file, in the main session and in a subagent, with `>`, `>>`, a heredoc, `tee`, `sed -i`, `cp`, `mv` or `git apply`. Documents of the feature and files outside the repo stay allowed: send a log there. `git commit -n` is refused like `--no-verify`.
 - Forge remembers the git folder of an armed feature. After you move, rename or copy the repository, code is locked until you adopt the feature again: `forgectl propose adopt <feature>`, then `/forge:approve adopt`. Git worktrees keep working. When another repository sits in the folder now, type `/forge:pause`.
 - One repository under two paths with one personal folder (for example a dev container that mounts `~/.claude`) counts as moved. Use another `FORGE_HOME` in the container.
 - An adoption does not take over the approvals of a milestone or of `finish` without fresh final evidence on this machine.
-- A change that adds an AC, AB, S or FL with no coverage row in the approved plan also needs a new approval of the gate `plan`. `forgectl change impact` names the missing rows. A change that adds no ID gets no extra gate.
+- A change that adds an AC, AB, S or FL with no coverage row in the approved plan also needs a new approval of the gate `plan`. `forgectl change impact` names the missing rows. The same holds for an ID that was written by hand, with no `/forge:change`: after the approval of its document, `forgectl next` names it. A change that adds no ID gets no extra gate.
 - A finding that is reported again after its fix is opened again under the same ID.
 - `forgectl clean --keep prune,<ids>` keeps the worktree records and branches that the sandbox blocks. The finish report lists them and the commands that remove them later.
 - `/forge:lessons accept <n>` refuses a candidate that you did not see in `/forge:lessons`.
@@ -235,7 +235,7 @@ Changes of the code:
 - `scripts/lib/pins.js` (new), `hook-entry`, `registry`, `armed`, `ctx`, `store`, `scripts/typed/pause.js`: the pin of the git folder, in the protected part of the personal folder.
 - `scripts/lib/shellwrites.js` (new), `scripts/hooks/pre-shell.js`, `scripts/hooks/pre-write.js`, `scripts/lib/shellguard.js`, `rules/danger.json`: the shell write check and the rule `git-commit-n`. A relative path to a folder of forge is read from the folder of the shell. The quoted text of `forgectl note` may name such a folder.
 - `scripts/lib/specdoc.js`, `state`, `check`, `gate`, `card`: the new hash of a domain rule and the texts of the update.
-- `scripts/lib/changeimpact.js`, `control`, `events`, `scripts/commands/change.js`, `propose.js`: new IDs without a coverage row hold the gate `plan`. `scripts/lib/tracelib.js`: the carrier rule T21.
+- `scripts/lib/changeimpact.js`, `control`, `events`, `scripts/commands/change.js`, `propose.js`, `scripts/typed/approve.js`, `check`: new IDs without a coverage row hold the gate `plan`. `scripts/lib/tracelib.js`: the carrier rule T21.
 - `scripts/lib/adopt.js`, `scripts/gates/adopt.js`, `spec.js`, `ui-kit.js`, `ui-flows.js`, `finish.js`: the new refusals.
 - `scripts/lib/findings.js`, `reviewpack`, `ui-packet`, `cleaner`, `finalreport`, `lesson-write`, `lessons-typed`: reopened findings, the recorded reviewer, kept items, the list of shown lessons.
 - `scripts/lib/treeid.js`: an edit of the same size in the second of the last `git add` was not seen, so old evidence could count as fresh. `scripts/lib/baseline-worker.js`: the event is written before the job ends.

@@ -236,7 +236,9 @@ test('an edit of the same size in the second of the last git add changes the id,
   const added = repo.raw('write-tree').trim();
   repo.write('cfg.json', '{"a":2}\n');
   wait(1100);
-  assert.notStrictEqual(id(repo), added);
+  assert.notStrictEqual(id(repo, []), added, 'the edit must change the id');
+  repo.write('cfg.json', '{"a":1}\n');
+  assert.strictEqual(id(repo, []), added, 'the same files as in the index: the comparison is fair');
 });
 
 test('an edit under assume-unchanged or skip-worktree changes the id; the real index keeps its bits', () => {
