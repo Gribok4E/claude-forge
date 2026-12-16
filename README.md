@@ -214,12 +214,18 @@ What you notice:
 - Tier S needs a baseline run before the spec gate. In a repository with no tests forge asks you first.
 - Tier S: the decisions log does not count in the budget of 120 lines.
 - The sandbox block has no entry for `.git/worktrees` any more. `forgectl clean` prints the git commands for your terminal when the sandbox blocks it.
+- A task card of an approved plan can be withdrawn: `### T-004 (withdrawn)` with the line `- merged-into: T-003`. A deleted card is refused at the milestone, not only at the end.
+- `propose` refuses a document that is already approved with the same text. Before, it printed a line that `/forge:approve` refused.
+- `forgectl clean --keep` also keeps a branch that forge could remove.
+- `forgectl lint design`, `quality` and `plan` run the checks of these gates without a proposal.
 
 Changes of the code:
 
 - `scripts/`, approval: the approval hashes the documents themselves. Adopt builds the approvals again from `verify.md`.
 - `scripts/`, hooks: the shell guard refuses more ways around the gate and fewer harmless commands. The end of a spec-checker run stores its rows, and an open blocker row stops the spec gate.
 - `scripts/`, task loop: an ID that moved to another card, a test shared by two cards and a card with tests only can be finished. After a baseline with no tests only the first task needs no red run.
+- `scripts/`, task loop: a failing test counts for the card of the first ID in its name. The test author does not start when it could store nothing. A new test file of the card may exist before `task start`.
+- `scripts/`, baseline: "no tests" is asked once per base commit.
 - `scripts/`, verify: files outside the task cards are red at every level. The files that forge writes itself are accepted only when they equal the approved rules.
 - `scripts/`, review and finish: stricter rules for rejected and refuted findings. The finish report says if the attacker ran again after the last code change.
 

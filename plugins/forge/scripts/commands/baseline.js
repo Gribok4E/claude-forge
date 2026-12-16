@@ -130,7 +130,7 @@ function recordLines(ctx, record) {
   if ((record.mutates || []).length > 0) lines.push(`changed tracked files: ${shortList(record.mutates)}`);
   const cannot = (record.cannotRun || []).length > 0 ? ` (cannot run here: ${record.cannotRun.join(', ')})`
     : record.level === 'partial' ? ' (the baseline key runs a smaller command)'
-      : record.level === 'none' ? ' (the user chose "no tests")' : '';
+      : record.level === 'none' ? ' (the user confirmed: no tests at the base commit)' : '';
   lines.push(`level: ${record.level}${cannot}`);
   if (record.warnings > 0) lines.push(`warnings: ${record.warnings} (see log)`);
   if (record.status !== 'ok') lines.push(...redLines(ctx, record));
@@ -259,6 +259,12 @@ function verifyPlan(ctx) {
   return { verify: parsed.verify, block: plandoc.verifyBlock(text) };
 }
 
+/** True when the user already confirmed "no tests" for this base commit: a changed verify block does not need the question again. */
+function confirmedNone(ctx, baseSha) {
+  const record = baseline.read(ctx);
+  return Boolean(record) && record.status === 'ok' && record.level === 'none' && record.baseSha === baseSha;
+}
+
 function planOf(ctx, guard, opts) {
   const control = ctx.feature.control;
   const { verify, block } = verifyPlan(ctx);
@@ -266,7 +272,7 @@ function planOf(ctx, guard, opts) {
   const commands = own ? verify.baseline : verify.milestone;
   return {
     baseSha: opts.baseSha, intakeSha: control.base.sha, baseBranch: control.base.ref || null, commands, taskCommands: verify.task ? [verify.task] : [],
-    none: opts.none, frozen: isFrozen(ctx), cwd: verify.cwd || null, env: verify.env, runEnv: guard.runEnv || {},
+    none: opts.none, noneKnown: confirmedNone(ctx, opts.baseSha), frozen: isFrozen(ctx), cwd: verify.cwd || null, env: verify.env, runEnv: guard.runEnv || {},
     results: verify.results, localSetup: verify['local-setup'], timeoutSec: verify.timeout ? Number(verify.timeout) : null,
     verifyHash: baseline.verifyHash(block), partial: own && commands.join('\n') !== verify.milestone.join('\n'), cannotRun: [],
   };

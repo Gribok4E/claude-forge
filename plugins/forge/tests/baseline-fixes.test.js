@@ -164,12 +164,29 @@ test('BK-090: baseline run --none records level none for a repo with no tests', 
   assert.strictEqual((await exitOf(ctx, ['run', '--none', '--wait', '120'])).code, 0);
   const record = baselineLib.read(ctx);
   assert.deepStrictEqual([record.status, record.level, record.reason], ['ok', 'none', null]);
-  assert.ok(lines.includes('level: none (the user chose "no tests")'), lines.join('\n'));
+  assert.ok(lines.includes('level: none (the user confirmed: no tests at the base commit)'), lines.join('\n'));
   const some = worker.recordOf(Object.assign({}, PLAN, { none: true }), parts([result([['A', 'B', 'passed']]), result([['A', 'B', 'passed']])], [0, 0]));
   assert.deepStrictEqual([some.status, some.level], ['red', 'none'], '--none with tests is red');
   assert.match(some.reason, /level none is only for a repo with no tests/);
   assert.strictEqual(baselineLib.judge({ runs: [result([]), result([])], exits: [127, 127] }).reason, 'the command was not found (exit 127) and no tests ran');
   assert.strictEqual((await exitOf(ctx, ['run', '--none', '--none'])).code, 2);
+});
+
+test('baseline run: "no tests" that the user confirmed for a base commit holds for a changed verify block, not for a wrong command or a repo with tests', async () => {
+  const block = 'task: node -e 0\nmilestone: node -e 0\nfinal: node -e 0\nresults: TestResults/**/*.trx trx';
+  const { ctx } = setup({ block });
+  assert.strictEqual((await exitOf(ctx, ['run', '--none', '--wait', '120'])).code, 0);
+  const plan = path.join(ctx.feature.docsAbs, 'plan.md');
+  fs.writeFileSync(plan, fs.readFileSync(plan, 'utf8').replace('milestone: node -e 0', 'milestone: node -e 1'));
+  assert.strictEqual((await exitOf(ctx, ['run', '--wait', '120'])).code, 0, 'the question is not asked again');
+  assert.deepStrictEqual([baselineLib.read(ctx).status, baselineLib.read(ctx).level], ['ok', 'none']);
+  const known = Object.assign({}, PLAN, { noneKnown: true });
+  const wrong = worker.recordOf(known, parts([result([]), result([])], [127, 127]));
+  assert.deepStrictEqual([wrong.status, wrong.reason], ['red', 'the command was not found (exit 127) and no tests ran']);
+  const some = worker.recordOf(known, parts([result([['A', 'B', 'passed']]), result([['A', 'B', 'passed']])], [0, 0]));
+  assert.deepStrictEqual([some.status, some.level === 'none'], ['ok', false], 'tests that exist are counted');
+  fs.writeFileSync(baselineLib.file(ctx), JSON.stringify(Object.assign(baselineLib.read(ctx), { baseSha: 'f'.repeat(40) })));
+  assert.strictEqual((await exitOf(ctx, ['run', '--wait', '120'])).code, 1, 'another base commit: ask again');
 });
 
 test('BK-105: a job whose pid was reused, or that is far too old, counts as dead', async () => {

@@ -509,6 +509,12 @@ function namesFinding(ctx, decision, id) {
   return text !== null && new RegExp('\\b' + id + '\\b').test(text);
 }
 
+/** The commit id for "HEAD"; any other text comes back as it is. */
+function commitOf(ctx, text) {
+  if (text !== 'HEAD') return text;
+  return gitlib.headSha(ctx.repo.top) || text;
+}
+
 function onBranch(ctx, sha) {
   if (typeof sha !== 'string' || !/^[0-9a-f]{4,40}$/i.test(sha)) return false;
   try {
@@ -563,7 +569,7 @@ function closeFault(ctx, finding, c) {
   }
   if (c.end === 'duplicate') return duplicateFault(ctx, finding, c);
   if (c.end !== 'fixed') return null;
-  const commitFault = fixCommitFault(ctx, finding, c.commit);
+  const commitFault = fixCommitFault(ctx, finding, commitOf(ctx, c.commit));
   if (commitFault) return commitFault;
   const hasTest = typeof c.test === 'string' && c.test.trim() !== '';
   const hasNoTest = typeof c.noTest === 'string' && c.noTest.trim() !== '';
@@ -583,7 +589,7 @@ function close(ctx, id, options) {
   const fault = closeFault(ctx, finding, c);
   if (fault) throw fail('ECLOSE', fault);
   ctx.append('finding.closed', clean({
-    id, end: c.end, commit: c.commit, test: c.test, noTest: cut(c.noTest, CUT.note), reason: cut(c.reason, CUT.note),
+    id, end: c.end, commit: commitOf(ctx, c.commit), test: c.test, noTest: cut(c.noTest, CUT.note), reason: cut(c.reason, CUT.note),
     decision: c.decision, duplicateOf: c.duplicateOf, missedBy: c.missedBy, cause: c.cause,
   }));
 }

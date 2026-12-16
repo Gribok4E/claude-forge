@@ -73,6 +73,15 @@ function testGlobs(cards) {
   return [...out];
 }
 
+/** A limit line that names the test files of the cards which a task froze: the gate refuses a write there. */
+function frozenLines(ctx, cards) {
+  const globs = cards.flatMap(taskloop.testGlobsOf);
+  const files = Object.values(taskloop.state(ctx).frozen).map((item) => item.path).filter((file) => taskloop.globMatch(file, globs)).sort();
+  if (files.length === 0) return [];
+  const more = files.length > 5 ? ` and ${files.length - 5} more` : '';
+  return [`Frozen by a task, closed for you: ${files.slice(0, 5).join(', ')}${more}. Put new tests into another test file of the cards.`];
+}
+
 /** The brief of forge:test-author: the criteria of the milestone args.part, the rule rows, the contracts. At most 120 lines. */
 function build(ctx, args) {
   const part = partOf(args && args.part);
@@ -86,6 +95,8 @@ function build(ctx, args) {
   const ids = all.filter((id) => inPart(part, id, contract.coverage[id]));
   const scope = part.level !== null ? `level ${part.level}` : part.requirements.map((n) => `R-${n}`).join(', ');
   if (ids.length === 0) throw refusal(1, `${name} has no coverage row for ${scope} in the approved plan.`);
+  const problem = taskloop.authorProblem(ctx, Number(name.slice(1)));
+  if (problem) throw refusal(1, problem);
   const texts = shared.idTexts(ctx, ids);
   const auto = ids.filter((id) => !MANUAL.includes(contract.coverage[id].level));
   const idLines = auto.map((id) => `- ${id} (${contract.coverage[id].level}): ${texts[id] || 'no text found in spec.md. List it under NOT COVERED.'}`)
@@ -115,6 +126,7 @@ function build(ctx, args) {
         `Write only test files of the task cards of ${name}: ${cards.length > 0 ? cards.map((card) => card.id).join(', ') : 'no card yet'}.`,
         'Change no code file. Write no product code and no document.',
         'A test file that exists: add your tests to it. Do not change or remove a test that is there.',
+        ...frozenLines(ctx, cards),
         `Do not write under ${ctx.feature.docsRel}/. Do not commit.`,
       ],
       output: shared.outputBlock(ctx, 'test-author'),

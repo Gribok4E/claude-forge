@@ -356,15 +356,21 @@ function taskReason(check) {
   return `the task line wrote no result file for the results key (exit ${check.exit}). Add a test reporter to the task line, for example dotnet test --logger trx --results-directory TestResults`;
 }
 
-/** The baseline record of a finished run (not stored yet). plan.none: the user chose "no tests"; zero tests is then level none. */
+const ZERO_TESTS = /^(?:no tests ran|the command crashed \(exit \d+\) and no tests ran)$/;
+
+/**
+ * The baseline record of a finished run (not stored yet). plan.none: the user chose "no tests"; zero tests is then level none.
+ * @remarks plan.noneKnown: the user said so before for the same base commit. A run with tests, or with a command that is wrong, is then judged as usual.
+ */
 function recordOf(plan, parts) {
   const verdict = baseline.judge({ runs: parts.runs, files: parts.files, exits: parts.exits, mutates: parts.mutates, cannotRun: plan.cannotRun });
   let reason = verdict.reason === 'command failed without a test result' && parts.timedOut
     ? `command timed out after ${Number(plan.timeoutSec) || DEFAULT_TIMEOUT_S} seconds`
     : verdict.reason;
-  if (plan.none) reason = noneReason(verdict);
-  if (!reason) reason = taskReason(parts.taskCheck);
-  const level = plan.none ? 'none' : plan.partial ? 'partial' : verdict.level;
+  const none = plan.none || Boolean(plan.noneKnown && verdict.total === 0 && (!reason || ZERO_TESTS.test(reason)));
+  if (none) reason = noneReason(verdict);
+  if (!reason && !none) reason = taskReason(parts.taskCheck);
+  const level = none ? 'none' : plan.partial ? 'partial' : verdict.level;
   return {
     kind: 'run', status: reason ? 'red' : 'ok', baseSha: plan.baseSha, intakeSha: plan.intakeSha || plan.baseSha, baseBranch: plan.baseBranch || null,
     commands: plan.commands, verifyHash: plan.verifyHash,

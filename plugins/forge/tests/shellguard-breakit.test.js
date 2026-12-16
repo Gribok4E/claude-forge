@@ -120,6 +120,15 @@ test('BK-115: git push as text after node or in a .sh name is not a push', () =>
   }
 });
 
+test('a script text that names TypeError or typeof after a backtick is not the approval file; a lookup of it still is', () => {
+  for (const command of ['node -e "const t=[\'\\`TypeError: expects a string\\`\',\'\\`typeof x\\`\'];console.log(t)"', 'node -e "console.log(`TypeScript 5`)"']) {
+    assert.strictEqual(id(command), null, command);
+  }
+  for (const command of ['node $(ls scripts/typ*) approve', 'node `find . -name typ\\*` approve', 'node -e "`TypeError`" $(echo scripts/typed) approve']) {
+    assert.strictEqual(id(command), 'typed-dynamic:deny', command);
+  }
+});
+
 test('BK-116: a project file scripts/typed.js is not the plugin file', () => {
   for (const command of [`node scripts/${TYPED}`, `cat src/scripts/${TYPED}`]) assert.strictEqual(id(command), null, command);
   for (const command of [`node ${ROOT}/scripts/${TYPED} approve`, `node "$CLAUDE_PLUGIN_ROOT/scripts/${TYPED}" pause`, `node ~/.claude/plugins/cache/forge/forge/1.0.0/scripts/${TYPED} pause`,

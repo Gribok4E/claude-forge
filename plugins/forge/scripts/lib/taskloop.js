@@ -30,6 +30,7 @@ const MAX_EVENT_NAMES = 20;
 const MAX_RED_NAMES = 500;
 const NAME_CHARS = 120;
 const MAX_DEPS = 50;
+const MAX_ROWS = 200;
 const IMPORT_SPEC = /\brequire\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)|\bfrom\s+['"](\.{1,2}\/[^'"]+)['"]|\bimport\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g;
 const IMPORT_EXT = ['', '.js', '.ts', '.mjs', '.cjs', '.jsx', '.tsx', '.mts', '.cts', '/index.js', '/index.ts'];
 const STEP = 'task';
@@ -636,14 +637,47 @@ function failedOutside(result) {
   return result.set.result.tests.filter((test) => test.outcome === 'failed' && names.has(baselineLib.testName(test))).map(verdict.displayName).sort();
 }
 
-function testIds(name, pattern) {
-  const found = new Set();
-  for (const m of String(name).matchAll(pattern)) {
-    const id = verdict.normalizeId(m[0]);
-    found.add(id);
-    found.add(id.replace(/\.\d+$/, ''));
+function holds(item, id) {
+  return item.ids.has(id) || item.ids.has(id.replace(/\.\d+$/, ''));
+}
+
+/**
+ * The IDs a test proves: the first ID of its name that a card holds, and the IDs right behind it ("AC-001.1, AC-001.3 ...").
+ * @remarks An ID later in the sentence is only told about: "AC-001.3 a text that breaks BR-001" is a test of AC-001.3.
+ */
+function leadingIds(name, pattern, known) {
+  const text = String(name);
+  const found = [...text.matchAll(pattern)].map((m) => ({ id: verdict.normalizeId(m[0]), from: m.index, to: m.index + m[0].length }));
+  const first = found.findIndex((item) => known(item.id));
+  if (first === -1) return [];
+  let last = first;
+  while (last + 1 < found.length && /^[\s,;&+/()_-]*(?:and[\s_]+)?$/i.test(text.slice(found[last].to, found[last + 1].from))) last += 1;
+  return found.slice(first, last + 1).map((item) => item.id);
+}
+
+/** The rule rows that the free "tests" line of a card names: "BR-002.1 to BR-002.4", "BR-002.1..4", "BR-002.6". */
+function rowsOf(tests) {
+  const out = new Set();
+  for (const m of String(tests || '').matchAll(/(BR-\d{3})\.(\d+)(?:\s*(?:\.\.|to|-|–)\s*(?:\1\.)?(\d+)(?![\d-]))?/g)) {
+    const to = m[3] === undefined ? Number(m[2]) : Math.min(Number(m[3]), Number(m[2]) + MAX_ROWS);
+    for (let n = Number(m[2]); n <= to; n += 1) out.add(`${m[1]}.${n}`);
   }
-  return found;
+  return out;
+}
+
+/**
+ * True when a failing test of this ID stops the task. own and later: the cards that are started or done, and the cards that wait.
+ * @remarks Two cards may name the same rule. Its row belongs to the waiting card when only the "tests" line there names the row,
+ * or when every other card with the rule names rows of it and not this one.
+ */
+function isOwnRow(id, own, later) {
+  const mine = own.filter((item) => holds(item, id));
+  if (mine.length === 0) return false;
+  if (!/^BR-\d{3}\.\d+$/.test(id) || !later.some((item) => holds(item, id))) return true;
+  if (mine.some((item) => item.rows.has(id))) return true;
+  if (later.some((item) => holds(item, id) && item.rows.has(id))) return false;
+  const rule = id.replace(/\.\d+$/, '.');
+  return !mine.every((item) => [...item.rows].some((row) => row.startsWith(rule)));
 }
 
 /**
@@ -653,21 +687,22 @@ function testIds(name, pattern) {
  */
 function laterHeldFailures(ctx, card, st, result, coverage) {
   if (!card.milestone || isSmall(ctx)) return [];
-  const own = new Set();
-  const later = new Set();
+  const own = [];
+  const later = [];
   for (const other of cards(ctx)) {
     if (other.milestone !== card.milestone) continue;
     const t = st.tasks[other.id];
     const waiting = other.id !== card.id && (!t || t.state === 'todo');
-    for (const id of automatedIds(other, coverage).concat(other.rules || [])) (waiting ? later : own).add(id);
+    (waiting ? later : own).push({ ids: new Set(automatedIds(other, coverage).concat(other.rules || [])), rows: rowsOf(other.tests) });
   }
-  if (later.size === 0) return [];
+  if (later.length === 0) return [];
+  const known = (id) => own.concat(later).some((item) => holds(item, id));
   const pattern = verdict.idPattern(ctx.pluginRoot);
   const names = new Set(baselineLib.outside(result.set.result, result.base).failed);
   return result.set.result.tests.filter((test) => {
     if (test.outcome !== 'failed' || !names.has(baselineLib.testName(test))) return false;
-    const ids = [...testIds(test.name, pattern)];
-    return ids.some((id) => later.has(id)) && !ids.some((id) => own.has(id));
+    const ids = leadingIds(test.name, pattern, known);
+    return ids.some((id) => later.some((item) => holds(item, id))) && !ids.some((id) => isOwnRow(id, own, later));
   }).map(baselineLib.testName);
 }
 
@@ -924,6 +959,12 @@ function finishCommand(id, t) {
   return `forgectl task ${t.state === 'started' && !t.enabling ? 'red' : 'green'} ${id}`;
 }
 
+/** The untracked test files inside the "files" of a card, which no task froze: the first test of the task, written before its start. */
+function newTestsOf(ctx, card, st) {
+  return git.statusPorcelain(ctx.repo.top).filter((entry) => entry.x === '?').map((entry) => entry.path)
+    .filter((file) => isCode(file, docsOf(ctx)) && looksLikeTest(card, file) && globMatch(file, card.files || []) && !st.frozen[lower(file)]);
+}
+
 /** forgectl task start <T>: { ok, lines }. Throws EREFUSED, ENOTASK, ENOPLAN. */
 function start(ctx, id) {
   needFeature(ctx);
@@ -947,7 +988,8 @@ function start(ctx, id) {
   tierProblem(ctx);
   milestoneLock(ctx, card);
   const added = ignoreResults(ctx);
-  const dirty = dirtyCode(ctx.repo.top, docsOf(ctx));
+  const early = newTestsOf(ctx, card, st);
+  const dirty = dirtyCode(ctx.repo.top, docsOf(ctx)).filter((file) => !early.includes(file));
   if (dirty.length > 0) throw refuse(`uncommitted changes outside the task: ${listed(dirty, 5)}. Commit them first.`);
   const contract = approvedContract(ctx);
   const base = baselineLib.read(ctx);
@@ -968,6 +1010,7 @@ function start(ctx, id) {
   const copied = held.filter((file) => !kept.includes(file));
   if (copied.length > 0) lines.push(`held tests copied and frozen: ${listed(copied, 5)}`);
   if (kept.length > 0) lines.push(`reopened tests kept as they are and frozen: ${listed(kept, 5)}`);
+  if (early.length > 0) lines.push(`new test files taken into the task: ${listed(early, 5)}`);
   lines.push(...ignoredLine(added));
   lines.push(...lessonLines(ctx, card));
   const proven = own && !enabling ? automatedIds(card, contract.coverage).filter((item) => own.proven.includes(item)) : [];
@@ -1168,16 +1211,19 @@ function notPassing(result, names) {
   return names.filter((name) => !passed.has(name) && ![...passed].some((full) => full.startsWith(name.replace(/\.\.\.$/, '')) && name.endsWith('...')));
 }
 
-function failedRun(ctx, id, t, result, tree, reasons) {
+function failedRun(ctx, id, t, result, tree, judged, later) {
+  const reasons = judged.reasons;
   const attempt = t.fails + 1;
-  const names = verdict.failedNames(result.set);
+  const blocking = new Set(judged.newFailed);
+  const names = result.set.result.tests.filter((test) => test.outcome === 'failed' && blocking.has(baselineLib.testName(test))).map(verdict.displayName).sort();
   closeRun(result, 'red', reasons);
   ctx.append('task.green', {
     task: id, verdict: 'fail', ok: false, tree, run: result.run.run, redRun: t.redRun, attempt, flaky: [], protectedChanged: [],
     reason: reasons.includes('zero tests ran') ? 'zero-tests' : cut(reasons.join('; '), 200), text: cut(reasons.join('; '), 200),
   });
-  const count = result.set.failed > 0 ? `${result.set.failed} failed. ${names.slice(0, 5).map((name) => cut(name, NAME_CHARS)).join('; ')}` : reasons.join('; ');
+  const count = names.length > 0 ? `${names.length} failed. ${names.slice(0, 5).map((name) => cut(name, NAME_CHARS)).join('; ')}` : reasons.join('; ');
   let text = `${id} green failed: ${count}`;
+  if (later.length > 0) text += ` (${later.length} tests of later cards also fail: they do not count)`;
   if (attempt === 2) text += ' Second failed run: read the debug guide: forgectl guide debug';
   if (attempt >= MAX_FAILS) text += ' ' + stopText(id);
   return refuse(`${text} log: ${result.log}`);
@@ -1256,7 +1302,7 @@ async function green(ctx, id) {
   }
   const later = laterHeldFailures(ctx, card, st, result, contract.coverage);
   const judged = verdict.judge(result.set, result.r.exit, withExpected(result.base, later));
-  if (judged.status !== 'green') throw failedRun(ctx, id, t, result, tree, judged.reasons);
+  if (judged.status !== 'green') throw failedRun(ctx, id, t, result, tree, judged, later);
   const laterNames = new Set(later);
   const laterShown = new Set(result.set.result.tests.filter((test) => laterNames.has(baselineLib.testName(test))).map(verdict.displayName));
   const stillRed = notPassing(result, redNames(ctx, t)).filter((name) => !laterShown.has(name));
@@ -1338,7 +1384,26 @@ function brokenTests(result, coverage, n, pluginRoot) {
       const ids = Array.from(String(test.name).matchAll(pattern), (m) => verdict.normalizeId(m[0]));
       return ids.length === 0 || ids.every(earlier);
     })
-    .map(verdict.displayName).sort();
+    .sort((a, b) => (verdict.displayName(a) < verdict.displayName(b) ? -1 : 1));
+}
+
+/** True when the test author wrote this test: a changed file holds its name and no file of the commit does. */
+function isNewTest(top, head, files, test) {
+  const name = String(test.name || '').trim();
+  if (name === '' || name.includes('\n')) return false;
+  const written = files.some((file) => (textOrNull(path.join(top, ...file.split('/'))) || '').includes(name));
+  return written && git.git(top, ['grep', '-q', '-F', '-e', name, head]).code === 1;
+}
+
+/** The refusal for failing tests that are no held tests of milestone n: old tests that broke, and new tests that no card of it owns. */
+function brokenText(broken, isNew, name) {
+  const show = (tests) => listed(tests.map((test) => cut(verdict.displayName(test), NAME_CHARS)), 5);
+  const old = broken.filter((test) => !isNew(test));
+  const fresh = broken.filter(isNew);
+  const out = [];
+  if (old.length > 0) out.push(`tests that passed before fail now: ${show(old)}`);
+  if (fresh.length > 0) out.push(`new tests that fail and carry no ID of ${name}: ${show(fresh)}. Put the ID of ${name} that the test proves first in its name, or remove the test: no task of ${name} would make it pass`);
+  return out.join('. ');
 }
 
 /** The document hash of a file at a commit, or null when the commit does not hold it. */
@@ -1425,7 +1490,7 @@ async function hold(ctx, milestone, fromDir, options) {
   const broken = brokenTests(result, contract.coverage, n, ctx.pluginRoot);
   if (broken.length > 0) {
     closeRun(result, 'red', [`${broken.length} older tests fail`]);
-    throw refuse(`tests that passed before fail now: ${listed(broken.map((item) => cut(item, NAME_CHARS)), 5)}`);
+    throw refuse(brokenText(broken, (test) => isNewTest(repo.top, head, all, test), name));
   }
   const neverRed = neverRedOf(result, wanted);
   const files = owners.map(({ file, card }) => {
@@ -1528,7 +1593,7 @@ function reopenTest(ctx, file, options) {
   lines.push(back
     ? `${item.task} is back at "started". Change the test, then: forgectl task red ${item.task} (the IDs that were red before need no new failing test)`
     : openIn(st, checkoutId(ctx.repo)) ? `Change the test inside a task: its next red run freezes the file again.`
-      : 'No task is open: change the test and commit it, then start its task. The start freezes the new version.');
+      : 'No task is open. Do not start a task yet: the start freezes the file as it is. First change the test and commit it, then start its task.');
   return { ok: true, lines };
 }
 
@@ -1657,6 +1722,23 @@ function topOf(ctx, absPath) {
   return repo ? repo.top : ctx.repo.top;
 }
 
+/**
+ * Why a test author of milestone n could store nothing, or null: plan.md has uncommitted edits (the author works from HEAD),
+ * or every test file of the cards is frozen by an earlier task.
+ */
+function authorProblem(ctx, n) {
+  const rel = `${ctx.feature.docsRel}/plan.md`;
+  if (git.statusPorcelain(ctx.repo.top).some((entry) => entry.path === rel)) {
+    return `${rel} has uncommitted edits. The test author works from the last commit and would not see the cards. Commit plan.md first.`;
+  }
+  const st = state(ctx);
+  const open = cards(ctx).filter((card) => evidence.milestoneNumber(card.milestone) === n && !(st.tasks[card.id] && st.tasks[card.id].state === 'done'));
+  const files = [...new Set(open.flatMap((card) => (testGlobsOf(card) === TEST_GLOBS ? ['**'] : testGlobsOf(card))))];
+  const owner = (file) => (/[*?]|\/$/.test(file) ? null : st.frozen[lower(file)]);
+  if (files.length === 0 || !files.every((file) => owner(file) && evidence.milestoneNumber((st.tasks[owner(file).task] || {}).milestone) !== n)) return null;
+  return `every test file of the cards of M${n} is frozen by an earlier task: ${listed(files.map((file) => `${file} (${owner(file).task})`), 5)}. The test author may not write there. Add a new test file to the "files" of the cards of M${n} in plan.md and commit it.`;
+}
+
 /** Hook helper: may the test author write this path? True for a test file of a card of the first milestone that is not approved. */
 function testAuthorMayWrite(ctx, absPath) {
   try {
@@ -1729,6 +1811,9 @@ function todoStep(ctx, st) {
   const next = list.find((card) => !isDone(card) && !(st.tasks[card.id] && OPEN_STATES.includes(st.tasks[card.id].state)));
   const stale = all.filter((card) => st.tasks[card.id] && st.tasks[card.id].stale && st.tasks[card.id].state === 'todo').map((card) => card.id);
   if (stale.length > 0) return { guide: 'build', line: `A change made done tasks stale. Build them again: ${listed(stale, 8)}. Next task: forgectl task start ${stale[0]}` };
+  const planGate = require('../gates/plan');
+  const removed = n === null || isSmall(ctx) ? [] : planGate.removedCards(ctx, n);
+  if (removed.length > 0) return { guide: 'build', line: `${planGate.removedText(removed)} Then: forgectl next` };
   if (list.length === 0) return { guide: 'build', line: n === null ? 'The plan has no task cards.' : `The plan has no task cards for M${n}: write the cards below the marker of plan.md.` };
   const rework = st.openRework[n === null ? 'finish' : String(n)];
   const label = n === null ? 'finish' : `M${n}`;
@@ -1787,5 +1872,5 @@ module.exports = {
   TEST_GLOBS, EVENT_TYPES, MAX_FAILS,
   globMatch, testGlobsOf, testFiles, fold, state, openTask, checkoutId, cards, automatedIds,
   withoutTests, start, red, green, hold, reopenTest, retry, settleCommit, changedSinceRed, changedText,
-  milestoneBase, range, isFrozen, commitCheck, builderStop, testAuthorMayWrite, testAuthorGlobs, resumeLine, nextStep,
+  milestoneBase, range, isFrozen, commitCheck, builderStop, testAuthorMayWrite, testAuthorGlobs, authorProblem, resumeLine, nextStep,
 };

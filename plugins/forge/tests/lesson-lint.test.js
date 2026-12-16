@@ -42,7 +42,9 @@ test('lint-rejects-bad: form details of F1 and the messages', () => {
   assert.ok(rules(lint.lint('[build] when a test fails, do read the log\u200b', 'lesson')).includes('F1'), 'a hidden character');
   assert.ok(rules(lint.lint('[build] when a test fails, do read the `log`', 'lesson')).includes('F1'));
   assert.match(lint.lint('[coding] when a test fails, do read the log', 'lesson')[0].msg, /^unknown phase "coding"\. Phases: intake discover /);
-  assert.strictEqual(lint.lint('Always check the database first', 'lesson')[0].msg, 'form: [phase] when X, do Y');
+  const form = lint.lint('Always check the database first', 'lesson')[0].msg;
+  assert.match(form, /^form: \[phase\] when X, do Y \(example: "(.+)"\)\. Phases: .*\bbuild\b.*Nothing was stored: queue it again in this form$/);
+  assert.deepStrictEqual(lint.lint(/example: "(.+?)"\)/.exec(form)[1], 'lesson'), [], 'the example passes the lint itself');
   assert.match(lint.lint('[build] when ' + 'x'.repeat(220) + ', do y', 'lesson')[0].msg, /^too long: \d+ characters, limit 220$/);
   assert.strictEqual(lint.lint('[build] when the InvoiceLedger service changes, do filter deleted rows', 'lesson', { terms: ['InvoiceLedger'] })[0].msg, 'project term "InvoiceLedger"');
   assert.throws(() => lint.lint('x', 'poem'), { code: 'EKIND' });

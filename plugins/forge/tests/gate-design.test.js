@@ -108,6 +108,40 @@ test('gate design: the lint change is red while an open change has no fresh impa
   });
 });
 
+test('lint design, quality and plan run the lints of the gate by the name that propose prints', async () => {
+  const lint = require('../scripts/commands/lint');
+  const w = world();
+  const run = async (...argv) => {
+    const lines = [];
+    w.ctx.out = { line: (text) => lines.push(text), lines: (list) => lines.push(...list) };
+    try {
+      return { code: await lint.run(w.ctx, argv), lines };
+    } catch (err) {
+      return { code: err.exit, lines };
+    }
+  };
+  assert.deepStrictEqual(await run('quality'), { code: 0, lines: ['quality: OK', 'lint quality: OK'] });
+  const file = path.join(w.ctx.feature.docsAbs, 'design.md');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('n/a: the profile of the repo stays', PROFILE_HEAD + LINT_ROW + '\n' + LINT_ROW));
+  const bad = await run('quality');
+  assert.strictEqual(bad.code, 1, bad.lines.join('\n'));
+  assert.ok(bad.lines.includes('quality: FAIL') && bad.lines.includes('lint quality: FAIL'));
+  const all = await run('design');
+  assert.ok(all.code === 1 && all.lines.includes('quality: FAIL') && all.lines.includes('committed: FAIL'), all.lines.join('\n'));
+  assert.ok((await run('plan')).lines.some((line) => /^plan: (?:OK|FAIL)$/.test(line)));
+  assert.strictEqual((await run('quality', 'x')).code, 2);
+});
+
+test('gate design: a costly decision that follows a source is not shown as an answer of the user', () => {
+  const w = world();
+  const file = path.join(w.ctx.feature.docsAbs, 'decisions.md');
+  const text = fs.readFileSync(file, 'utf8');
+  const now = text.replace(/(- D-006 [\s\S]*?picked: )\w+/, '$1source');
+  assert.notStrictEqual(now, text);
+  fs.writeFileSync(file, now);
+  assert.strictEqual(gate.summary(w.ctx).extra[0], 'costly decisions (your answers): none. Not asked, they follow a source: D-006 storage of an export = SQL table');
+});
+
 test('gate design: the summary names the answers of the user, the veto list, the tools and the data changes', () => {
   const w = world();
   store.append(w.ctx, 'cites.checked', { rules: 2, verified: 1, unverified: 1, conflict: 0, stale: 0, notChecked: ['Confluence page "Export rules"'] });

@@ -62,8 +62,8 @@ function world(t) {
       }
     },
     /** The user runs the printed git commands in a terminal, where no sandbox stops git. */
-    terminal() {
-      const steps = lines.filter((line) => line.startsWith('  git -C '));
+    terminal(wanted) {
+      const steps = lines.filter((line) => line.startsWith('  git -C ')).filter(wanted || (() => true));
       assert.ok(steps.length > 0, lines.join('\n'));
       open();
       for (const step of steps) {
@@ -107,6 +107,31 @@ test('tier M loop: after the failed run, clean, --check and --keep each print th
   }
   w.terminal();
   assert.strictEqual((await w.run('--check')).code, 0, w.lines.join('\n'));
+});
+
+test('the user prunes and keeps the branches: --keep settles each one, --check is green and clean leaves them', { skip: SKIP }, async (t) => {
+  const w = world(t);
+  const a = w.agent('a1', { dirty: true });
+  const b = w.agent('b2', { dirty: true });
+  await w.run('--drop', [a.wt, b.wt].join(','));
+  w.terminal((step) => !step.includes('branch -D'));
+  assert.strictEqual((await w.run('--check')).code, 1, 'branches with no decision still count');
+  for (const id of [a.br, b.br]) assert.strictEqual((await w.run('--keep', id, '--reason', 'for the review')).code, 0, w.lines.join('\n'));
+  assert.strictEqual((await w.run('--check')).code, 0, w.lines.join('\n'));
+  assert.strictEqual((await w.run()).code, 0, w.lines.join('\n'));
+  assert.notStrictEqual(w.repo.git(['branch', '--list', a.branch]), '', 'a kept branch is not removed');
+  assert.strictEqual((await w.run('--drop', a.br)).code, 0, w.lines.join('\n'));
+  assert.strictEqual(w.repo.git(['branch', '--list', a.branch]), '', '--drop still takes it');
+});
+
+test('after the prune alone, forgectl clean removes the branches itself', { skip: SKIP }, async (t) => {
+  const w = world(t);
+  const a = w.agent('a1', { dirty: true });
+  await w.run('--drop', a.wt);
+  assert.ok(w.lines.some((line) => line.includes('after the prune forgectl clean removes them')), w.lines.join('\n'));
+  w.terminal((step) => !step.includes('branch -D'));
+  assert.strictEqual((await w.run()).code, 0, w.lines.join('\n'));
+  assert.strictEqual(w.repo.git(['branch', '--list', 'forge/*']), '');
 });
 
 test('a locked worktree: unlock comes first, and --check is green after the commands', { skip: SKIP }, async (t) => {

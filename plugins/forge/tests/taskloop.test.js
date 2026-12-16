@@ -554,6 +554,41 @@ test('taskloop: a held test named by a rule row of a later card ("rules: BR-003"
   assert.match(await message(() => taskloop.green(own.ctx, 'T-002')), /^T-002 green failed: 1 failed\. /);
 });
 
+test('taskloop: a later card owns a held test whose sentence only tells about a rule of this card', async () => {
+  const toy = await redSecond();
+  writeCode(toy);
+  toy.write('tests/later.cases', 'AC-001.3 a text that breaks BR-001 is read as it is | src/read/value.txt | yes\n');
+  const green = await taskloop.green(toy.ctx, 'T-002');
+  assert.match(green.lines[0], /^T-002 green/);
+  assert.ok(green.lines.some((line) => /^expected to fail: 1 held tests/.test(line)), green.lines.join('\n'));
+
+  const own = await redSecond();
+  writeCode(own);
+  own.write('tests/later.cases', 'BR-001.2 a filled text, read back as in AC-001.3 | src/read/value.txt | yes\nAC-001.3 reads | src/read/value.txt | yes\n');
+  const text = await message(() => taskloop.green(own.ctx, 'T-002'));
+  assert.match(text, /^T-002 green failed: 1 failed\. toy :: BR-001\.2 a filled text/);
+  assert.ok(!text.includes('AC-001.3 reads') && text.includes('(1 tests of later cards also fail: they do not count)'), text);
+});
+
+test('taskloop: a rule on two cards: the "tests" lines say which card owns a row; a row that nobody names stays with the first card', async () => {
+  const shared = loop.CARDS.replace('- covers: AC-001.3, AC-002.1\n', '- covers: AC-001.3, AC-002.1\n- rules: BR-001\n');
+  const rows = (first, second) => shared.replace('- rules: BR-001\n- files: src/**, tests/**\n- tests: tests/**', `- rules: BR-001\n- files: src/**, tests/**\n- tests: ${first}`)
+    .replace('- files: src/read/**, tests/**\n- tests: tests/**', `- files: src/read/**, tests/**\n- tests: ${second}`);
+  const greenWith = async (cards, name) => {
+    const toy = await redSecond({ cards });
+    writeCode(toy);
+    toy.write('tests/later.cases', `${name} | src/read/value.txt | yes\n`);
+    return () => taskloop.green(toy.ctx, 'T-002');
+  };
+  assert.notStrictEqual(rows('a', 'b'), shared);
+  for (const cards of [rows('unit tests', 'BR-001.4 to BR-001.7 as rows'), rows('BR-001.1..3', 'unit tests')]) {
+    assert.match((await (await greenWith(cards, 'BR-001.5 a row'))()).lines[0], /^T-002 green/);
+    assert.match(await message(await greenWith(rows('BR-001.1..5', 'BR-001.4 to BR-001.7'), 'BR-001.5 a row')), /^T-002 green failed: 1 failed\./);
+  }
+  assert.match(await message(await greenWith(rows('unit tests', 'unit tests'), 'BR-001.5 a row')), /^T-002 green failed: 1 failed\./);
+  assert.match(await message(await greenWith(rows('BR-001.1..3', 'BR-001.4..7'), 'BR-001.2 a row')), /^T-002 green failed: 1 failed\./);
+});
+
 test('taskloop: second failure prints the debug hint, third stops, retry needs a decision', async () => {
   const toy = await redSecond();
   const { ctx } = toy;
@@ -674,6 +709,29 @@ test('taskloop: one open task per checkout, an incomplete card, no cards', async
   assert.strictEqual(await message(() => taskloop.start(none.ctx, 'T-001')), 'the plan has no task cards');
 });
 
+test('taskloop: task start takes a new test file of the card that is not committed yet; every other file is still refused', async () => {
+  const toy = make();
+  const { ctx } = toy;
+  toy.commit('docs: plan');
+  taskloop.start(ctx, 'T-001');
+  toy.write('src/contracts/api.txt', 'contract\n');
+  await taskloop.green(ctx, 'T-001');
+  toy.commit('T-001 contracts');
+  taskloop.settleCommit(ctx);
+  loop.heldFixture(ctx, 1);
+  toy.write('tests/value.cases', CASES_2);
+  toy.write('src/early.txt', 'new\n');
+  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-002')), 'uncommitted changes outside the task: src/early.txt. Commit them first.', 'code before the red run');
+  fs.rmSync(path.join(toy.top, 'src', 'early.txt'));
+  toy.write('tests/base.cases', 'Base keeps working | src/base.txt | changed\n');
+  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-002')), 'uncommitted changes outside the task: tests/base.cases. Commit them first.', 'a committed test that changed');
+  toy.write('tests/base.cases', 'Base keeps working | src/base.txt | ok\n');
+  const started = taskloop.start(ctx, 'T-002');
+  assert.ok(started.lines.includes('new test files taken into the task: tests/value.cases'), started.lines.join('\n'));
+  await taskloop.red(ctx, 'T-002');
+  assert.ok(Object.keys(taskloop.state(ctx).frozen).includes('tests/value.cases'), 'the red run freezes it');
+});
+
 test('taskloop: milestone N+1 is locked', async () => {
   const toy = make();
   const { ctx } = toy;
@@ -714,6 +772,11 @@ test('task hold: only test files, must fail, must build', async () => {
 
   put('tests/base.cases', 'Base keeps working | src/base.txt | broken\n');
   assert.strictEqual(await message(() => taskloop.hold(ctx, 'M1', author)), 'tests that passed before fail now: toy :: Base keeps working');
+  put('tests/base.cases', 'Base keeps working | src/base.txt | broken\nA new helper case | src/read/out.txt | new\n');
+  assert.strictEqual(
+    await message(() => taskloop.hold(ctx, 'M1', author)),
+    'tests that passed before fail now: toy :: Base keeps working. new tests that fail and carry no ID of M1: toy :: A new helper case. Put the ID of M1 that the test proves first in its name, or remove the test: no task of M1 would make it pass',
+  );
   put('tests/base.cases', 'Base keeps working | src/base.txt | ok\n');
   assert.ok(!fs.existsSync(path.join(ctx.feature.paths.held, 'index.json')), 'a refused hold stores nothing');
   assert.deepStrictEqual(store.events(ctx, { type: 'acceptance.held' }), []);
@@ -1179,7 +1242,7 @@ test('rework: next names the stale tasks, and task start keeps a reopened held t
   assert.strictEqual(taskloop.nextStep(ctx).line, 'A change made done tasks stale. Build them again: T-002. Next task: forgectl task start T-002');
   const opened = taskloop.reopenTest(ctx, 'tests/held/accept.cases', { reason: 'change C-001: the value is now refused' });
   assert.match(opened.lines[0], /^tests\/held\/accept\.cases is open again/);
-  assert.strictEqual(opened.lines[1], 'No task is open: change the test and commit it, then start its task. The start freezes the new version.');
+  assert.strictEqual(opened.lines[1], 'No task is open. Do not start a task yet: the start freezes the file as it is. First change the test and commit it, then start its task.');
   const edited = CASES_2 + 'AC-001.1 keeps the value | src/value.txt | new\n';
   toy.write('tests/held/accept.cases', edited);
   toy.commit('change the reopened test');

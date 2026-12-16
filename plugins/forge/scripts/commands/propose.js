@@ -638,6 +638,10 @@ async function runWith(ctx, argv, deps) {
       return 1;
     }
   }
+  if (!isAdopt && state.gatesFor(ctx.feature.control).includes(gate.name) && state.own(ctx.feature.control.gates[gate.name], hashes) === 'approved') {
+    const cards = gate.name === 'plan' ? ' Edits of task cards below the marker need no approval: commit them.' : '';
+    return refuse(ctx, 'P09', `gate ${gate.name} is already approved for this text: there is nothing to approve.${cards} Next: forgectl next`);
+  }
   const lints = await runLints(mod, ctx);
   const stamp = stampOf(ctx.now());
   if (lints.failed.length > 0) {

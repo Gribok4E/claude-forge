@@ -335,6 +335,29 @@ test('plandoc: P9 size needs a decision the user answered', () => {
   assert.strictEqual(plandoc.sizeProblem(docs.PLAN, () => false), null);
 });
 
+test('plandoc: a withdrawn card is no task; its "merged-into" must name a task of the plan', () => {
+  const msgs = (edit) => lintWith(edit).map((item) => `${item.id} ${item.msg}`);
+  const add = (card) => (w) => w.write('plan', w.read('plan') + '\n' + card);
+  assert.deepStrictEqual(msgs(add('### T-004 (withdrawn) Helper\n- merged-into: T-001\n')), []);
+  assert.deepStrictEqual(msgs(add('### T-004 (withdrawn) Helper\n')), ['P10 T-004 is withdrawn: write "- merged-into: T-nnn" below it, the task that does its work now']);
+  assert.deepStrictEqual(msgs(add('### T-004 (withdrawn)\n- merged-into: T-009\n')), ['P10 T-004: merged-into names T-009, which is not a task of the plan']);
+  assert.deepStrictEqual(msgs(add('### T-001 (withdrawn)\n- merged-into: T-002\n')), ['P10 T-001 is withdrawn and is also a task: give the new task a new ID']);
+  const text = '<!-- forge:tasks -->\n### T-001 (withdrawn) A\n- merged-into: T-002, T-003\n\n### T-002 B\n- milestone: M1\n';
+  assert.deepStrictEqual(plandoc.parseTasks(text).map((card) => card.id), ['T-002']);
+  assert.deepStrictEqual(plandoc.withdrawnTasks(text).map((item) => [item.id, item.mergedInto]), [['T-001', ['T-002', 'T-003']]]);
+});
+
+test('plandoc: a milestone whose tests go only into files of an earlier milestone gets a warning', () => {
+  const withFiles = (first, second) => lintWith((w) => {
+    w.write('plan', w.read('plan').replace(/(### T-001 [\s\S]*?- files: )[^\n]*/, `$1${first}`).replace(/(### T-003 [\s\S]*?- covers: [^\n]*\n)/, `$1- files: ${second}\n`));
+  }).filter((item) => /has no test file of its own/.test(item.msg));
+  const hit = withFiles('src/a.js, tests/app.test.js', 'src/b.js, tests/app.test.js');
+  assert.deepStrictEqual(hit.map((item) => [item.id, item.level]), [['P12', 'warn']]);
+  assert.match(hit[0].msg, /^M2 has no test file of its own: tests\/app\.test\.js is in a card of an earlier milestone/);
+  assert.deepStrictEqual(withFiles('src/a.js, tests/app.test.js', 'src/b.js, tests/app.test.js, tests/filter.test.js'), []);
+  assert.deepStrictEqual(withFiles('src/a.js, tests/app.test.js', 'src/b.js, tests/**'), []);
+});
+
 test('plandoc: P10 task references and P11 covered IDs', () => {
   const msgs = (edit) => lintWith(edit).map((item) => `${item.id} ${item.msg}`);
   assert.deepStrictEqual(msgs((w) => w.edit('plan', '### T-003 Customer filter\n- milestone: M2', '### T-003 Customer filter\n- milestone: M7')), [

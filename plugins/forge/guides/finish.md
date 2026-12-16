@@ -49,7 +49,7 @@ Do the steps in order. Nothing touches code after the last final verify.
 <!-- forge:if depth=deep -->
    Deep: `forgectl deep start final-verify` walks the guide.
 <!-- forge:end -->
-8. Run `forgectl clean`. Kept or unknown items: ask the user once with the list, then `forgectl clean --drop <ids>` or `forgectl clean --keep <id> --reason "<text>"`. Images: show the sizes, ask, and run `forgectl clean --images` only after a yes. When it prints git commands for a terminal outside Claude Code: show them to the user and wait. Then run `forgectl clean --check`.
+8. Run `forgectl clean`. Kept or unknown items: ask the user once with the list, then `forgectl clean --drop <ids>` or `forgectl clean --keep <id> --reason "<text>"`. Images: show the sizes, ask, and run `forgectl clean --images` only after a yes. When it prints git commands for a terminal outside Claude Code: show them to the user and wait. Then run `forgectl clean --check`. The user wants to keep a branch: `forgectl clean --keep <id> --reason "<text>"`. Branches that nobody keeps: `forgectl clean` removes them after the prune.
 <!-- forge:if tier=M,L -->
 9. Run `forgectl retro --scope finish`. Show the candidates. They never block.
 <!-- forge:end -->

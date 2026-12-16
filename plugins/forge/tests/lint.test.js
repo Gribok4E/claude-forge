@@ -155,7 +155,7 @@ test('usage refusals: exit 2 and the usage text; nothing is printed to stdout', 
   const w = world();
   const cases = [
     [[], /^forgectl lint: usage: forgectl lint spec /],
-    [['plan'], /^forgectl lint: unknown target "plan"\. usage: /],
+    [['build'], /^forgectl lint: unknown target "build"\. usage: /],
     [['spec', '--fast'], /^forgectl lint: usage: /],
     [['decisions', 'now'], /^forgectl lint: usage: /],
     [['domain', '--area'], /^forgectl lint: --area needs a name\. usage: /],

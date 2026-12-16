@@ -200,6 +200,8 @@ test('findings: close refusals', (t) => {
   refuse(major, { end: 'deferred' }, 'D-nnn is not an answered decision in decisions.md.');
   refuse(major, { end: 'fixed', commit: side, test: 'T' }, `FD-001: commit ${side} is not on this branch.`);
   refuse(major, { end: 'fixed', commit: 'zzzz', test: 'T' }, 'FD-001: commit zzzz is not on this branch.');
+  refuse(major, { end: 'fixed', commit: 'HEAD' }, 'FD-001: name the test that proves the fix (--test), or give --no-test "<reason>" (it is listed under Weakened).');
+  refuse(major, { end: 'fixed', commit: 'HEAD~1', test: 'T' }, 'FD-001: commit HEAD~1 is not on this branch.');
   refuse(major, { end: 'fixed', commit: head, test: 'T' }, `FD-001: commit ${head} is not a fix: it must come after ${head.slice(0, 7)} (the HEAD when FD-001 was added) and change code.`);
   refuse(major, { end: 'fixed', commit: fix }, 'FD-001: name the test that proves the fix (--test), or give --no-test "<reason>" (it is listed under Weakened).');
   refuse(human, { end: 'fixed', commit: fix, test: 'T' }, 'FD-003: name the check that missed it: --missed-by <check> --cause <code>.');

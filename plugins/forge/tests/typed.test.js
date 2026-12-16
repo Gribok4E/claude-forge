@@ -240,7 +240,7 @@ test('T03 and T09: nothing proposed; already approved for this text', async () =
   refused(await call(w, ['approve', 'spec']), 'T03', 'nothing was proposed for gate spec. Claude runs: forgectl propose spec');
   await pass(w, 'spec');
   refused(await call(w, ['approve', 'spec']), 'T09', 'gate spec is already approved for this text.');
-  await proposeGate(w, 'spec');
+  await assert.rejects(proposeGate(w, 'spec'), /REFUSED P09: gate spec is already approved for this text/, 'no new proposal of the same text');
   refused(await call(w, ['approve', 'spec']), 'T09', 'gate spec is already approved for this text.');
   assert.strictEqual(approvals(w).length, 1);
   assert.deepStrictEqual(w.events('typed.refused').map((e) => e.data), [

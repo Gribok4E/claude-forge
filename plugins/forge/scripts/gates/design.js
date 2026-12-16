@@ -147,11 +147,10 @@ module.exports = {
     const text = textOf(ctx) || '';
     const stats = designdoc.stats(text);
     const tools = designdoc.toolsList(text);
-    const costly = designdoc.costly(text).map((row) => `${row.d || '?'} ${row.decision} = ${row.choice}`);
     const inherits = stats.inherits > 0 ? `, ${stats.inherits} inherited` : '';
     return {
       what: [`design.md: prose ${stats.prose}/${PROSE_LIMIT}, ${count(stats.sections, 'section')}, ${stats.na} n/a${inherits}`],
-      extra: [`costly decisions (your answers): ${costly.join('; ') || 'none'}`, toolsLine(tools), dataLine(text)],
+      extra: [designdoc.costlyLine(text, parts.decisionItems(ctx)), toolsLine(tools), dataLine(text)],
       sourcesNotChecked: parts.sourcesNotChecked(ctx),
       weakened: parts.qualityOff(ctx).concat(parts.acceptedTargets(ctx)),
       notVerified: tools.filter((row) => row.here === false).map((row) => `${row.name} is not on this machine (${row.needed})`).concat(cannotRun(text)),

@@ -148,6 +148,19 @@ function costly(text) {
   }));
 }
 
+/**
+ * The summary line of the costly decisions. items: the entries of the decisions log.
+ * @remarks A decision with "picked: source" follows from a document. The user was not asked, so it is not shown as an answer.
+ */
+function costlyLine(text, items) {
+  const sourced = new Set((items || []).filter((item) => item.f && item.f.picked === 'source').map((item) => item.id));
+  const show = (rows) => rows.map((row) => `${row.d || '?'} ${row.decision} = ${row.choice}`).join('; ');
+  const rows = costly(text);
+  const found = rows.filter((row) => sourced.has(row.d));
+  const asked = `costly decisions (your answers): ${show(rows.filter((row) => !sourced.has(row.d))) || 'none'}`;
+  return found.length > 0 ? `${asked}. Not asked, they follow a source: ${show(found)}` : asked;
+}
+
 /** The rows of DS-14 "Forge decided": [{ d, detail, chosen, undo }]. */
 function vetoList(text) {
   return rowsWith(parse(text), 'DS-14', ['d']).map((cell) => ({
@@ -441,4 +454,4 @@ function lintDesign(ctx, options) {
 
 // #endregion
 
-module.exports = { SECTIONS, ALWAYS_ASK, parse, costly, vetoList, toolsList, dataChanges, stats, lintDesign };
+module.exports = { SECTIONS, ALWAYS_ASK, parse, costly, costlyLine, vetoList, toolsList, dataChanges, stats, lintDesign };

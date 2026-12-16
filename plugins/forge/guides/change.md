@@ -13,7 +13,7 @@ Exit: forgectl change status
 
 Cases:
 - An edit made by mistake: `forgectl change revert <file>` writes the approved text back (`spec.md`, `design.md` or `plan.md`; for `plan.md` only the part above the marker). No change record is needed.
-- Only task cards below the marker of `plan.md` change: no gate closes and no change record is needed.
+- Only task cards below the marker of `plan.md` change: no gate closes and no change record is needed. To drop or merge a card: `forgectl guide plan`, the part "After the approval".
 - A rule row moves to another rule (a split): remove the row from the old table, give it a new ID in the new table, and put the line `- BR-004.5 (withdrawn)` under the old table. Never write "(withdrawn)" inside a table row.
 - Nothing is approved yet: edit the document and propose it. `forgectl change open` refuses.
 - The change needs more than tier S allows (a data change, a contract, a second component, more than 12 AC): ask the user, then run `forgectl change tier M`. A lower tier is not possible in a running feature.

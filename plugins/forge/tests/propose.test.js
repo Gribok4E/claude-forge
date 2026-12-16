@@ -383,8 +383,11 @@ test('a re-proposed design: "Full lists" names the lists log, the full diff name
 test('changed since the last approval: counts, IDs and the full diff in a log', async () => {
   const w = build({ tier: 'S' });
   await pass(w, 'spec');
+  const before = w.events('gate.proposed').length;
   const same = await run(w, ['spec']);
-  assert.ok(same.lines.includes('Changed since last approval: none (same text as the last approval)'));
+  assert.strictEqual(same.code, 1);
+  assert.deepStrictEqual(same.lines, ['REFUSED P09: gate spec is already approved for this text: there is nothing to approve. Next: forgectl next'], 'no approval line that /forge:approve refuses');
+  assert.strictEqual(w.events('gate.proposed').length, before);
   const text = world.FILES['docs/feat/spec.md'].replace('The export is a CSV file.', 'The export is a CSV file with a BOM.\r\nIt has one row per order.') + '\r\n## R-003 third rule\r\nNew.\r\n';
   w.repo.write('docs/feat/spec.md', text);
   w.repo.write('src/new.cs', 'class New {}\n');

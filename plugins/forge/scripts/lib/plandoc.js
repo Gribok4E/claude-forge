@@ -423,7 +423,7 @@ function listCell(value) {
 function newTask(id, title, line) {
   return {
     id, title, milestone: null, covers: [], enabling: null, finding: [], design: [], rules: [], files: [], tests: null, size: null, risk: null,
-    parallelSafe: null, kit: false, example: null, stub: true, line, done: null, keys: [],
+    parallelSafe: null, kit: false, example: null, stub: true, line, done: null, keys: [], mergedInto: [],
   };
 }
 
@@ -448,6 +448,7 @@ function readTaskKey(task, key, raw) {
   else if (key === 'parallel-safe') task.parallelSafe = yesNo(value);
   else if (key === 'kit') task.kit = yesNo(value) === true;
   else if (key === 'example') task.example = value;
+  else if (key === 'merged-into') task.mergedInto = value.match(/T-\d{3}/g) || [];
   if (FULL_KEYS.includes(key)) task.stub = false;
 }
 
@@ -465,11 +466,25 @@ function shortTask(line, index) {
   return task;
 }
 
+function isWithdrawn(card) {
+  return !card.short && /^\(withdrawn\)/i.test(card.title);
+}
+
 /**
  * The tasks of a plan text: full cards and stubs ("### T-001 <title>" below the marker) and the short list items of a tier S plan part.
  * [{ id, title, milestone, covers, enabling, design, rules, files, tests, size, risk, parallelSafe, kit, example, stub, line }]
+ * @remarks A card with the title "(withdrawn)" is no task: see withdrawnTasks.
  */
 function parseTasks(text) {
+  return allCards(text).filter((card) => !isWithdrawn(card));
+}
+
+/** The cards "### T-nnn (withdrawn)" of a plan text: [{ id, mergedInto, line }]. mergedInto: the tasks that do the work now. */
+function withdrawnTasks(text) {
+  return allCards(text).filter(isWithdrawn).map((card) => ({ id: card.id, mergedInto: card.mergedInto, line: card.line }));
+}
+
+function allCards(text) {
   const cut = split(text);
   const offset = cut.markers > 0 ? cut.markerLine : 0;
   const out = [];
@@ -691,6 +706,15 @@ function lintTaskRefs(w, tasks, milestones, add) {
   }
 }
 
+function lintWithdrawn(text, tasks, add) {
+  const live = new Set(tasks.map((item) => item.id));
+  for (const item of withdrawnTasks(text)) {
+    if (live.has(item.id)) add('P10', `${item.id} is withdrawn and is also a task: give the new task a new ID`);
+    if (item.mergedInto.length === 0) add('P10', `${item.id} is withdrawn: write "- merged-into: T-nnn" below it, the task that does its work now`);
+    for (const id of item.mergedInto) if (!live.has(id)) add('P10', `${item.id}: merged-into names ${id}, which is not a task of the plan`);
+  }
+}
+
 /** The words of a card's "tests" line that look like a file path or a glob. */
 function pathWords(tests) {
   const words = String(tests || '').split(/[\s,;]+/).map((word) => word.replace(/^[`"'(]+|[`"').:]+$/g, ''));
@@ -705,6 +729,23 @@ function lintTestWords(tasks, add) {
   }
 }
 
+function exactTests(item) {
+  return item.files.filter((file) => !/[*?]|\/$/.test(file) && require('./taskloop').globMatch(file, require('./taskloop').TEST_GLOBS));
+}
+
+/** A warning when a milestone writes its tests only into files of an earlier milestone: they are frozen when its test author starts. */
+function lintTestFiles(tasks, milestones, add) {
+  const order = milestones.map((item) => item.id);
+  for (const milestone of order.slice(1)) {
+    const own = tasks.filter((item) => item.milestone === milestone && item.covers.length > 0 && item.files.length > 0);
+    const files = [...new Set(own.flatMap(exactTests))];
+    const open = own.some((item) => item.files.some((file) => /[*?]|\/$/.test(file)) || exactTests(item).length === 0);
+    const before = new Set(tasks.filter((item) => order.indexOf(item.milestone) !== -1 && order.indexOf(item.milestone) < order.indexOf(milestone)).flatMap(exactTests));
+    if (files.length === 0 || open || !files.every((file) => before.has(file))) continue;
+    add('P12', `${milestone} has no test file of its own: ${files.slice(0, 3).join(', ')} is in a card of an earlier milestone and is frozen by then. Give a card of ${milestone} a new test file.`, 'warn');
+  }
+}
+
 function lintTasks(w, text, cover, milestones, budgets, add) {
   const tasks = parseTasks(text);
   const limit = Math.min(budgets['tasks-per-milestone'], MAX_TASKS_PER_MILESTONE);
@@ -716,7 +757,9 @@ function lintTasks(w, text, cover, milestones, budgets, add) {
   const size = sizeProblem(text, (id) => answered(w.docs, id));
   if (size) add('P9', size);
   lintTaskRefs(w, tasks, milestones, add);
+  lintWithdrawn(text, tasks, add);
   lintTestWords(tasks, add);
+  lintTestFiles(tasks, milestones, add);
   for (const id of Object.keys(cover.map)) {
     const home = cover.map[id].milestone;
     if (!tasks.some((item) => item.milestone === home && item.covers.includes(id))) add('P11', `${id} is in a coverage row of ${home} but in the covers of no task of ${home}`);
@@ -994,5 +1037,5 @@ function summaryLines(text) {
 
 module.exports = {
   MARKER, FIXES, LEVELS, split, contractHash, tokenize, commandProblem, verifyBlock, parseVerify, parseMilestones, coverage, parseProtected, parseBudgets,
-  parseGapTable, parseM1Scope, noTaskSections, parseTasks, cardProblems, fixCardProblems, task, sizeProblem, lintPlan, loadContract, lastGapChoices, weakened, summaryLines,
+  parseGapTable, parseM1Scope, noTaskSections, parseTasks, withdrawnTasks, cardProblems, fixCardProblems, task, sizeProblem, lintPlan, loadContract, lastGapChoices, weakened, summaryLines,
 };

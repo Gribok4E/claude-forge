@@ -21,6 +21,7 @@ test.after(() => {
 function make(options) {
   const toy = loop.makeLoop(options);
   toys.push(toy);
+  toy.commit('docs: plan');
   return toy;
 }
 
@@ -218,6 +219,25 @@ test('briefs: test-author takes the parts of "forgectl wave authors": requiremen
   assert.throws(() => author.build(toy.ctx, { part: 'M1 level:e2e' }), (err) => err.exit === 1 && err.message === 'M1 has no coverage row for level e2e in the approved plan.');
   assert.throws(() => author.build(toy.ctx, { part: 'M1 R-009' }), (err) => err.exit === 1 && /no coverage row for R-009/.test(err.message));
   assert.throws(() => author.build(toy.ctx, { part: 'M1 what' }), (err) => err.exit === 2);
+});
+
+test('briefs: no test author run that could store nothing: plan.md not committed, or every test file frozen by an earlier milestone', () => {
+  const toy = make();
+  const plan = `${toy.ctx.feature.docsRel}/plan.md`;
+  const refusal = () => exitOf(() => author.build(toy.ctx, { part: 'M2' }));
+  const text = toy.repo.read(plan);
+  const exact = text.replace('- files: src/export/**, tests/**', '- files: src/export/**, tests/value.cases');
+  assert.notStrictEqual(exact, text);
+  toy.write(plan, exact);
+  assert.match(refusal()[1], /plan\.md has uncommitted edits\. .* Commit plan\.md first\.$/);
+  toy.commit('docs: card');
+  assert.strictEqual(refusal(), null, 'the file is not frozen');
+  toy.ctx.append('task.started', { task: 'T-002', milestone: 1, enabling: false, checkout: '.', tests: { 'tests/value.cases': 'sha256:00' } });
+  assert.deepStrictEqual(refusal(), [1, 'every test file of the cards of M2 is frozen by an earlier task: tests/value.cases (T-002). The test author may not write there. Add a new test file to the "files" of the cards of M2 in plan.md and commit it.']);
+  toy.write(plan, exact.replace('tests/value.cases', 'tests/value.cases, tests/export.cases'));
+  toy.commit('docs: new test file');
+  assert.strictEqual(refusal(), null);
+  assert.ok(author.build(toy.ctx, { part: 'M2' }).sections.limits.includes('Frozen by a task, closed for you: tests/value.cases. Put new tests into another test file of the cards.'));
 });
 
 test('briefs: the builder card of a task in an open wave ends its limits with the wave lines of area 06', () => {

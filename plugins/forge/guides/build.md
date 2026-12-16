@@ -8,7 +8,7 @@ Code is written only inside a task. Every task ends with one commit, and every c
    Once, before the first task (after the plan gate; tier S after the spec gate): run `forgectl rules export`. It writes the rule files of the approved spec into the folder of the plan line `rules-export:` (default `tests/rules/`). Commit them in one commit of their own, in the message format of the repo. Without them the milestone verify is red at `rules-export`. Never edit these files by hand.
 <!-- forge:if tier=M,L -->
 2. Do the contracts task first. It is the enabling task of the milestone: `forgectl task start <T>`. Write the interfaces, the DTOs, routes that answer "not implemented" and the migration skeleton. Then `forgectl task green <T>` and commit.
-3. Run `forgectl brief test-author --part <M>`. Start `forge:test-author` with the two lines it prints (`brief:` and `base:`).
+3. Commit `plan.md`: the author works from the last commit. Run `forgectl brief test-author --part <M>`. Start `forge:test-author` with the two lines it prints (`brief:` and `base:`).
    - Standard depth: one author. Deep: one author per test level, in parallel.
    - When it returns: `forgectl task hold <M> --from <worktreePath>`.
    - A card of the milestone is a stub: write the full cards first (`templates/task-card.md`). The author needs the `files` and `tests` lines.
@@ -17,7 +17,7 @@ Code is written only inside a task. Every task ends with one commit, and every c
 <!-- forge:end -->
 4. Per task, in plan order:
    1. `forgectl task start <T>`. Read the card lines and the lessons it prints.
-   2. Write the missing tests (unit level). Each test name carries its ID, for example `AC-012.3 rejects a negative amount`.
+   2. Write the missing tests (unit level). Each test name starts with its ID, for example `AC-012.3 rejects a negative amount`. The first ID in the name decides which card the test belongs to.
    3. `forgectl task red <T>`. It needs a result file and a failing test for every ID of the card. It freezes the test files.
       A task that was done before and starts again (after `/forge:change` or a rework) needs a failing test only for the IDs that are new or changed. `forgectl task start` prints them.
       No honest failing test exists for an ID when the change did not change what it does (a fixed example, a moved row), or when code from before this task already does it (an ID moved between cards, a test-only card). Ask the user, write the answer as `D-nnn`, then `forgectl task red <T> --unchanged <IDs> --decision D-nnn`. Those IDs need a passing test. They are listed at the gate. Run it before you change code: code of this task is no reason for `--unchanged`.

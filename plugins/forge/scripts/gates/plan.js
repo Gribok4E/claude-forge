@@ -141,16 +141,20 @@ function cardsLine(ctx, text) {
 
 /**
  * Card edits below the marker since the plan approval that weaken the plan: lines for "Weakened" of later gates.
- * @remarks A removed card, a card with no files line any more, and a card with new files globs count. A new card does not.
+ * @remarks A removed or withdrawn card, a card with no files line any more, and a card with new files globs count. A new card does not.
  */
 function cardWeakened(ctx, text) {
   const before = approved.text(ctx, 'plan', relOf(ctx));
   if (before === null) return [];
-  const now = new Map(plandoc.parseTasks(text === undefined ? textOf(ctx) || '' : text).map((task) => [task.id, task]));
+  const used = text === undefined ? textOf(ctx) || '' : text;
+  const now = new Map(plandoc.parseTasks(used).map((task) => [task.id, task]));
+  const merged = new Map(plandoc.withdrawnTasks(used).map((item) => [item.id, item.mergedInto]));
   const out = [];
   for (const old of plandoc.parseTasks(before)) {
     const card = now.get(old.id);
-    if (!card) {
+    if (!card && merged.has(old.id)) {
+      out.push(`card ${old.id} was withdrawn after the plan approval: merged into ${merged.get(old.id).join(', ') || 'no task'}`);
+    } else if (!card) {
       out.push(`card ${old.id} was removed after the plan approval`);
     } else if (card.files.length === 0 && old.files.length > 0) {
       out.push(`card ${old.id} lost its files line after the plan approval: no scope check for it`);
@@ -162,12 +166,39 @@ function cardWeakened(ctx, text) {
   return out;
 }
 
-/** The ids of cards of the approved plan that plan.md does not hold any more. */
-function removedCards(ctx) {
+/** Why an approved card that is no task any more is not settled, or null: it needs "merged-into" with live tasks that cover every ID of it. */
+function unsettled(old, withdrawn, tasks) {
+  if (!withdrawn) return `${old.id} was deleted`;
+  if (withdrawn.mergedInto.length === 0) return `${old.id} is withdrawn with no line "- merged-into: T-nnn"`;
+  const homes = withdrawn.mergedInto.map((id) => tasks.find((task) => task.id === id));
+  const gone = withdrawn.mergedInto.filter((id, index) => !homes[index]);
+  if (gone.length > 0) return `${old.id} is merged into ${names(gone)}, which is not a task of the plan`;
+  const lost = old.covers.filter((id) => !homes.some((task) => task.covers.includes(id)));
+  return lost.length > 0 ? `${old.id} is merged into ${names(withdrawn.mergedInto)}, but the covers there do not name ${names(lost)}` : null;
+}
+
+/**
+ * The cards of the approved plan that plan.md lost: [{ id, why }]. upTo: a milestone number, only cards up to it count.
+ * @remarks A card with the title "(withdrawn)" whose work has a home in other tasks is no lost card.
+ */
+function removedCards(ctx, upTo) {
   const before = approved.text(ctx, 'plan', relOf(ctx));
   if (before === null) return [];
-  const now = new Set(plandoc.parseTasks(textOf(ctx) || '').map((task) => task.id));
-  return plandoc.parseTasks(before).map((task) => task.id).filter((id) => !now.has(id));
+  const text = textOf(ctx) || '';
+  const tasks = plandoc.parseTasks(text);
+  const withdrawn = plandoc.withdrawnTasks(text);
+  return plandoc.parseTasks(before)
+    .filter((old) => upTo === undefined || Number((/^M(\d+)$/.exec(old.milestone || '') || [])[1]) <= upTo)
+    .filter((old) => !tasks.some((task) => task.id === old.id))
+    .map((old) => ({ id: old.id, why: unsettled(old, withdrawn.find((item) => item.id === old.id), tasks) }))
+    .filter((item) => item.why !== null);
+}
+
+/** One line for lost cards: what is wrong and the two ways to settle it. */
+function removedText(list) {
+  const id = list[0].id;
+  return `cards of the approved plan have no home: ${list.slice(0, MAX_NAMES).map((item) => item.why).join('; ')}${list.length > MAX_NAMES ? ` (+${list.length - MAX_NAMES} more)` : ''}. `
+    + `Write the card back in plan.md, or withdraw it there: "### ${id} (withdrawn)" and below it "- merged-into: T-nnn" (the task whose covers name every ID of ${id}). This needs no /forge:change. Commit plan.md.`;
 }
 
 function baselineGaps(record) {
@@ -268,4 +299,5 @@ module.exports = {
   baselineState,
   cardWeakened,
   removedCards,
+  removedText,
 };

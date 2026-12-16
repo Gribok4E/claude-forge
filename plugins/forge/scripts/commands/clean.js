@@ -135,9 +135,11 @@ function runMachine(ctx) {
 function runKeep(ctx, opts) {
   const view = cleaner.plan(ctx, { sizes: false });
   const known = view.keep.map((item) => item.entry.id).concat(view.unknown.map((entry) => entry.id), view.images.map((image) => image.id));
-  if (!known.includes(opts.keep)) {
+  const removable = view.remove.find((entry) => entry.id === opts.keep);
+  const mayStay = removable && view.records.length === 0 && cleaner.KEEPABLE.includes(removable.kind);
+  if (!known.includes(opts.keep) && !mayStay) {
     printRecordSteps(ctx, view);
-    if (view.remove.some((entry) => entry.id === opts.keep)) throw refusal(1, `clean: ${opts.keep} needs no decision of the user. Run forgectl clean, it removes the item.`);
+    if (removable) throw refusal(1, `clean: ${opts.keep} needs no decision of the user. Run forgectl clean, it removes the item.`);
     throw refusal(1, `clean: ${opts.keep} is not a kept item. Run forgectl clean --dry-run to see the ids.`);
   }
   created.keep(ctx, opts.keep, 'user: ' + opts.reason);
@@ -190,7 +192,7 @@ function runDry(ctx, view) {
 }
 
 const DENIED = /operation not permitted|EPERM|permission denied|read-only file system|EROFS/i;
-const AFTER = 'then: forgectl clean --check. Do not run forgectl clean again before that: it stops at the same place. No sandbox setting helps, Claude Code keeps .git/worktrees read-only for Bash';
+const AFTER = 'then: forgectl clean --check. Branches may stay: after the prune forgectl clean removes them, or --keep <id> --reason "<text>" keeps one. Do not run forgectl clean again before the prune: it stops at the same place. No sandbox setting helps, Claude Code keeps .git/worktrees read-only for Bash';
 
 function quote(text) {
   return "'" + String(text).replace(/'/g, "'\\''") + "'";
@@ -226,7 +228,7 @@ function printRecordSteps(ctx, view) {
   if (steps.length === 0) return;
   ctx.out.line('if forgectl clean stops at the worktree records (the sandbox blocks .git/worktrees), the user runs these commands in a terminal outside Claude Code:');
   ctx.out.lines(steps.map((step) => '  ' + step));
-  ctx.out.line('then: forgectl clean --check');
+  ctx.out.line('then: forgectl clean --check. Branches may stay: after the prune forgectl clean removes them, or --keep <id> --reason "<text>" keeps one');
 }
 
 async function runPlain(ctx, view) {

@@ -170,10 +170,9 @@ function stateProblem(ctx, scope, n, contract) {
     for (let k = 1; k <= milestoneCount(ctx); k += 1) if (!approved(ctx, 'm' + k)) missing.push('M' + k);
     if (missing.length > 0) return `--final needs every milestone approved. Open: ${missing.join(', ')}`;
   }
-  if (scope === 'final') {
-    const removed = require('../gates/plan').removedCards(ctx);
-    if (removed.length > 0) return `cards of the approved plan were removed: ${listed(removed, 10)}. Put them back in plan.md, or change the plan with /forge:change.`;
-  }
+  const planGate = require('../gates/plan');
+  const removed = planGate.removedCards(ctx, scope === 'final' ? undefined : n);
+  if (removed.length > 0) return planGate.removedText(removed);
   const cards = taskloop.cards(ctx).filter((card) => scope === 'final' || evidence.milestoneNumber(card.milestone) === n);
   const notDone = cards.filter((card) => !st.tasks[card.id] || st.tasks[card.id].state !== 'done').map((card) => card.id);
   if (notDone.length > 0) return label ? `tasks of ${label} not done: ${listed(notDone, 10)}` : `tasks not done: ${listed(notDone, 10)}`;

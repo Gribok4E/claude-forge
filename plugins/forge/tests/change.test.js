@@ -134,7 +134,7 @@ test('change impact: a test that is frozen now gets the reopen command; a reopen
 test('change impact: an empty change is closed and says so', () => {
   const w = approvedWorld();
   w.run(['open', 'D-014']);
-  assert.deepStrictEqual(w.run(['impact']).lines, ['Change D-014 is empty: all documents equal their approved text.', 'change: closed', 'next: forgectl next']);
+  assert.deepStrictEqual(w.run(['impact']).lines, ['Change D-014 is empty: all documents equal their approved text.', 'Task cards below the marker of plan.md need no change and no new approval: edit them and commit.', 'change: closed', 'next: forgectl next']);
   assert.deepStrictEqual(w.run(['status']).lines, ['change D-014: closed (empty)', 'next: forgectl next']);
 });
 

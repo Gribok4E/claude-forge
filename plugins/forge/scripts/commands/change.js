@@ -73,7 +73,7 @@ function milestoneText(ctx, id) {
 function impactLines(ctx, result) {
   const record = result.change;
   const impact = result.impact;
-  if (result.empty) return [`Change ${record.id} is empty: all documents equal their approved text.`, 'change: closed', 'next: forgectl next'];
+  if (result.empty) return [`Change ${record.id} is empty: all documents equal their approved text.`, 'Task cards below the marker of plan.md need no change and no new approval: edit them and commit.', 'change: closed', 'next: forgectl next'];
   const lines = [headLine(record)];
   const gateOf = (name) => {
     const doc = changeimpact.changedDocs(ctx).find((item) => item.rel.endsWith('/' + name) || item.rel === name);

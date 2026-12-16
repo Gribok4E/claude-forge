@@ -278,7 +278,7 @@ function weakenedLines(ctx, n, record) {
   return out.concat(require('./plan').cardWeakened(ctx), parts.qualityOff(ctx), parts.acceptedTargets(ctx));
 }
 
-/** The task ids the plan still holds: cards whose title does not start with "(withdrawn)". Null when plan.md cannot be read or has no cards. */
+/** The task ids the plan still holds, without withdrawn cards. Null when plan.md cannot be read or has no cards. */
 function liveTasks(ctx) {
   let text;
   try {
@@ -288,7 +288,7 @@ function liveTasks(ctx) {
   }
   const cards = plandoc.parseTasks(text);
   if (cards.length === 0) return null;
-  return new Set(cards.filter((card) => !/^\(withdrawn\)/i.test(String(card.title || ''))).map((card) => card.id));
+  return new Set(cards.map((card) => card.id));
 }
 
 /**

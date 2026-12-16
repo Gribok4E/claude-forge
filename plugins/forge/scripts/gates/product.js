@@ -105,7 +105,6 @@ module.exports = {
     const roadmap = program.parseRoadmap(textOf(ctx, 'roadmap.md'));
     const architecture = textOf(ctx, 'architecture.md');
     const tools = designdoc.toolsList(architecture);
-    const costly = designdoc.costly(architecture).map((row) => `${row.d || '?'} ${row.decision} = ${row.choice}`);
     return {
       what: [`product: ${relOf(ctx, 'product.md')}, architecture.md, roadmap.md`],
       extra: [
@@ -113,7 +112,7 @@ module.exports = {
         requirementsLine(roadmap, textOf(ctx, 'product.md')),
         parallelLine(roadmap),
         modelLine(ctx, roadmap),
-        `costly decisions (your answers): ${costly.join('; ') || 'none'}`,
+        designdoc.costlyLine(architecture, parts.decisionItems(ctx)),
       ],
       sourcesNotChecked: parts.sourcesNotChecked(ctx),
       weakened: parts.acceptedTargets(ctx),

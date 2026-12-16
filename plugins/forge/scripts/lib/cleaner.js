@@ -512,6 +512,9 @@ function sized(entry, wanted) {
   return entry;
 }
 
+/** Kinds that stay when the user wants them, although forge could remove them without a loss. */
+const KEEPABLE = ['worktree', 'branch'];
+
 /** Plan a cleanup without changing anything. options: { drop: [ids], images, docker: false to skip Docker, sizes: false to skip sizes }. */
 function plan(ctx, options) {
   needRepo(ctx);
@@ -535,7 +538,8 @@ function plan(ctx, options) {
     else out.refused.push({ id: entry.id, ref: entry.ref, reason: forced.reason });
   };
   for (const entry of entries) {
-    const found = gate(ctx, w, entry) || judge(ctx, w, entry, { force: entry.kind === 'image' && opts.images === true });
+    let found = gate(ctx, w, entry) || judge(ctx, w, entry, { force: entry.kind === 'image' && opts.images === true });
+    if (found.action === 'remove' && entry.kept && KEEPABLE.includes(entry.kind) && !drop.has(entry.id)) found = { action: 'keep', reason: 'the user keeps it' };
     if (found.action === 'remove' || found.action === 'gone') drop.delete(entry.id);
     if (found.action === 'remove') {
       if (entry.kind === 'worktree') w.removing.add(paths.canon(entry.ref));
@@ -809,4 +813,4 @@ function machineClean(personal) {
   return { removed, bytes: removed.reduce((sum, item) => sum + item.bytes, 0) };
 }
 
-module.exports = { plan, apply, check, scanUnknown, shrink, machine, machineClean, removeEntry, pathCheck, leftoversOf };
+module.exports = { KEEPABLE, plan, apply, check, scanUnknown, shrink, machine, machineClean, removeEntry, pathCheck, leftoversOf };

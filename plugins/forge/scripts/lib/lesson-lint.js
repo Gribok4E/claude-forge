@@ -77,7 +77,7 @@ function formErrors(text, kind, vocab, add) {
     const isLesson = kind === 'lesson';
     const words = isLesson ? vocab.phases : vocab.tasteAxes;
     const match = (isLesson ? /^\[([a-z-]+)\] when (.+?), do (.+)$/ : /^\[([a-z-]+)\] when (.+?), prefer (.+)$/).exec(text);
-    if (!match) add('F1', isLesson ? 'form: [phase] when X, do Y' : 'form: [axis] when X, prefer Y');
+    if (!match) add('F1', isLesson ? `form: [phase] when X, do Y (example: "[build] when a test is reopened, do change it before the next task start"). Phases: ${words.join(' ')}. Nothing was stored: queue it again in this form` : `form: [axis] when X, prefer Y. Axes: ${words.join(' ')}. Nothing was stored: queue it again in this form`);
     else if (!words.includes(match[1])) add('F1', `unknown ${isLesson ? 'phase' : 'axis'} "${match[1]}". ${isLesson ? 'Phases' : 'Axes'}: ${words.join(' ')}`);
     else action = match[3];
   }

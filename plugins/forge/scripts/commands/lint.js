@@ -7,7 +7,7 @@ const speclint = require('../lib/speclint');
 const store = require('../lib/store');
 const { git } = require('../lib/git');
 
-const USAGE = 'forgectl lint spec [--draft] | forgectl lint decisions | forgectl lint domain [--area <name>] | forgectl lint all | forgectl lint next <prefix>';
+const USAGE = 'forgectl lint spec [--draft] | forgectl lint decisions | forgectl lint domain [--area <name>] | forgectl lint all | forgectl lint design | forgectl lint quality | forgectl lint plan | forgectl lint next <prefix>';
 const AREA = /^[\p{L}\p{N} ._-]{1,40}$/u;
 const PREFIX = /^[A-Z]{1,3}$/;
 const CODE = /^[A-Z]\d{2}$/;
@@ -205,7 +205,7 @@ function runAll(ctx, argv) {
     ctx.out.lines(rules.problems.map((item) => item.msg));
   }
   if (ctx.feature.control.tier !== 'S' && fs.existsSync(path.join(ctx.feature.docsAbs, 'design.md'))) {
-    ctx.out.line('not run here: the lints of the gates design and plan (quality, plan and more). forgectl propose runs them.');
+    ctx.out.line('not run here: the lints of the gates design and plan (quality, plan and more). Run: forgectl lint design  or  forgectl lint plan');
   }
   return ok ? 0 : 1;
 }
@@ -216,6 +216,28 @@ function rulesCheck(ctx, specProblems) {
   if (!gate.rulesLib(ctx)) return null;
   const problems = gate.ruleProblems(ctx, specProblems);
   return { ok: problems.every((item) => item.level === 'warn'), problems };
+}
+
+// #endregion
+
+// #region Gate lints
+
+/** The lints that forgectl propose runs for the gate design or plan, without a proposal. only: the name of one lint. */
+async function runGate(ctx, argv, gate, only) {
+  if (argv.length > 0) throw usage(`${only || gate} takes no more words`);
+  if (ctx.feature.control.tier === 'S') throw refusal(1, `tier S has no gate ${gate}. Run: forgectl lint all`);
+  const file = `${gate}.md`;
+  if (!fs.existsSync(path.join(ctx.feature.docsAbs, file))) throw refusal(1, `${ctx.feature.docsRel}/${file} does not exist. Create it first: forgectl guide ${gate}`);
+  let ok = true;
+  for (const lint of require(`../gates/${gate}`).lints(ctx).filter((item) => !only || item.name === only)) {
+    const result = (await lint.run()) || {};
+    const red = !result.ok && result.warn !== true;
+    if (red) ok = false;
+    ctx.out.line(`${lint.name}: ${red ? 'FAIL' : 'OK'}`);
+    ctx.out.lines((result.lines || []).slice(0, 10).map((line) => '  ' + line));
+  }
+  ctx.out.line(`lint ${only || gate}: ${ok ? 'OK' : 'FAIL'}`);
+  return ok ? 0 : 1;
 }
 
 // #endregion
@@ -279,11 +301,12 @@ function runNext(ctx, argv) {
 
 // #endregion
 
-const TARGETS = { spec: runSpec, decisions: runDecisions, domain: runDomain, all: runAll, next: runNext };
+const TARGETS = { spec: runSpec, decisions: runDecisions, domain: runDomain, all: runAll, next: runNext,
+  design: (ctx, argv) => runGate(ctx, argv, 'design'), plan: (ctx, argv) => runGate(ctx, argv, 'plan'), quality: (ctx, argv) => runGate(ctx, argv, 'design', 'quality') };
 
 module.exports = {
   name: 'lint',
-  summary: 'Run the lint rules on spec.md, the decisions and the domain file; print the next free ID',
+  summary: 'Run the lint rules on spec.md, the decisions, the domain file, design.md and plan.md; print the next free ID',
   usage: USAGE,
   checkSpec,
   problemLines,

@@ -102,6 +102,15 @@ function committedLint(ctx, rels) {
   };
 }
 
+/** The entries of the decisions log, or [] when the documents cannot be read. */
+function decisionItems(ctx) {
+  try {
+    return require('./specdoc').loadDocs(ctx).decisions.items;
+  } catch (err) {
+    return [];
+  }
+}
+
 function providerResult(name, raw) {
   if (Array.isArray(raw)) return fromProblems(name + ' lint', raw);
   if (raw && typeof raw === 'object') {
@@ -234,4 +243,4 @@ function ownState(ctx, gate) {
 
 // #endregion
 
-module.exports = { optionalLib, fromProblems, changeLint, hiddenChanges, hiddenLine, uncommitted, committedLint, optionalLints, guardedLint, uiLints, acceptedTargets, qualityOff, sourcesNotChecked, lateProof, ownState };
+module.exports = { optionalLib, fromProblems, changeLint, hiddenChanges, hiddenLine, uncommitted, committedLint, decisionItems, optionalLints, guardedLint, uiLints, acceptedTargets, qualityOff, sourcesNotChecked, lateProof, ownState };
