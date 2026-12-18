@@ -98,7 +98,7 @@ test('canary: nodeTestFolder reads the folder of a "node --test" line; another r
 
 test('canary: a "node --test" line with a junit file in an ignored folder: the control run is green and the node:test canary goes red', async () => {
   const vitest = { step: 'unit-tests', file: 'src/forge-canary.test.ts', content: "import { expect, test } from 'vitest';\n\ntest('canary must fail', () => {\n  expect(true).toBe(false);\n});\n" };
-  const task = 'node --test --test-reporter=junit --test-reporter-destination=results/junit.xml test/';
+  const task = 'node --test --test-reporter=junit --test-reporter-destination=results/junit.xml test/*.test.js';
   const w = world({ task, recipe: { steps: [], canaries: [vitest], worktreeLinks: [], worktreePrepare: [] } });
   w.repo.write('test/sum.test.js', "'use strict';\nconst test = require('node:test');\nconst assert = require('node:assert');\ntest('sum', () => assert.strictEqual(1 + 1, 2));\n");
   w.repo.commit('a node test');

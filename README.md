@@ -201,7 +201,8 @@ The repository is public and has a licence. Forge behaves as in 1.2.0.
 
 - Licence: MIT. The file `LICENSE` is new.
 - The install needs no stored credential any more. The section "Check your access" is gone.
-- The tests run on every push to `main` and on every pull request, on macOS, Windows and Linux. Before, they ran by hand only.
+- The tests run on every push to `main` and on every pull request. Before, they ran by hand only. macOS must be green. Windows and Linux run too, but some tests still fail there and do not stop the run.
+- `tests/canary.test.js`: one test used a `node --test` line that works on Node 26 only. It now works from Node 22.
 
 Changes of the code:
 
