@@ -1,6 +1,5 @@
 'use strict';
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { git } = require('./git');
 const live = require('./live');
@@ -18,7 +17,7 @@ function fail(code, message) {
 }
 
 function gitEnv() {
-  return { GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' };
+  return { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 }
 
 /** Make an empty git repository on the branch forge-selftest inside workDir: returns its real path. */

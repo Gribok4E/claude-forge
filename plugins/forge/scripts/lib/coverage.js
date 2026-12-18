@@ -31,8 +31,33 @@ function realOrNull(file) {
   try {
     return slash(fs.realpathSync.native(file));
   } catch (err) {
-    return null;
+    const loose = otherCase(file);
+    return loose === null ? null : realOrNull(loose);
   }
+}
+
+/** The one existing path that differs from the file only by letter case, or null. A report written on another system can name a file in another case. */
+function otherCase(file) {
+  const root = path.parse(file).root;
+  let current = root;
+  let changed = false;
+  for (const part of file.slice(root.length).split(/[\\/]/).filter(Boolean)) {
+    let names;
+    try {
+      names = fs.readdirSync(current);
+    } catch (err) {
+      return null;
+    }
+    let real = part;
+    if (!names.includes(part)) {
+      const same = names.filter((name) => name.toLowerCase() === part.toLowerCase());
+      if (same.length !== 1) return null;
+      real = same[0];
+      changed = true;
+    }
+    current = path.join(current, real);
+  }
+  return changed ? current : null;
 }
 
 function toRepoPath(realTop, top, file, sources) {

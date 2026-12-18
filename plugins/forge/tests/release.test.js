@@ -34,7 +34,7 @@ const NOT_STARTED = 127;
 const temps = [];
 const repos = [];
 const saved = {};
-const GIT_ENV = { GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' };
+const GIT_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' };
 
 test.after(() => {
   for (const repo of repos) repo.cleanup();

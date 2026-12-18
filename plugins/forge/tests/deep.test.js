@@ -671,7 +671,7 @@ function forgectl(w, args) {
   fs.mkdirSync(tmp, { recursive: true });
   Object.assign(env, envFor(w.repo), {
     HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'), TMPDIR: tmp, TEMP: tmp, TMP: tmp,
-    GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
   });
   touchAlive(w.repo);
   const result = spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'cli.js'), ...args], { cwd: w.repo.top, env, encoding: 'utf8', windowsHide: true, timeout: 60000 });

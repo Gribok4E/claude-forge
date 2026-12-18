@@ -595,7 +595,7 @@ test('forgectl targets through the CLI: exit codes and the text outside a git re
     cwd, encoding: 'utf8', windowsHide: true, timeout: 60000,
     env: Object.assign(env, {
       HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'appdata'), TMPDIR: home, TEMP: home, TMP: home, FORGE_HOME: path.join(home, 'forge-home'),
-      CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CLAUDE_CODE_SESSION_ID: SESSION, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_CEILING_DIRECTORIES: scratch,
+      CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CLAUDE_CODE_SESSION_ID: SESSION, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_CEILING_DIRECTORIES: scratch,
     }, extra),
   });
   const plain = fs.mkdtempSync(path.join(scratch, 'no repo '));

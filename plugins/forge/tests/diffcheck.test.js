@@ -159,6 +159,7 @@ test('diffcheck: case clash and binary file', () => {
   withFeature({}, ({ repo, fresh }) => {
     const blob = repo.git(['hash-object', '-w', 'src/Orders/Price.cs']);
     repo.git(['update-index', '--add', '--cacheinfo', `100644,${blob},src/Orders/price.CS`]);
+    if (!fs.existsSync(path.join(repo.top, 'src', 'Orders', 'price.CS'))) fs.copyFileSync(path.join(repo.top, 'src', 'Orders', 'Price.cs'), path.join(repo.top, 'src', 'Orders', 'price.CS'));
     fs.writeFileSync(path.join(repo.top, 'src', 'Orders', 'logo.bin'), Buffer.from([0, 1, 2, 0, 255]));
     const result = diffcheck.run(fresh(), { scope: 'task', task: 'T-001', record: false });
     const clash = find(result.red, 'case-clash');

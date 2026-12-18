@@ -23,7 +23,7 @@ function childEnv(repo) {
   const home = path.join(repo.root, 'home');
   return Object.assign(out, {
     HOME: home, USERPROFILE: home, FORGE_HOME: path.join(repo.root, 'forge-home'), CLAUDE_CONFIG_DIR: path.join(repo.root, 'claude'),
-    CLAUDE_CODE_SESSION_ID: helper.SESSION, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
+    CLAUDE_CODE_SESSION_ID: helper.SESSION, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
   });
 }
 

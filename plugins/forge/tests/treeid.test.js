@@ -183,7 +183,7 @@ test('leaves no temp file behind', () => {
 test('works in a repo without commits', () => {
   const repo = makeRepo({ empty: true });
   const empty = id(repo);
-  assert.strictEqual(empty, repo.raw('hash-object', '-t', 'tree', os.devNull).trim());
+  assert.strictEqual(empty, repo.raw('hash-object', '-t', 'tree', '/dev/null').trim());
   repo.write(`${DOCS}/spec.md`, '# spec\n');
   assert.strictEqual(id(repo), empty);
   repo.write('src/A.cs', 'class A {}\n');

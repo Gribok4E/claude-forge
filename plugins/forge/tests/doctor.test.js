@@ -220,7 +220,7 @@ test('the allow rule Bash(forgectl *) is printed by the command in every text fo
     for (const key of Object.keys(process.env)) {
       if (!/^(GIT_|CLAUDE_|FORGE_)/i.test(key)) env[key] = process.env[key];
     }
-    Object.assign(env, { HOME: repo.root, USERPROFILE: repo.root, CLAUDE_CONFIG_DIR: path.join(repo.root, 'claude'), GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' });
+    Object.assign(env, { HOME: repo.root, USERPROFILE: repo.root, CLAUDE_CONFIG_DIR: path.join(repo.root, 'claude'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
     const cli = path.join(__dirname, '..', 'scripts', 'cli.js');
     const run = (args) => spawnSync(process.execPath, [cli, ...args], { cwd: repo.top, env, encoding: 'utf8', timeout: 120000 }).stdout;
     const count = (text) => text.split('\n').filter((line) => line.includes('Bash(forgectl *)')).length;

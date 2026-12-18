@@ -3,7 +3,6 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { makeWorld } = require('./fixtures/06-parallel/world');
 const { armFixture } = require('./helpers/store');
@@ -34,7 +33,7 @@ function childEnv(w) {
   const tmp = path.join(w.repo.root, 'tmp');
   fs.mkdirSync(tmp, { recursive: true });
   return Object.assign(env, w.env, {
-    TMPDIR: tmp, TEMP: tmp, TMP: tmp, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
+    TMPDIR: tmp, TEMP: tmp, TMP: tmp, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
   });
 }
 

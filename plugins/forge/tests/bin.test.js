@@ -93,19 +93,21 @@ function jsFiles(dir) {
 }
 
 function exactCase(file) {
-  let current = file;
-  while (current !== PLUGIN && current !== path.dirname(current)) {
+  let current = PLUGIN;
+  let state = 'ok';
+  for (const part of path.relative(PLUGIN, file).split(path.sep)) {
     let names;
     try {
-      names = fs.readdirSync(path.dirname(current));
+      names = fs.readdirSync(current);
     } catch (err) {
       return 'missing';
     }
-    const base = path.basename(current);
-    if (!names.includes(base)) return names.some((name) => name.toLowerCase() === base.toLowerCase()) ? 'case' : 'missing';
-    current = path.dirname(current);
+    const real = names.includes(part) ? part : names.find((name) => name.toLowerCase() === part.toLowerCase());
+    if (real === undefined) return 'missing';
+    if (real !== part) state = 'case';
+    current = path.join(current, real);
   }
-  return 'ok';
+  return state;
 }
 
 function requiredFiles(file) {

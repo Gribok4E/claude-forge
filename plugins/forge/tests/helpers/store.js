@@ -13,7 +13,7 @@ const sink = { write() { return true; } };
 
 /** Make git child processes of this test process ignore the git config of the user and of the system. */
 function isolateGit() {
-  process.env.GIT_CONFIG_GLOBAL = os.devNull;
+  process.env.GIT_CONFIG_GLOBAL = '/dev/null';
   process.env.GIT_CONFIG_NOSYSTEM = '1';
   process.env.GIT_TERMINAL_PROMPT = '0';
 }

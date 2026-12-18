@@ -35,7 +35,7 @@ function childEnv(w) {
   const tmp = path.join(w.root, 'tmp');
   return Object.assign(env, {
     HOME: home, USERPROFILE: home, TMPDIR: tmp, TEMP: tmp, TMP: tmp, FORGE_HOME: w.personal, CLAUDE_CONFIG_DIR: path.join(w.root, 'claude'),
-    GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_CEILING_DIRECTORIES: w.root,
+    GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_CEILING_DIRECTORIES: w.root,
   });
 }
 

@@ -2,7 +2,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { feature } = require('./fixtures/09b/g2-helper');
@@ -36,7 +35,7 @@ function call(mod, repo, argv, options) {
 function cli(repo, args) {
   const home = path.join(repo.root, 'home');
   const env = Object.assign({}, process.env, envFor(repo), {
-    HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'), GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', FORGE_BG_JOB: '',
+    HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', FORGE_BG_JOB: '',
   });
   const r = spawnSync(process.execPath, [CLI, ...args], { cwd: repo.top, env, encoding: 'utf8', timeout: 60000 });
   return { code: r.status, out: r.stdout, err: r.stderr };

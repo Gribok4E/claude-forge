@@ -68,7 +68,6 @@ function runCommand(world, name, argv) {
 /** Run the real CLI in a child process against the world: { code, out, err, lines }. */
 function forgectl(world, args) {
   const { spawnSync } = require('node:child_process');
-  const os = require('node:os');
   const env = {};
   for (const key of Object.keys(process.env)) if (!/^(GIT_|CLAUDE_|FORGE_)/i.test(key)) env[key] = process.env[key];
   const home = path.join(world.repo.root, 'home');
@@ -77,7 +76,7 @@ function forgectl(world, args) {
   Object.assign(env, {
     HOME: home, USERPROFILE: home, TMPDIR: tmp, TEMP: tmp, TMP: tmp, FORGE_HOME: path.join(world.repo.root, 'forge-home'),
     CLAUDE_CONFIG_DIR: path.join(world.repo.root, 'claude'), CLAUDE_CODE_SESSION_ID: 'test-session-0001',
-    GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
   });
   const result = spawnSync(process.execPath, [path.join(__dirname, '..', '..', '..', 'scripts', 'cli.js'), ...args], {
     cwd: world.repo.top, env, encoding: 'utf8', windowsHide: true, timeout: 60000,

@@ -411,7 +411,6 @@ test('verify: output limit: 500 failing tests print at most 40 lines and the log
 });
 
 function childEnv(toy) {
-  const os = require('node:os');
   const { envFor, SESSION } = require('./helpers/store');
   const env = {};
   for (const key of Object.keys(process.env)) {
@@ -422,7 +421,7 @@ function childEnv(toy) {
   return Object.assign(env, {
     HOME: home, USERPROFILE: home, TMPDIR: tmp, TEMP: tmp, TMP: tmp, FORGE_HOME: envFor(toy.repo).FORGE_HOME,
     CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CLAUDE_CODE_SESSION_ID: SESSION,
-    GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
   });
 }
 

@@ -702,7 +702,7 @@ test('ui-command: the untouched seed kit passes B08 (every hover, focus and acti
   w.gen();
   const result = await run(w, ['check', '--kit']);
   const event = store.lastEvent(w.ctx, 'ui.checked').data;
-  assert.ok(event.ran.includes('B08'), JSON.stringify(event.ran));
+  assert.ok(event.ran.includes('B08'), JSON.stringify(event.ran) + '\n' + result.lines.join('\n'));
   assert.deepStrictEqual(b08Lines(result), []);
   assert.strictEqual(event.byRule.B08, undefined, result.lines.join('\n'));
   assert.ok(event.views > 40, 'all seed kit files are views: ' + event.views);
