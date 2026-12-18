@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -16,8 +16,9 @@ const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 test.before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forge lock-')); });
 test.after(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
+/** A pid that no process has: above the pid limit of Linux and macOS, and not a multiple of 4 as every Windows pid is. */
 function deadPid() {
-  return spawnSync(process.execPath, ['-e', '']).pid;
+  return 2147483645;
 }
 
 function fakeLock(lockDir, pid, ageMs) {

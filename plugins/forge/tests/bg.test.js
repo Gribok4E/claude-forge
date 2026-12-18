@@ -3,7 +3,6 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { makeRepo } = require('./helpers/repo');
 const { armFixture, isolateGit } = require('./helpers/store');
 const store = require('../scripts/lib/store');
@@ -18,8 +17,9 @@ function world(t, options) {
   return { repo, ctx: armFixture(repo, options) };
 }
 
+/** A pid that no process has: above the pid limit of Linux and macOS, and not a multiple of 4 as every Windows pid is. */
 function deadPid() {
-  return spawnSync(process.execPath, ['-e', '']).pid;
+  return 2147483645;
 }
 
 function writeJob(ctx, job, fields) {
