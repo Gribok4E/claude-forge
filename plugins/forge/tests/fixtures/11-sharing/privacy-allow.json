@@ -1,5 +1,5 @@
 {
-  "literals": ["Gribok4E/claude-forge", "\"name\": \"Gribok4E\""],
+  "literals": ["Gribok4E/claude-forge", "\"name\": \"Gribok4E\"", "Copyright (c) 2026 Glib Tereshchenko"],
   "testData": [
     { "file": "plugins/forge/tests/fixtures/results/", "kinds": ["id"], "why": "made-up run ids of test result files" },
     { "file": "plugins/forge/tests/fixtures/05-build-verify/results/", "kinds": ["id"], "why": "run ids and test ids of TRX result files; the machine name in them is replaced" },

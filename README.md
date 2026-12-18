@@ -15,22 +15,12 @@ Forge never pushes and installs nothing. Read [Limits](#limits) before you rely 
 - Optional: Docker with Compose, for products that start with containers.
 - Optional: Chrome, Chromium or Edge, for the browser checks of a feature with screens. Forge finds the browser itself. To pick one, set the environment variable `FORGE_UI_BROWSER` to the browser file. The value `none` switches the browser checks off; they are then reported as "not run".
 
-## Check your access
-
-The repository is private. This command must print refs without a prompt:
-
-```
-git ls-remote https://github.com/Gribok4E/claude-forge.git
-```
-
-HTTPS needs a stored credential. SSH needs a key in the agent.
-
 ## Install
 
 Install a tag, with the full URL (not `owner/repo`):
 
 ```
-claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.2.0
+claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.2.1
 claude plugin install forge@forge
 ```
 
@@ -205,6 +195,18 @@ Run `forgectl doctor --report` and paste the output. Home paths, names, e-mail a
 
 ## Changes
 
+### 1.2.1
+
+The repository is public and has a licence. Forge behaves as in 1.2.0.
+
+- Licence: MIT. The file `LICENSE` is new.
+- The install needs no stored credential any more. The section "Check your access" is gone.
+
+Changes of the code:
+
+- `hooks/` and `scripts/` did not change.
+- `tests/release.test.js`: the release tests expect the file `LICENSE` and the new licence line.
+
 ### 1.2.0
 
 Read this before you update with a feature in work:
@@ -293,4 +295,4 @@ First release.
 
 ## Licence
 
-Private. All rights reserved. Do not pass it on.
+MIT. See [LICENSE](LICENSE).

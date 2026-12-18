@@ -22,7 +22,7 @@ const ENTRY_KEYS = ['description', 'name', 'source'];
 const PLUGIN_KEYS = ['author', 'description', 'displayName', 'engines', 'homepage', 'keywords', 'name', 'repository', 'version'];
 const ENGINE_KEYS = ['claude-code', 'node'];
 const HEADINGS = [
-  '# Forge', '## Requirements', '## Check your access', '## Install', '## Verify', '## Permissions', '## Commands',
+  '# Forge', '## Requirements', '## Install', '## Verify', '## Permissions', '## Commands',
   '## What runs in every project', '## Switch forge off', '## Update', '## Uninstall', '## Your data', '## Support', '## Limits',
   '## Report a problem', '## For maintainers', '## Changes', '## Licence',
 ];
@@ -152,11 +152,12 @@ test('the privacy allow list names only files that exist and never a value of th
   }
 });
 
-test('.gitattributes and .gitignore hold the lines of the spec; no LICENSE file', repoCase, () => {
+test('.gitattributes and .gitignore hold the lines of the spec; one LICENSE file with the MIT text', repoCase, () => {
   assert.deepStrictEqual(linesOf(path.join(ROOT, '.gitattributes')).filter(Boolean), ATTRIBUTES);
   const ignored = linesOf(path.join(ROOT, '.gitignore'));
   for (const name of IGNORED) assert.ok(ignored.includes(name), '.gitignore has no line ' + name);
-  for (const name of ['LICENSE', 'LICENSE.md', 'LICENSE.txt']) assert.ok(!fs.existsSync(path.join(ROOT, name)), name);
+  for (const name of ['LICENSE.md', 'LICENSE.txt']) assert.ok(!fs.existsSync(path.join(ROOT, name)), name);
+  assert.match(fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8'), /^MIT License\n\nCopyright \(c\) \d{4} /);
 });
 
 test('README: every heading of the outline in order, the change entry of this version, the licence line', repoCase, () => {
@@ -171,7 +172,7 @@ test('README: every heading of the outline in order, the change entry of this ve
   const release = require(path.join(ROOT, 'tools', 'release.js'));
   assert.ok(release.hasChangeEntry(lines.join('\n'), version), `no "### ${version}" under "Changes"`);
   const text = lines.join('\n');
-  assert.match(text, /^Private\. All rights reserved\./m);
+  assert.match(text, /^MIT\. See \[LICENSE\]\(LICENSE\)\.$/m);
   assert.ok(text.includes('Bash(forgectl *)'), 'the allow rule the user may add');
   assert.ok(text.includes('claude plugin marketplace add https://github.com/') && text.includes('.git#forge--v'), 'install from the full URL with a tag');
   assert.ok(text.includes('claude plugin install forge@forge'));
