@@ -83,8 +83,9 @@ function worktrees(repo) {
   return repo.git(['worktree', 'list', '--porcelain']).split(/\r?\n/).filter((line) => line.startsWith('worktree ')).length;
 }
 
+/** A pid that no process has: above the pid limit of Linux and macOS, and not a multiple of 4 as every Windows pid is. */
 function deadPid() {
-  return spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
+  return 2147483645;
 }
 
 test('baseline: the module has the command shape and needs a feature', () => {

@@ -13,11 +13,10 @@ const { createOutput } = require('../scripts/lib/out');
 
 isolateGit();
 const SKIP = process.platform === 'win32' || (process.getuid && process.getuid() === 0);
-/** The pid of a process that has ended. Each test takes a fresh one: Windows soon gives an old pid to a new process. */
-let DEAD = spawnSync(process.execPath, ['-e', '']).pid;
+/** A pid that no process has: above the pid limit of Linux and macOS, and not a multiple of 4 as every Windows pid is. The pid of an ended child is not safe: Windows soon gives it to a new process. */
+const DEAD = 2147483645;
 
 function world(t, options) {
-  DEAD = spawnSync(process.execPath, ['-e', '']).pid;
   const repo = makeRepo({ files: { 'a.txt': 'a\n' } });
   const bin = path.join(repo.root, 'fake-bin');
   fs.mkdirSync(bin);

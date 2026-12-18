@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -14,11 +14,10 @@ const leftovers = require('../scripts/doctor/leftovers');
 
 isolateGit();
 const POSIX = process.platform !== 'win32';
-/** The pid of a process that has ended. Each test takes a fresh one: Windows soon gives an old pid to a new process. */
-let DEAD = spawnSync(process.execPath, ['-e', '']).pid;
+/** A pid that no process has: above the pid limit of Linux and macOS, and not a multiple of 4 as every Windows pid is. The pid of an ended child is not safe: Windows soon gives it to a new process. */
+const DEAD = 2147483645;
 
 function setup(t, options) {
-  DEAD = spawnSync(process.execPath, ['-e', '']).pid;
   const opts = options || {};
   const repo = makeRepo({ files: { 'a.txt': 'a\n', '.gitignore': 'bin/\n.dev/\n' } });
   const bin = path.join(repo.root, 'fake-bin');

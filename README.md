@@ -20,7 +20,7 @@ Forge never pushes and installs nothing. Read [Limits](#limits) before you rely 
 Install a tag, with the full URL (not `owner/repo`):
 
 ```
-claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.2.3
+claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.2.4
 claude plugin install forge@forge
 ```
 
@@ -194,6 +194,16 @@ Run `forgectl doctor --report` and paste the output. Home paths, names, e-mail a
 - The rules for a change of forge itself are in `CLAUDE.md`.
 
 ## Changes
+
+### 1.2.4
+
+A test fix only. Forge itself behaves as in 1.2.3.
+
+- Tests: a test that needs the pid of a process that has ended uses 2147483645. No system gives this pid to a process. Before, the tests used the pid of a child that had ended, and Windows sometimes gave that pid to a new process during the test. Then two clean tests failed on Windows.
+
+Changes of the code:
+
+- `hooks/` and `scripts/` did not change.
 
 ### 1.2.3
 
