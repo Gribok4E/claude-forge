@@ -652,7 +652,8 @@ test('ui-command: check --product needs product.json', async (t) => {
   assert.match((await run(w, ['check', '--product'])).lines[0], /^ui check --product: no docs\/inv\/ui\/product\.json\. Write it in the plan step\./);
 });
 
-async function chromeOrSkip(t, dir) {
+async function chromeOrSkip(t, w) {
+  const dir = w.repo.root || w.repo.top;
   const { realBrowsers } = require('./helpers/ui-browser');
   const found = realBrowsers();
   if (found.length === 0) { t.skip('no Chrome-family browser on this machine'); return false; }
@@ -660,6 +661,7 @@ async function chromeOrSkip(t, dir) {
   fs.mkdirSync(profileDir, { recursive: true });
   const result = await require('../scripts/lib/ui-cdp').probeBrowser(found[0].path, { profileDir, timeoutMs: 8000 });
   if (!result.ok) { t.skip('the browser did not start here: ' + result.reason); return false; }
+  w.ctx.env = Object.assign({}, w.ctx.env, { FORGE_UI_BROWSER: found[0].path });
   return true;
 }
 
@@ -670,7 +672,7 @@ function b08Lines(result) {
 test('ui-command: check --kit and --files run B08 through the CLI; sabotage 1 (no :hover selector) is red; ran and byRule are recorded', { timeout: 120000 }, async (t) => {
   const real = require('./fixtures/10-frontend-track/real-world');
   const w = real.makeWorld(t);
-  if (!(await chromeOrSkip(t, w.repo.root || w.repo.top))) return;
+  if (!(await chromeOrSkip(t, w))) return;
   w.gen();
   const clean = await run(w, ['check', '--kit']);
   assert.deepStrictEqual(b08Lines(clean), [], clean.lines.join('\n'));
@@ -697,7 +699,7 @@ test('ui-command: check --kit and --files run B08 through the CLI; sabotage 1 (n
 test('ui-command: the untouched seed kit passes B08 (every hover, focus and active state changes a checked property)', { timeout: 120000 }, async (t) => {
   const real = require('./fixtures/10-frontend-track/real-world');
   const w = real.makeWorld(t);
-  if (!(await chromeOrSkip(t, w.repo.root || w.repo.top))) return;
+  if (!(await chromeOrSkip(t, w))) return;
   fs.cpSync(path.join(__dirname, '..', 'templates', 'ui', 'seed-kit'), path.join(w.ui, 'kit'), { recursive: true });
   w.gen();
   const result = await run(w, ['check', '--kit']);
