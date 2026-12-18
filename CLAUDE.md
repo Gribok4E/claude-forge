@@ -54,7 +54,7 @@ This file is for people, and for Claude, who change the plugin. Users of forge d
 - Switches for a test run: `FORGE_DOCKER_TESTS=0` skips the tests that start real containers. `FORGE_TEST_CLAUDE=1` also runs the tests that start the `claude` CLI. `FORGE_STAGE_CHECK=1` fails when a file that the catalogue lists up to the stage of `plugin.json` is missing: use it at the end of a stage.
 - `tests/walk.test.js` walks one feature through the real CLI and the real hooks. Add a step there when a new command or gate is built. Its last test lists the built steps that are not walked yet.
 - Break the module on purpose and see the test fail before you trust it.
-- CI (`.github/workflows/test.yml`) runs all tests on macOS, Windows and Linux with Node 22 and 24. Every job must be green. A Windows job takes about 35 minutes, so its limit is 60.
+- CI (`.github/workflows/test.yml`) runs all tests in 4 jobs: macOS, Windows and Linux on Node 24, and Linux on Node 22, the floor of `engines`. Every job must be green. macOS and Windows run one Node only: GitHub often has no free macOS runner, and a Windows job takes about 35 minutes, so its limit is 60.
 - CI sets `TEMP` and `TMP` to the runner temp folder. The default temp path on the Windows runner is a short 8.3 name (`RUNNER~1`), and git prints the long name, so path checks would fail.
 
 ## Sessions

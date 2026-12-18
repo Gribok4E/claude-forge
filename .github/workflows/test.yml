@@ -16,6 +16,11 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
         node: [22, 24]
+        exclude:
+          - os: macos-latest
+            node: 22
+          - os: windows-latest
+            node: 22
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 30 }}
     steps:
