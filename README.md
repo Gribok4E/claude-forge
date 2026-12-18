@@ -201,11 +201,12 @@ The repository is public and has a licence. Forge behaves as in 1.2.0.
 
 - Licence: MIT. The file `LICENSE` is new.
 - The install needs no stored credential any more. The section "Check your access" is gone.
+- The tests run on every push to `main` and on every pull request, on macOS, Windows and Linux. Before, they ran by hand only.
 
 Changes of the code:
 
 - `hooks/` and `scripts/` did not change.
-- `tests/release.test.js`: the release tests expect the file `LICENSE` and the new licence line.
+- `tests/release.test.js`: the release tests expect the file `LICENSE`, the new licence line, and a CI file with pinned actions that starts by itself.
 
 ### 1.2.0
 

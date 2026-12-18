@@ -209,16 +209,19 @@ test('README and CLAUDE.md: the Node floor of engines, the browser switch, and a
   assert.deepStrictEqual(named.filter((name) => /^scripts\/[a-z-]+\.js$/.test(name)).map((name) => name.slice(8)).sort(), top, 'every program in scripts/ is in the layout');
 });
 
-test('the CI file starts by hand only, has no comment and runs the tests on three systems from the Node floor', repoCase, () => {
+test('the CI file starts on a push to main, on a pull request and by hand, pins its actions, has no comment and runs the tests on three systems from the Node floor', repoCase, () => {
   const file = path.join(ROOT, '.github', 'workflows', 'test.yml');
   assert.ok(fs.existsSync(file), '.github/workflows/test.yml is missing');
   const lines = linesOf(file);
   const text = lines.join('\n');
   const start = lines.indexOf('on:');
   assert.ok(start >= 0, 'no "on:" block');
-  assert.strictEqual(lines[start + 1].trim(), 'workflow_dispatch:');
-  assert.match(lines[start + 2], /^\S/, 'workflow_dispatch is the only trigger');
-  assert.doesNotMatch(text, /^\s*(push|pull_request|schedule):/m, 'a trigger that starts by itself');
+  assert.deepStrictEqual(lines.slice(start + 1, start + 5).map((line) => line.trim()), ['push:', 'branches: [main]', 'pull_request:', 'workflow_dispatch:']);
+  assert.match(lines[start + 5], /^\S/, 'a trigger that the list does not hold');
+  assert.doesNotMatch(text, /^\s*(schedule|pull_request_target):/m, 'a trigger that the list does not hold');
+  const uses = lines.filter((line) => /^\s+- uses: /.test(line));
+  assert.ok(uses.length > 0 && uses.every((line) => /^\s+- uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40}$/.test(line)), 'an action that is not pinned to a commit');
+  assert.match(text, /^permissions:\n {2}contents: read$/m, 'the token can do more than read');
   assert.ok(lines.every((line) => !/#/.test(line)), 'a comment');
   assert.match(text, /^\s+- run: node plugins\/forge\/tests\/run\.js$/m, 'the test command of CLAUDE.md');
   for (const os of ['macos-latest', 'windows-latest', 'ubuntu-latest']) assert.ok(text.includes(os), 'no runner ' + os);
