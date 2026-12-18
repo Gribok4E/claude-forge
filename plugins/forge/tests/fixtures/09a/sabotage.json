@@ -125,6 +125,7 @@
   {
     "name": "up-restarts",
     "step": [
+      "up-again",
       "up-is-idempotent"
     ],
     "edits": [
