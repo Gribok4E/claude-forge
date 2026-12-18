@@ -197,16 +197,19 @@ Run `forgectl doctor --report` and paste the output. Home paths, names, e-mail a
 
 ### 1.2.1
 
-The repository is public and has a licence. Forge behaves as in 1.2.0.
+The repository is public and has a licence. Two small fixes for Linux and Windows. On macOS forge behaves as in 1.2.0.
 
 - Licence: MIT. The file `LICENSE` is new.
 - The install needs no stored credential any more. The section "Check your access" is gone.
-- The tests run on every push to `main` and on every pull request. Before, they ran by hand only. macOS must be green. Windows and Linux run too, but some tests still fail there and do not stop the run.
+- The tests run on every push to `main` and on every pull request. Before, they ran by hand only. macOS and Linux must be green. Windows runs too, but some tests still fail there and do not stop the run.
+- `lib/coverage.js`: a coverage report that names a file in another letter case is matched on a file system that tells case apart (Linux).
+- `lib/selfwalk.js`: the global git config is `/dev/null`. Git for Windows refuses the Windows name of the null device.
+- Tests: the case checks, the real-browser checks and one cold start check hold on Linux. The four real-browser tests are skipped on a runner where the browser does not start in 8 seconds.
 - `tests/canary.test.js`: one test used a `node --test` line that works on Node 26 only. It now works from Node 22.
 
 Changes of the code:
 
-- `hooks/` and `scripts/` did not change.
+- `hooks/` did not change. In `scripts/` only `lib/coverage.js` and `lib/selfwalk.js` changed, as written above.
 - `tests/release.test.js`: the release tests expect the file `LICENSE`, the new licence line, and a CI file with pinned actions that starts by itself.
 
 ### 1.2.0
