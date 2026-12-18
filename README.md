@@ -20,7 +20,7 @@ Forge never pushes and installs nothing. Read [Limits](#limits) before you rely 
 Install a tag, with the full URL (not `owner/repo`):
 
 ```
-claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.2.1
+claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.2.2
 claude plugin install forge@forge
 ```
 
@@ -157,7 +157,7 @@ Nothing is sent anywhere.
 | macOS | Desktop app, local | not tested | run: forgectl guide machine-check |
 | Windows | Terminal CLI | not tested | the script tests did not run there yet |
 | Windows | Desktop app, local | not tested | run: forgectl guide machine-check |
-| Linux | Terminal CLI | not tested | the script tests did not run there yet |
+| Linux | Terminal CLI | script tests only | the script tests pass in CI; run: forgectl guide machine-check |
 | every system | Cloud, claude.ai, Cowork | not supported | no user plugins |
 
 ## Limits
@@ -168,7 +168,7 @@ Nothing is sent anywhere.
 4. Where Node cannot start, every Edit, Write and shell call is blocked in every project until Node is fixed or forge is disabled.
 5. Forge installs nothing. A missing tool turns checks into "not verified".
 6. The data-target check reads config files and listed environment names. A host that code builds at run time is not seen.
-7. Windows and Linux: not tested until the script tests and the guide `machine-check` ran there. This includes the browser checks: forge talks to the browser through a pipe, and that was run on macOS only.
+7. Linux: the script tests pass in CI, but no person ran the guide `machine-check` there. Windows: not tested, some script tests still fail there. The browser checks ran with a real browser on macOS and, in the script tests, on Linux: forge talks to the browser through a pipe.
 8. Not supported: claude.ai, Cowork, cloud sessions, desktop SSH and WSL sessions, `claude -p --bare`.
 9. Headless runs: every question of the shell guard is a deny.
 10. Lessons are personal and stay on one machine. They are not synced.
@@ -194,6 +194,24 @@ Run `forgectl doctor --report` and paste the output. Home paths, names, e-mail a
 - The rules for a change of forge itself are in `CLAUDE.md`.
 
 ## Changes
+
+### 1.2.2
+
+Two fixes of `forgectl clean`, and a first set of fixes for Windows. Linux is now "script tests only".
+
+- `forgectl clean --drop <worktree>` under the sandbox: forge refuses and deletes nothing, also when the worktree has no changes. Before, git deleted the folder with its uncommitted files and then stopped at the record. The output prints the git commands for a terminal outside Claude Code, also for the branches of these worktrees.
+- `forgectl clean --drop <branch>` for a branch whose worktree is still there: the message names the real reason and the command that drops both. Before, it said "is never deleted by forge". That text stays for what forge never deletes, such as the main worktree, the current branch and the base branches.
+- A cold start no longer fails when a temp folder cannot be deleted at the end. The record names the folder under `left`. A folder in the temp root of forge stays in the list, and `forgectl clean` removes it later. On Windows a process that has not ended yet holds its folder.
+- Support: Linux with the terminal CLI is "script tests only". The script tests pass in CI there. Windows stays "not tested".
+- Windows tests: the CI run uses a temp folder with a long path, and tests no longer expect a sandbox, a letter case of `.cmd`, a launcher named `dev` or a process start time there. The run on Windows is still not required to be green.
+
+Changes of the code:
+
+- `hooks/` did not change.
+- `scripts/commands/clean.js`, `scripts/lib/cleaner.js`: the two fixes of `forgectl clean`.
+- `scripts/lib/coldstart.js`: the delete of the temp folders never throws.
+- `scripts/lib/ctx.js`, `scripts/lib/protected-sandbox.js`: the ctx holds the platform, and the sandbox line reads it. The behaviour does not change.
+- `rules/support.json`: the Linux row.
 
 ### 1.2.1
 

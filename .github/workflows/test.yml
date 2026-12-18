@@ -28,3 +28,6 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: node plugins/forge/tests/run.js
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}

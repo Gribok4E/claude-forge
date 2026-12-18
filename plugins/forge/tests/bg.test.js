@@ -168,7 +168,7 @@ test('bg: pickGateJobs follows the table, the conditions and the command list', 
   const rules = { gateJobs: { spec: [{ job: 'ghost', argv: ['ghost-command'], when: 'always' }, { job: 'odd', argv: ['status'], when: 'sometimes' }, { job: 's', argv: ['status'], when: 'hasStack' }] } };
   assert.strictEqual(bg.hasStack(ctx), false);
   assert.deepStrictEqual(bg.pickGateJobs(ctx, 'spec', { rules }).map((row) => row.skip), ['no-command', 'when', 'when']);
-  repo.write('dev', '#!/bin/sh\n');
+  repo.write(process.platform === 'win32' ? 'dev.cmd' : 'dev', '#!/bin/sh\n');
   assert.strictEqual(bg.hasStack(ctx), true);
   assert.deepStrictEqual(bg.pickGateJobs(ctx, 'spec', { rules }).map((row) => row.skip), ['no-command', 'when', null]);
 });

@@ -35,6 +35,10 @@ function world(t, options) {
   });
   return {
     repo, ctx, lines, open,
+    /** The state after git deleted the folder and stopped at the record. */
+    gone(...agents) {
+      for (const one of agents) fs.rmSync(one.dir, { recursive: true, force: true });
+    },
     steps: () => lines.filter((line) => line.startsWith('  git -C ')),
     /** An agent worktree with its branch. A read-only record folder plays the sandbox: git deletes the checkout, then stops at the record. */
     agent(name, options) {
@@ -82,50 +86,92 @@ function world(t, options) {
   };
 }
 
-test('tier M dead end: --drop deletes the folders, git cannot drop the records; the printed commands make --check green', { skip: SKIP }, async (t) => {
+test('tier M --drop of a blocked worktree is refused: nothing is deleted, and the printed commands make --check green', { skip: SKIP }, async (t) => {
   const w = world(t);
   const a = w.agent('a1', { dirty: true });
   const b = w.agent('b2', { dirty: true });
   const drop = await w.run('--drop', [a.wt, b.wt].join(','));
   assert.strictEqual(drop.code, 1);
-  assert.ok(!fs.existsSync(a.dir) && !fs.existsSync(b.dir), 'git deleted the folders first, as in the run');
+  assert.ok(fs.existsSync(path.join(a.dir, 'left.txt')) && fs.existsSync(path.join(b.dir, 'left.txt')), 'the uncommitted files stay');
   const text = w.lines.join('\n');
-  assert.ok(text.includes('outside Claude Code:'), text);
-  assert.ok(!/allowWrite|--drop <ids>/.test(text), 'no advice that does not work: ' + text);
-  assert.ok(!text.includes('worktree remove'), 'the folders are gone, prune is enough: ' + text);
+  assert.ok(w.lines.includes('removed 0'), text);
+  assert.ok(w.lines.includes('not dropped 4: 2 worktrees, 2 branches. The sandbox blocks .git/worktrees, so nothing was deleted'), text);
+  assert.ok(w.lines.includes('The user runs these commands in a terminal outside Claude Code. They delete the uncommitted files of these worktrees:'), text);
+  assert.ok(!/allowWrite|--drop <ids>|deleted only the folder/.test(text), 'no advice that does not work: ' + text);
+  assert.strictEqual(w.steps().filter((line) => line.includes('worktree remove --force')).length, 2, text);
+  assert.strictEqual((await w.run('--check')).code, 1, 'the refusal changed nothing');
+  await w.run('--drop', [a.wt, b.wt].join(','));
   w.terminal();
   const check = await w.run('--check');
   assert.strictEqual(check.code, 0, w.lines.join('\n'));
   assert.strictEqual(w.repo.git(['branch', '--list', 'forge/*']), '');
 });
 
-test('tier M --drop that git stops half way: the output names the deleted folders and the lost files, and a kept branch stays', { skip: SKIP }, async (t) => {
+test('tier M --drop is refused as a whole: a named branch, a kept branch and a worktree that was not named all stay', { skip: SKIP }, async (t) => {
   const w = world(t);
   const a = w.agent('a1', { dirty: true });
   const b = w.agent('b2', { dirty: true });
-  fs.writeFileSync(path.join(b.dir, 'more.txt'), 'x\n');
   const c = w.agent('c3', { dirty: true });
+  const temp = created.makeTemp(w.ctx, { purpose: 'x', pid: DEAD });
   assert.strictEqual((await w.run('--keep', a.br, '--reason', 'look later')).code, 0, w.lines.join('\n'));
   const keptSha = w.repo.git(['rev-parse', a.branch]);
-  const drop = await w.run('--drop', [a.wt, b.wt, b.br].join(','));
+  for (let round = 0; round < 2; round += 1) {
+    const drop = await w.run('--drop', [a.wt, b.wt, b.br].join(','));
+    assert.strictEqual(drop.code, 1);
+    const text = w.lines.join('\n');
+    assert.ok(w.lines.includes('not dropped 3: 2 worktrees, 1 branch. The sandbox blocks .git/worktrees, so nothing was deleted'), text);
+    for (const id of [a.wt, b.wt, b.br]) assert.ok(w.lines.some((line) => line.startsWith(`  ${id} `)), id + '\n' + text);
+    assert.ok(!text.includes(a.branch) && !text.includes(c.dir), 'only what was named is in the commands: ' + text);
+    for (const one of [a, b, c]) assert.ok(fs.existsSync(path.join(one.dir, 'left.txt')), 'no folder is deleted');
+    assert.ok(fs.existsSync(temp.path), 'the run removed nothing else');
+  }
+  assert.strictEqual(w.repo.git(['rev-parse', a.branch]), keptSha, 'a kept branch is not touched');
+  assert.notStrictEqual(w.repo.git(['branch', '--list', b.branch]), '');
+});
+
+test('tier M --drop of a blocked worktree with no changes is refused too, also after --keep; an open id in the same command is named', { skip: SKIP }, async (t) => {
+  const w = world(t);
+  const a = w.agent('a1');
+  const b = w.agent('b2');
+  fs.mkdirSync(path.join(w.repo.top, '.git', 'info'), { recursive: true });
+  fs.writeFileSync(path.join(w.repo.top, '.git', 'info', 'exclude'), 'cache/\n');
+  fs.mkdirSync(path.join(a.dir, 'cache'));
+  fs.writeFileSync(path.join(a.dir, 'cache', 'big.bin'), 'x\n');
+  assert.strictEqual((await w.run('--keep', b.wt, '--reason', 'later')).code, 0, w.lines.join('\n'));
+  const temp = created.makeTemp(w.ctx, { purpose: 'x', pid: DEAD });
+  const outside = path.join(w.repo.root, 'free');
+  w.repo.git(['worktree', 'add', '-q', '-b', 'forge/feat/wt-free', outside]);
+  fs.writeFileSync(path.join(outside, 'left.txt'), 'x\n');
+  const free = created.add(w.ctx, { kind: 'worktree', ref: outside, pid: DEAD }).id;
+  const drop = await w.run('--drop', [a.wt, b.wt, free].join(','));
   assert.strictEqual(drop.code, 1);
-  assert.ok(!fs.existsSync(a.dir) && !fs.existsSync(b.dir), 'git deleted the folders first, as in the run');
+  const text = w.lines.join('\n');
+  assert.ok(fs.existsSync(path.join(a.dir, 'cache', 'big.bin')) && fs.existsSync(b.dir), 'no folder is deleted: ' + text);
+  assert.ok(fs.existsSync(path.join(outside, 'left.txt')) && fs.existsSync(temp.path), 'nothing else is removed: ' + text);
+  assert.ok(w.lines.some((line) => line.startsWith('not dropped ') && line.includes('2 worktrees')), text);
+  assert.ok(w.lines.includes(`also not dropped in this run: ${free}. The sandbox does not block them: forgectl clean --drop ${free}`), text);
+  assert.strictEqual((await w.run('--drop', free)).code, 1, 'the open id alone is dropped; the blocked ones keep the exit code 1');
+  assert.ok(!fs.existsSync(outside) && fs.existsSync(b.dir), w.lines.join('\n'));
+});
+
+test('tier M plain clean of a blocked worktree with no changes: the output names the deleted folders, and no file is lost', { skip: SKIP }, async (t) => {
+  const w = world(t);
+  const a = w.agent('a1');
+  const b = w.agent('b2');
+  const run = await w.run();
+  assert.strictEqual(run.code, 1);
+  assert.ok(!fs.existsSync(a.dir) && !fs.existsSync(b.dir), 'git deleted the folders first');
   const text = w.lines.join('\n');
   assert.ok(w.lines.includes('deleted only the folder of 2: 2 worktrees. git keeps their records (the sandbox stopped git)'), text);
-  assert.ok(w.lines.some((line) => line.startsWith(`  ${a.wt} worktree `) && line.endsWith('lost 1 uncommitted file')), text);
-  assert.ok(w.lines.some((line) => line.startsWith(`  ${b.wt} worktree `) && line.endsWith('lost 2 uncommitted files')), text);
-  assert.ok(w.lines.includes('blocked 1: 1 branch'), text);
-  assert.ok(!/blocked [23]/.test(text), 'a deleted folder is not blocked: ' + text);
+  assert.ok(w.lines.some((line) => line.startsWith(`  ${a.wt} worktree `) && line.endsWith('no uncommitted file lost')), text);
   assert.ok(!/^freed 0 B$/m.test(text), 'the deleted folders freed space: ' + text);
-  assert.ok(fs.existsSync(path.join(c.dir, 'left.txt')), 'dirty work that was not named stays');
-  assert.strictEqual(w.repo.git(['rev-parse', a.branch]), keptSha, 'a kept branch is not touched');
-  assert.notStrictEqual(w.repo.git(['branch', '--list', c.branch]), '');
+  assert.ok(!text.includes('worktree remove'), 'the folders are gone, prune is enough: ' + text);
 });
 
 test('tier M loop: after the failed run, clean and --check each print the same way out, and no removal is claimed', { skip: SKIP }, async (t) => {
   const w = world(t);
-  const a = w.agent('a1', { dirty: true });
-  await w.run('--drop', a.wt);
+  w.agent('a1');
+  await w.run();
   const again = await w.run();
   assert.strictEqual(again.code, 1);
   assert.ok(w.lines.includes('removed 0'), 'the record is still there: ' + w.lines.join('\n'));
@@ -217,8 +263,8 @@ test('kept for later: --keep takes the records and the branches that the sandbox
   const w = world(t);
   const a = w.agent('a1', { dirty: true });
   const b = w.agent('b2', { lock: true });
-  fs.rmSync(b.dir, { recursive: true, force: true });
-  await w.run('--drop', a.wt);
+  w.gone(a, b);
+  await w.run();
   const ids = ['prune', a.br, b.br].join(',');
   const way = `or ask the user to keep them for now: forgectl clean --keep ${ids} --reason "<text>". The finish report then lists them with these commands.`;
   assert.ok(w.lines.includes(way), w.lines.join('\n'));
@@ -250,7 +296,8 @@ test('kept for later: --keep takes the records and the branches that the sandbox
 test('kept for later: one record alone; --drop prune takes a kept record again, and no record means nothing to keep', { skip: SKIP }, async (t) => {
   const w = world(t);
   const a = w.agent('a1', { dirty: true });
-  await w.run('--drop', a.wt);
+  w.gone(a);
+  await w.run();
   assert.strictEqual((await w.run('--keep', a.wt, '--reason', 'later')).code, 0);
   assert.strictEqual((await w.run('--check')).code, 1, 'the branch still needs a decision');
   assert.strictEqual((await w.run('--drop', 'prune')).code, 1, 'the sandbox still blocks it');
@@ -281,7 +328,8 @@ test('kept for later: work that would be lost is named apart, and other kinds ar
 test('kept for later: the approval of finish leaves the kept branch and record alone', { skip: SKIP }, async (t) => {
   const w = world(t, { arm: true });
   const a = w.agent('a1', { dirty: true });
-  await w.run('--drop', a.wt);
+  w.gone(a);
+  await w.run();
   assert.strictEqual((await w.run('--keep', 'prune,' + a.br, '--reason', 'later')).code, 0, w.lines.join('\n'));
   w.ctx.origin = 'typed';
   approveFixture(w.ctx, 'finish', { 'docs/feat/spec.md': 'sha256:x' });
@@ -322,7 +370,8 @@ test('--keep does not push the removal: it says that the user keeps the branch, 
   const w = world(t);
   const a = w.agent('a1', { dirty: true });
   const b = w.agent('b2', { dirty: true });
-  await w.run('--drop', [a.wt, b.wt].join(','));
+  w.gone(a, b);
+  await w.run();
   assert.strictEqual((await w.run('--keep', a.br, '--reason', 'I look at it later')).code, 0, w.lines.join('\n'));
   await w.run('--keep', 'prune,' + b.br, '--reason', 'no terminal now');
   assert.deepStrictEqual(w.lines.slice(1), [
@@ -340,7 +389,8 @@ test('--check names the way that works: a blocked record goes to the user first,
   const w = world(t);
   const a = w.agent('a1', { dirty: true });
   const b = w.agent('b2', { dirty: true });
-  await w.run('--drop', a.wt);
+  w.gone(a);
+  await w.run();
   const c = w.agent('c3');
   assert.strictEqual((await w.run('--check')).code, 1);
   const text = w.lines.join('\n');

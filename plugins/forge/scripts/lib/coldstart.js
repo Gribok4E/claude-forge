@@ -65,6 +65,19 @@ function isDir(dir) {
 }
 
 /**
+ * Delete a temp folder of a cold start. A folder that a process still holds stays, and forgectl clean removes it later.
+ * <remarks>Never throws: the record of the cold start is worth more than the folder. Windows refuses to delete the folder of a process that has not ended yet.</remarks>
+ */
+function removeQuiet(dir) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (err) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * The environment of every launcher call in a cold start: strippedEnv(homeDir, baseEnv, platform?) -> env object.
  * @remarks Only PATH, the temp home, TMPDIR and LANG pass, plus the Windows system names and the cache folders that exist. A shell variable of the user never passes.
  */
@@ -536,6 +549,7 @@ async function execute(ctx, options, pre) {
   const neighbourLive = pre.neighbourRun ? liveUrl(pre.neighbourRun) : null;
   const neighbourBefore = neighbourLive ? await getStatus(neighbourLive) : 0;
   let wroteToTempHome = [];
+  let left = [];
   try {
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
     const cloned = runner.check('clone', (step) => {
@@ -562,8 +576,7 @@ async function execute(ctx, options, pre) {
     }
   } finally {
     if (!options.keep) {
-      fs.rmSync(clone, { recursive: true, force: true, maxRetries: 3 });
-      fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+      left = [clone, home].filter((dir) => !removeQuiet(dir));
       if (!fs.existsSync(clone)) noteGone(ctx, cloneId);
       if (!fs.existsSync(home)) noteGone(ctx, homeId);
     }
@@ -583,6 +596,7 @@ async function execute(ctx, options, pre) {
   });
   if (state.leaks) record.leaks = state.leaks;
   if (options.keep) record.kept = { clone, home };
+  else if (left.length > 0) record.left = left;
   return record;
 }
 

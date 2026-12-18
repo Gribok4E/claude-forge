@@ -266,7 +266,7 @@ test('--repair rebuilds a damaged registry.json from the ledgers and says so; a 
   }
 });
 
-test('sandbox FAIL: the settings block is printed in full and parses as JSON; --sandbox-block prints only it; --json points to it', async () => {
+test('sandbox FAIL: the settings block is printed in full and parses as JSON; --sandbox-block prints only it; --json points to it', { skip: process.platform === 'win32' && 'Windows has no sandbox: the check warns there' }, async () => {
   const repo = makeRepo({ files: { 'src/app.js': 'x\n' } });
   try {
     const dir = path.join(repo.root, 'checks');

@@ -139,7 +139,7 @@ function isProtected(facts) {
  */
 function weakenedLine(ctx) {
   try {
-    return isProtected(state({ env: ctx.env, repo: ctx.repo, personal: ctx.personal })) ? null : WEAKENED;
+    return isProtected(state({ env: ctx.env, repo: ctx.repo, personal: ctx.personal, platform: ctx.platform })) ? null : WEAKENED;
   } catch (err) {
     return WEAKENED;
   }

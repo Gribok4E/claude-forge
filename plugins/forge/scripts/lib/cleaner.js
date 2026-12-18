@@ -140,7 +140,7 @@ function blockedRecords(ctx, worktrees) {
 }
 
 /**
- * What a plan wants to remove and git cannot change from here: { items: [{ entry, reason, locked }], records }.
+ * What a plan wants to remove and git cannot change from here: { items: [{ entry, reason, locked, path }], records }. path: the worktree folder.
  * <remarks>records: true when a dead worktree record of the plan is blocked. A branch is blocked together with its worktree.</remarks>
  */
 function blockedOf(ctx, w, cleanPlan) {
@@ -149,7 +149,7 @@ function blockedOf(ctx, w, cleanPlan) {
   const items = [];
   for (const entry of cleanPlan.remove) {
     const wt = entry.kind === 'worktree' ? worktreeAt(w, entry.ref) : entry.kind === 'branch' ? w.worktrees.find((item) => item.branch === entry.ref) : null;
-    if (wt && isClosed(wt.path)) items.push({ entry, reason: 'operation not permitted', locked: entry.kind === 'worktree' && wt.locked });
+    if (wt && isClosed(wt.path)) items.push({ entry, reason: 'operation not permitted', locked: entry.kind === 'worktree' && wt.locked, path: wt.path });
   }
   return { items, records: cleanPlan.records.some((record) => isClosed(record.path)) };
 }
@@ -306,7 +306,11 @@ function judgeBranch(ctx, w, entry, force) {
   }
   if (!refExists(w.top, name)) return { action: 'gone' };
   const holder = w.worktrees.find((item) => item.branch === name && !item.prunable && fs.existsSync(item.path));
-  if (holder && !w.removing.has(paths.canon(holder.path))) return { action: 'keep', reason: 'its worktree is still there', ask: true };
+  if (holder && !w.removing.has(paths.canon(holder.path))) {
+    const owner = created.list(ctx).find((item) => item.kind === 'worktree' && paths.same(item.ref, holder.path));
+    const open = owner && !gate(ctx, w, owner) && judgeWorktree(ctx, w, owner, true).action === 'remove';
+    return { action: 'keep', reason: 'its worktree is still there', ask: true, holder: open ? owner.id : null };
+  }
   const target = featureBranchOf(ctx, w, entry);
   let ahead = null;
   try {
@@ -601,7 +605,7 @@ function plan(ctx, options) {
   const w = world(ctx, opts);
   const entries = created.list(ctx).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
   const out = {
-    phase: w.phase, remove: [], gone: [], keep: [], wait: [], stay: [], unknown: [], images: [], refused: [], notKept: [],
+    phase: w.phase, remove: [], gone: [], keep: [], wait: [], stay: [], unknown: [], images: [], refused: [], notKept: [], named: Array.from(drop),
     doneFeatures: doneFeatures(w), records: [], keptRecords: keptRecordsOf(ctx, w, entries, drop), prunable: 0, foreignWorktrees: 0,
     launcher: Boolean(launcherUp(ctx)), docker: null, bytes: 0,
   };
@@ -612,7 +616,7 @@ function plan(ctx, options) {
       if (entry.kind === 'worktree') w.removing.add(paths.canon(entry.ref));
       out.remove.push(Object.assign(sized(entry, sizes), { force: true }));
     } else if (forced.action === 'gone') out.gone.push(entry);
-    else out.refused.push({ id: entry.id, ref: entry.ref, reason: forced.reason });
+    else out.refused.push({ id: entry.id, ref: entry.ref, reason: forced.reason, never: Boolean(forced.never), holder: forced.holder || null });
   };
   for (const entry of entries) {
     let found = gate(ctx, w, entry) || judge(ctx, w, entry, { force: entry.kind === 'image' && opts.images === true });

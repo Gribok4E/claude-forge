@@ -270,6 +270,8 @@ test('coldstart: --level never refuses a low level and reports 0..5', async (t) 
   assert.match(out[0], /^coldstart skipped .* level 0/);
 });
 
+const LIBUV_ADDS = ['HOMEDRIVE', 'HOMEPATH', 'LOGONSERVER', 'PROMPT', 'SYSTEMDRIVE', 'SYSTEMROOT', 'USERDOMAIN', 'USERNAME', 'WINDIR'];
+
 test('coldstart: environment is stripped', async (t) => {
   const base = { PATH: '/bin', HOME: '/real/home', SECRET_TOKEN: 'x', AWS_PROFILE: 'prod', DOCKER_HOST: 'unix:///run/docker.sock', NUGET_PACKAGES: path.join(__dirname, 'no-such-folder'), npm_config_cache: __dirname };
   const env = coldstart.strippedEnv('/tmp/h-1', base, 'linux');
@@ -292,7 +294,7 @@ test('coldstart: environment is stripped', async (t) => {
   const record = await coldstart.runColdstart(ctx, opts);
   assert.equal(firstRed(record), 'doctor');
   const seen = JSON.parse(fs.readFileSync(path.join(tmp, 'toy-env.json'), 'utf8')).filter((name) => !/^(__CF|__PYVENV|npm_|NODE_)/.test(name));
-  const allowed = new Set(['PATH', 'HOME', 'USERPROFILE', 'DOTNET_CLI_HOME', 'TMPDIR', 'LANG', 'SystemRoot', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA', 'PWD', 'OLDPWD', 'SHLVL', '_']);
+  const allowed = new Set(['PATH', 'HOME', 'USERPROFILE', 'DOTNET_CLI_HOME', 'TMPDIR', 'LANG', 'SystemRoot', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA', 'PWD', 'OLDPWD', 'SHLVL', '_'].concat(LIBUV_ADDS));
   assert.deepEqual(seen.filter((name) => !allowed.has(name)), []);
   assert.ok(record.steps.every((s) => s.name !== 'up'), 'a red step skips the rest');
 });

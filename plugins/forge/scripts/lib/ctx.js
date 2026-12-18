@@ -98,6 +98,7 @@ function createCtx(options) {
     cwd: realOrSame(opts.cwd || process.cwd()),
     sessionId: (typeof opts.sessionId === 'string' && opts.sessionId) || env.CLAUDE_CODE_SESSION_ID || null,
     env,
+    platform: opts.platform || process.platform,
     gate: null,
     gateArgs: [],
     repo: null, branch: null, controlRoot: null, tempRoot: null, lookup: null, feature: null,

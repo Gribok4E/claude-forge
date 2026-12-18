@@ -43,10 +43,14 @@ function sandboxOnConfig() {
   return sandboxConfig;
 }
 
-/** A ctx with origin 'test' for a temp repo of makeRepo (or a path). options go to createCtx. Without options.env the sandbox counts as on. */
+/**
+ * A ctx with origin 'test' for a temp repo of makeRepo (or a path). options go to createCtx. Without options.env the sandbox counts as on.
+ * <remarks>Windows has no sandbox. There a ctx whose config folder is sandboxOnConfig() gets the platform "linux", so that the sandbox can count as on.</remarks>
+ */
 function ctxFor(repo, options) {
   const opts = Object.assign({ cwd: topOf(repo), origin: 'test', command: 'test', stream: sink }, options);
   opts.env = opts.env || envFor(repo, { CLAUDE_CONFIG_DIR: sandboxOnConfig() });
+  if (process.platform === 'win32' && !opts.platform && sandboxConfig && opts.env.CLAUDE_CONFIG_DIR === sandboxConfig) opts.platform = 'linux';
   return createCtx(opts);
 }
 

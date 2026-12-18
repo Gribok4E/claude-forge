@@ -70,6 +70,7 @@ function render(record, last) {
   lines.push(` not verified: ${record.notVerified.join(', ')}`);
   if (record.log) lines.push(` failure log: ${record.log}`, ...(last || []));
   if (record.kept) lines.push(` kept: ${record.kept.clone}`);
+  if (record.left) lines.push(` not deleted (a process still holds it): ${record.left.join(', ')}`);
   lines.push(` record: ${record.record}`);
   return lines;
 }

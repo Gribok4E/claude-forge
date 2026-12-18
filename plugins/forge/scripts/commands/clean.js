@@ -190,7 +190,36 @@ function refuseDrops(view) {
   if (view.notKept.length > 0) {
     throw refusal(1, `clean: ${view.notKept[0]} is not a kept item. Run forgectl clean --dry-run to see the ids.`);
   }
-  if (view.refused.length > 0) throw refusal(1, `clean: ${shown(view.refused[0].ref)} is never deleted by forge.`);
+  if (view.refused.length === 0) return;
+  const first = view.refused[0];
+  if (first.never) throw refusal(1, `clean: ${shown(first.ref)} is never deleted by forge.`);
+  const hint = first.holder ? ` Drop the worktree too: forgectl clean --drop ${first.holder},${first.id}` : '';
+  throw refusal(1, `clean: ${shown(first.ref)} was not removed: ${first.reason}.${hint}`);
+}
+
+/** The items of --drop that the sandbox blocks: the worktrees named in the command whose record git cannot change here, and their branches in the plan. */
+function blockedDrops(view) {
+  const trees = view.blocked.items.filter((item) => item.entry.kind === 'worktree' && view.named.includes(item.entry.id));
+  return view.blocked.items.filter((item) => trees.includes(item) || (item.entry.kind === 'branch' && trees.some((tree) => paths.same(tree.path, item.path))));
+}
+
+/**
+ * Refuse a --drop of a blocked worktree and print the commands for the user.
+ * <remarks>Nothing is removed. git would delete the folder with its uncommitted files and then stop at the record.</remarks>
+ */
+function runBlockedDrop(ctx, view, named) {
+  ctx.out.line(head(ctx, view.phase));
+  ctx.out.line('removed 0');
+  ctx.out.line(`not dropped ${named.length}: ${counts(named.map((item) => item.entry))}. The sandbox blocks .git/worktrees, so nothing was deleted`);
+  for (const item of named.slice(0, 8)) ctx.out.line(`  ${item.entry.id} ${(WORDS[item.entry.kind] || [item.entry.kind])[0]} ${shown(item.entry.ref)}`);
+  if (named.length > 8) ctx.out.line(`  ... ${named.length - 8} more`);
+  const other = view.named.filter((id) => !named.some((item) => item.entry.id === id));
+  if (other.length > 0) ctx.out.line(`also not dropped in this run: ${other.join(', ')}. The sandbox does not block them: forgectl clean --drop ${other.join(',')}`);
+  ctx.out.line('The user runs these commands in a terminal outside Claude Code. They delete the uncommitted files of these worktrees:');
+  ctx.out.longLines(manualSteps(ctx.repo.top, named, view.records).map((step) => '  ' + step));
+  ctx.out.line('then: forgectl clean --check. Branches may stay: after the prune forgectl clean removes them, or --keep <id> --reason "<text>" keeps one');
+  ctx.out.long(keepLine((view.records.length > 0 ? ['prune'] : []).concat(named.map((item) => item.entry.id))));
+  return 1;
 }
 
 function runDry(ctx, view) {
@@ -321,6 +350,8 @@ module.exports = {
     if (opts.check) return runCheck(ctx);
     const view = cleaner.plan(ctx, { drop: opts.drop, images: opts.images });
     refuseDrops(view);
+    const named = blockedDrops(view);
+    if (named.length > 0) return runBlockedDrop(ctx, view, named);
     return opts.dryRun ? runDry(ctx, view) : runPlain(ctx, view);
   },
 };

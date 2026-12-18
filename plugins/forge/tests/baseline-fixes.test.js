@@ -189,7 +189,7 @@ test('baseline run: "no tests" that the user confirmed for a base commit holds f
   assert.strictEqual((await exitOf(ctx, ['run', '--wait', '120'])).code, 1, 'another base commit: ask again');
 });
 
-test('BK-105: a job whose pid was reused, or that is far too old, counts as dead', async () => {
+test('BK-105: a job whose pid was reused, or that is far too old, counts as dead', { skip: process.platform === 'win32' && 'the start time of a process is not read on Windows' }, async () => {
   const child = spawn('sleep', ['30']);
   children.push(child);
   const hourAgo = new Date(Date.now() - 3600 * 1000).toISOString();

@@ -53,6 +53,11 @@ function fakeForgectl(dir) {
   return file;
 }
 
+/** The text as the file system compares it: Windows adds the extension in the letter case of PATHEXT. */
+function folded(text) {
+  return process.platform === 'win32' && typeof text === 'string' ? text.toLowerCase() : text;
+}
+
 test('both checks are named like their file and have a run function', () => {
   assert.deepStrictEqual([typedReady.name, typeof typedReady.run], ['typed-ready', 'function']);
   assert.deepStrictEqual([selfApprove.name, typeof selfApprove.run], ['self-approve', 'function']);
@@ -142,9 +147,9 @@ test('self-approve foreign: a program in another PATH folder is found, also behi
     const other = fakeForgectl(path.join(dir, 'other tools'));
     const ownBin = path.join(PLUGIN_ROOT, 'bin');
     assert.strictEqual(selfApprove.foreign({ PATH: empty }, PLUGIN_ROOT), null);
-    assert.strictEqual(selfApprove.foreign({ PATH: [empty, path.dirname(other)].join(path.delimiter) }, PLUGIN_ROOT), other);
+    assert.strictEqual(folded(selfApprove.foreign({ PATH: [empty, path.dirname(other)].join(path.delimiter) }, PLUGIN_ROOT)), folded(other));
     assert.strictEqual(selfApprove.foreign({ PATH: ownBin }, PLUGIN_ROOT), null);
-    assert.strictEqual(selfApprove.foreign({ PATH: [ownBin, path.dirname(other)].join(path.delimiter) }, PLUGIN_ROOT), other);
+    assert.strictEqual(folded(selfApprove.foreign({ PATH: [ownBin, path.dirname(other)].join(path.delimiter) }, PLUGIN_ROOT)), folded(other));
     assert.strictEqual(selfApprove.foreign({}, PLUGIN_ROOT), null);
   });
 });
@@ -162,7 +167,7 @@ test('self-approve run: reads the switch of the ctx and the PATH of the process'
     withEnv({ PATH: empty }, () => assert.deepStrictEqual(selfApprove.run(ctx).status, 'ok'));
     withEnv({ PATH: path.dirname(other) }, () => {
       const result = selfApprove.run(ctx);
-      assert.deepStrictEqual([result.status, result.line.includes(other)], ['fail', true]);
+      assert.deepStrictEqual([result.status, folded(result.line).includes(folded(other))], ['fail', true]);
     });
   } finally {
     repo.cleanup();

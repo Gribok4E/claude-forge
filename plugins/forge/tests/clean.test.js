@@ -134,6 +134,18 @@ test('clean: refusals of --drop and --keep', async (t) => {
   assert.strictEqual(r.message, `clean: ${live.id} is not a kept item. Run forgectl clean --dry-run to see the ids.`);
   r = await exitOf(ctx, ['--drop', feature.id]);
   assert.deepStrictEqual(r, { code: 1, message: 'clean: main is never deleted by forge.' });
+  const held = path.join(repo.root, 'held');
+  repo.git(['worktree', 'add', '-q', '-b', 'forge/feat/wt-held', held]);
+  const tree = created.add(ctx, { kind: 'worktree', ref: held, pid: DEAD });
+  const branch = created.add(ctx, { kind: 'branch', ref: 'forge/feat/wt-held', pid: DEAD });
+  fs.writeFileSync(path.join(held, 'left.txt'), 'x\n');
+  r = await exitOf(ctx, ['--drop', branch.id]);
+  assert.deepStrictEqual(r, { code: 1, message: `clean: forge/feat/wt-held was not removed: its worktree is still there. Drop the worktree too: forgectl clean --drop ${tree.id},${branch.id}` });
+  assert.ok(fs.existsSync(path.join(held, 'left.txt')) && repo.git(['branch', '--list', 'forge/feat/wt-held']) !== '');
+  repo.git(['worktree', 'add', '-q', '-b', 'forge/feat/wt-own', path.join(repo.root, 'own')]);
+  const alone = created.add(ctx, { kind: 'branch', ref: 'forge/feat/wt-own', pid: DEAD });
+  r = await exitOf(ctx, ['--drop', alone.id]);
+  assert.deepStrictEqual(r, { code: 1, message: 'clean: forge/feat/wt-own was not removed: its worktree is still there.' });
   r = await exitOf(ctx, ['--drop', bad.id]);
   assert.strictEqual(r.code, 1);
   assert.match(r.message, /^clean: .*outside is never deleted by forge\.$/);
@@ -251,7 +263,7 @@ test('clean: --drop that fails with EPERM prints the git commands in one block',
   });
   const old = { entry: { id: 'c-old', kind: 'branch', ref: 'forge/feat/T-9' }, reason: 'not merged', ask: true, decided: false };
   const wtRef = path.join(ctx.repo.top, '.claude', 'worktrees', 'agent-1');
-  const view = { phase: 'build', keep: [old], unknown: [], wait: [], images: [], notKept: [], refused: [], foreignWorktrees: 0 };
+  const view = { phase: 'build', keep: [old], unknown: [], wait: [], images: [], notKept: [], refused: [], foreignWorktrees: 0, records: [], named: ['c-wt', 'c-br'], blocked: { items: [], records: false } };
   cleaner.plan = () => view;
   cleaner.apply = async () => ({
     removed: [], bytes: 0, notes: [],
