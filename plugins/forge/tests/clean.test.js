@@ -13,10 +13,12 @@ const clean = require('../scripts/commands/clean');
 
 isolateGit();
 const POSIX = process.platform !== 'win32';
-const DEAD = spawnSync(process.execPath, ['-e', '']).pid;
+/** The pid of a process that has ended. Each test takes a fresh one: Windows soon gives an old pid to a new process. */
+let DEAD = spawnSync(process.execPath, ['-e', '']).pid;
 const SCRIPTS = path.join(__dirname, '..', 'scripts');
 
 function setup(t, options) {
+  DEAD = spawnSync(process.execPath, ['-e', '']).pid;
   const opts = options || {};
   const repo = makeRepo({ files: { 'a.txt': 'a\n' } });
   const bin = path.join(repo.root, 'fake-bin');

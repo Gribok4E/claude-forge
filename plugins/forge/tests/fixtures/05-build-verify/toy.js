@@ -159,4 +159,4 @@ function devArgv(...words) {
   return ['./dev', ...words];
 }
 
-module.exports = { makeToy, approvePlan, resultFiles, devArgv, RESULTS, FEATURE, PLAN, DEV };
+module.exports = { makeToy, approvePlan, resultFiles, devArgv, RESULTS, FEATURE, PLAN, DEV, DEV_CMD };

@@ -58,11 +58,19 @@ const SANDBOX_ON = { sandbox: { enabled: true, failIfUnavailable: true, allowUns
 fs.mkdirSync(path.join(root, 'claude'), { recursive: true });
 fs.writeFileSync(path.join(root, 'claude', 'settings.json'), JSON.stringify(SANDBOX_ON));
 
+const WEAK_LINE = 'Weakened: sandbox off, approvals are not protected against a model';
+
+/**
+ * Run the CLI of a temp plugin: { code, out, err, lines }.
+ * <remarks>Windows has no sandbox, so forge prints the weakened line there in every run. With the sandbox-on config of this file the line is taken out on Windows.</remarks>
+ */
 function forgectl(plugin, cwd, args, env) {
   const result = spawnSync(process.execPath, [path.join(plugin, 'scripts', 'cli.js'), ...args], {
     cwd, env: childEnv(env), encoding: 'utf8', windowsHide: true, timeout: 60000,
   });
-  return { code: result.status, out: result.stdout, err: result.stderr, lines: result.stdout.split('\n').slice(0, -1) };
+  const sandboxOn = process.platform !== 'win32' || (env && env.CLAUDE_CONFIG_DIR) ? null : WEAK_LINE + '\n';
+  const out = sandboxOn ? String(result.stdout).split(sandboxOn).join('') : result.stdout;
+  return { code: result.status, out, err: result.stderr, lines: out.split('\n').slice(0, -1) };
 }
 
 function newRepo(files) {

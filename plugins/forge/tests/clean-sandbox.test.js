@@ -13,9 +13,11 @@ const { createOutput } = require('../scripts/lib/out');
 
 isolateGit();
 const SKIP = process.platform === 'win32' || (process.getuid && process.getuid() === 0);
-const DEAD = spawnSync(process.execPath, ['-e', '']).pid;
+/** The pid of a process that has ended. Each test takes a fresh one: Windows soon gives an old pid to a new process. */
+let DEAD = spawnSync(process.execPath, ['-e', '']).pid;
 
 function world(t, options) {
+  DEAD = spawnSync(process.execPath, ['-e', '']).pid;
   const repo = makeRepo({ files: { 'a.txt': 'a\n' } });
   const bin = path.join(repo.root, 'fake-bin');
   fs.mkdirSync(bin);

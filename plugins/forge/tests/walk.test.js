@@ -379,7 +379,7 @@ test('walk 9: every command of the help list prints its usage and none needs a m
 
 test('walk 10: tier S through the real CLI: intake arms the feature, the spec gate proposes, a typed approval opens code', () => {
   const code = fs.readFileSync(path.join(sample.SAMPLE, 'src', 'Reports', 'ReportBuilder.cs'), 'utf8');
-  small = makeRepo({ files: { [CODE_S]: code, 'docs/domain.md': sample.base().domain, dev: toy.DEV, 'src/base.txt': 'ok\n', 'tests/base.cases': 'Base keeps working | src/base.txt | ok\n' } });
+  small = makeRepo({ files: { [CODE_S]: code, 'docs/domain.md': sample.base().domain, dev: toy.DEV, 'dev.cmd': require('./fixtures/05-build-verify/toy').DEV_CMD, 'src/base.txt': 'ok\n', 'tests/base.cases': 'Base keeps working | src/base.txt | ok\n' } });
   fs.chmodSync(path.join(small.top, 'dev'), 0o755);
   small.commit('launcher');
   env = childEnv(small);

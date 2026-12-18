@@ -41,6 +41,8 @@ function world() {
 
 const FULL = (folders) => ({ sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, filesystem: { denyWrite: folders } } });
 
+const NO_SANDBOX = { skip: process.platform === 'win32' && 'Windows has no sandbox: the test "Windows: warn, not fail" covers it' };
+
 test('no settings: fail with every problem, and the fix prints the exact block with the absolute paths and the two places', () => {
   const w = world();
   const facts = w.facts();
@@ -59,7 +61,7 @@ test('no settings: fail with every problem, and the fix prints the exact block w
   assert.strictEqual(sandbox.weakenedLine(w.ctx()), 'Weakened: sandbox off, approvals are not protected against a model');
 });
 
-test('the full block in the local settings: ok, and no weakened line', () => {
+test('the full block in the local settings: ok, and no weakened line', NO_SANDBOX, () => {
   const w = world();
   w.local(FULL(w.folders));
   assert.deepStrictEqual(w.facts().problems, []);
@@ -82,7 +84,7 @@ test('merge as Claude Code does: a later file wins for a value, the denyWrite li
   assert.deepStrictEqual(w.facts().problems, ['the sandbox is off']);
 });
 
-test('denyWrite entries with "~/" and "//" are read as Claude Code reads them; another folder does not cover', () => {
+test('denyWrite entries with "~/" and "//" are read as Claude Code reads them; another folder does not cover', NO_SANDBOX, () => {
   const w = world();
   const home = os.homedir();
   w.local({ sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, filesystem: { denyWrite: ['/' + w.folders[0], '~/nowhere', w.folders[1] + '-other'] } } });
@@ -161,7 +163,7 @@ test('doctor reports a ledger whose identity or branch differs from the protecte
   assert.ok(check.forgeries(ctx.controlRoot).includes('feature "feat": the ledger kind differs from the protected record'), JSON.stringify(check.forgeries(ctx.controlRoot)));
 });
 
-test('git worktrees: the printed block never names .git/worktrees, because Claude Code ignores that entry; the block makes doctor green', () => {
+test('git worktrees: the printed block never names .git/worktrees, because Claude Code ignores that entry; the block makes doctor green', NO_SANDBOX, () => {
   const w = world();
   const r = check.run(w.ctx());
   assert.strictEqual(r.status, 'fail');
@@ -176,7 +178,7 @@ test('git worktrees: the printed block never names .git/worktrees, because Claud
   assert.deepStrictEqual(JSON.parse(check.fixBlock(outside)).sandbox.filesystem.allowWrite, [w.personal]);
 });
 
-test('git worktrees: an old allowWrite entry changes nothing; an approvals folder without denyWrite or the sandbox off still fails', () => {
+test('git worktrees: an old allowWrite entry changes nothing; an approvals folder without denyWrite or the sandbox off still fails', NO_SANDBOX, () => {
   const w = world();
   const old = FULL(w.folders);
   old.sandbox.filesystem.allowWrite = [w.personal, path.join(w.found.commonDir, 'worktrees')];

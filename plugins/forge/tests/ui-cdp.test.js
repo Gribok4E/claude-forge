@@ -16,15 +16,16 @@ function tempDir(t) {
 test('ui-cdp: find reads env, system paths and the Playwright cache, in this order', () => {
   const home = path.join('/h', 'me');
   const play = path.join(home, 'Library', 'Caches', 'ms-playwright');
+  const chrome = path.join('/Applications', 'Google Chrome.app', 'Contents', 'MacOS', 'Google Chrome');
   const files = new Set([
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    chrome,
     path.join(home, 'Applications', 'Microsoft Edge.app', 'Contents', 'MacOS', 'Microsoft Edge'),
     '/custom/chrome',
   ]);
   const found = cdp.findBrowsers({ HOME: home, FORGE_UI_BROWSER: '/custom/chrome', CHROME_PATH: '/missing' },
     { platform: 'darwin', exists: (file) => files.has(file) });
   assert.deepStrictEqual(found.map((entry) => entry.path), ['/custom/chrome',
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    chrome,
     path.join(home, 'Applications', 'Microsoft Edge.app', 'Contents', 'MacOS', 'Microsoft Edge')]);
   assert.strictEqual(found[1].name, 'Chrome');
   assert.strictEqual(found[2].name, 'Edge');

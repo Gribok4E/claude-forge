@@ -50,7 +50,7 @@ test('slots: slotOf is 0 for the main checkout, an unknown folder and a broken f
   assert.deepStrictEqual(slots.read(ctx.controlRoot), []);
 });
 
-test('slots: when git cannot write .git/worktrees (the sandbox), add refuses with the command for the user terminal and keeps no live record', (t) => {
+test('slots: when git cannot write .git/worktrees (the sandbox), add refuses with the command for the user terminal and keeps no live record', { skip: process.platform === 'win32' && 'chmod does not make a folder read-only on Windows' }, (t) => {
   const w = programWorld(t);
   const ctx = w.ctxAt(w.repo.top);
   const denied = path.join(w.repo.top, '.git', 'worktrees');

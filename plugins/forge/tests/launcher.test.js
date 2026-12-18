@@ -117,7 +117,10 @@ test('launcher: runVerb passes exactly the given environment', async (t) => {
 
 test('launcher: runVerb reports the exit code, keeps a log file, and does not wait for a background process', async (t) => {
   const repo = withLauncher();
-  t.after(() => repo.cleanup());
+  t.after(async () => {
+    if (process.platform === 'win32') await new Promise((resolve) => setTimeout(resolve, 4000));
+    repo.cleanup();
+  });
   const logFile = path.join(repo.root, 'logs', 'fail.log');
   const failed = await launcher.runVerb(repo.top, 'fail', { env: baseEnv(), logFile });
   assert.equal(failed.code, 7);

@@ -14,9 +14,11 @@ const leftovers = require('../scripts/doctor/leftovers');
 
 isolateGit();
 const POSIX = process.platform !== 'win32';
-const DEAD = spawnSync(process.execPath, ['-e', '']).pid;
+/** The pid of a process that has ended. Each test takes a fresh one: Windows soon gives an old pid to a new process. */
+let DEAD = spawnSync(process.execPath, ['-e', '']).pid;
 
 function setup(t, options) {
+  DEAD = spawnSync(process.execPath, ['-e', '']).pid;
   const opts = options || {};
   const repo = makeRepo({ files: { 'a.txt': 'a\n', '.gitignore': 'bin/\n.dev/\n' } });
   const bin = path.join(repo.root, 'fake-bin');
