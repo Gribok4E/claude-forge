@@ -5,7 +5,7 @@
   "rows": [
     { "os": "darwin", "session": "cli", "state": "tested", "since": "0.1.0", "note": "probes on Claude Code 2.1.332" },
     { "os": "darwin", "session": "claude-desktop", "state": "not-tested", "note": "run: forgectl guide machine-check" },
-    { "os": "win32", "session": "cli", "state": "not-tested", "note": "the script tests did not run there yet" },
+    { "os": "win32", "session": "cli", "state": "script-tests", "note": "the script tests pass in CI; run: forgectl guide machine-check" },
     { "os": "win32", "session": "claude-desktop", "state": "not-tested", "note": "run: forgectl guide machine-check" },
     { "os": "linux", "session": "cli", "state": "script-tests", "note": "the script tests pass in CI; run: forgectl guide machine-check" },
     { "os": "*", "session": "cloud", "state": "not-supported", "note": "no user plugins" }

@@ -20,7 +20,7 @@ Forge never pushes and installs nothing. Read [Limits](#limits) before you rely 
 Install a tag, with the full URL (not `owner/repo`):
 
 ```
-claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.2.2
+claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.2.3
 claude plugin install forge@forge
 ```
 
@@ -155,7 +155,7 @@ Nothing is sent anywhere.
 |---|---|---|---|
 | macOS | Terminal CLI | tested | probes on Claude Code 2.1.332 |
 | macOS | Desktop app, local | not tested | run: forgectl guide machine-check |
-| Windows | Terminal CLI | not tested | the script tests did not run there yet |
+| Windows | Terminal CLI | script tests only | the script tests pass in CI; run: forgectl guide machine-check |
 | Windows | Desktop app, local | not tested | run: forgectl guide machine-check |
 | Linux | Terminal CLI | script tests only | the script tests pass in CI; run: forgectl guide machine-check |
 | every system | Cloud, claude.ai, Cowork | not supported | no user plugins |
@@ -168,7 +168,7 @@ Nothing is sent anywhere.
 4. Where Node cannot start, every Edit, Write and shell call is blocked in every project until Node is fixed or forge is disabled.
 5. Forge installs nothing. A missing tool turns checks into "not verified".
 6. The data-target check reads config files and listed environment names. A host that code builds at run time is not seen.
-7. Linux: the script tests pass in CI, but no person ran the guide `machine-check` there. Windows: not tested, some script tests still fail there. The browser checks ran with a real browser on macOS and, in the script tests, on Linux: forge talks to the browser through a pipe.
+7. Linux and Windows: the script tests pass in CI, but no person ran the guide `machine-check` there. Windows has no sandbox, so the approvals of forge are not protected against a model there. The browser checks ran with a real browser on macOS and, in the script tests, on Linux: forge talks to the browser through a pipe.
 8. Not supported: claude.ai, Cowork, cloud sessions, desktop SSH and WSL sessions, `claude -p --bare`.
 9. Headless runs: every question of the shell guard is a deny.
 10. Lessons are personal and stay on one machine. They are not synced.
@@ -194,6 +194,19 @@ Run `forgectl doctor --report` and paste the output. Home paths, names, e-mail a
 - The rules for a change of forge itself are in `CLAUDE.md`.
 
 ## Changes
+
+### 1.2.3
+
+The script tests pass on Windows now. Forge itself behaves as in 1.2.2.
+
+- Support: Windows with the terminal CLI is "script tests only", like Linux. `/forge:doctor` on Windows prints "script tests only here". No person ran the guide `machine-check` on Windows or Linux yet.
+- Limits: item 7 names Windows with Linux, and says that Windows has no sandbox.
+- CI: the Windows jobs must be green too. Their time limit is 60 minutes.
+
+Changes of the code:
+
+- `hooks/` and `scripts/` did not change.
+- `rules/support.json`: the Windows row of the terminal CLI.
 
 ### 1.2.2
 
