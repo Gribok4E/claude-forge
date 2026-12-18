@@ -739,6 +739,22 @@ test('taskloop: task start takes a new test file of the card that is not committ
   assert.ok(Object.keys(taskloop.state(ctx).frozen).includes('tests/value.cases'), 'the red run freezes it');
 });
 
+test('taskloop: a new test file of the next card, written after the commit of the green task and before its settle: the start settles and takes it', async () => {
+  const toy = make();
+  const { ctx } = toy;
+  toy.commit('docs: plan');
+  taskloop.start(ctx, 'T-001');
+  toy.write('src/contracts/api.txt', 'contract\n');
+  await taskloop.green(ctx, 'T-001');
+  loop.heldFixture(ctx, 1);
+  assert.strictEqual(await message(() => taskloop.start(ctx, 'T-002')), 'uncommitted code: src/contracts/api.txt. Commit the green task first.', 'the green code is not committed yet');
+  toy.commit('T-001 contracts');
+  toy.write('tests/value.cases', CASES_2);
+  const started = taskloop.start(ctx, 'T-002');
+  assert.strictEqual(taskloop.state(ctx).tasks['T-001'].state, 'done');
+  assert.ok(started.lines.includes('new test files taken into the task: tests/value.cases'), started.lines.join('\n'));
+});
+
 test('taskloop: milestone N+1 is locked', async () => {
   const toy = make();
   const { ctx } = toy;

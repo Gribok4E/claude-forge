@@ -964,19 +964,21 @@ function settleMerged(ctx, st, checkout) {
 }
 
 /**
- * The commit rule: settleCommit(ctx) -> { settled: id | null, problem: text | null }.
+ * The commit rule: settleCommit(ctx, early) -> { settled: id | null, problem: text | null }.
  * A green task of this checkout becomes done when the tree is clean outside the docs path and its code tree id is the green one.
+ * @remarks early: untracked new test files of the next card. They are left out of both checks, so they never count for the green task.
  */
-function settleCommit(ctx) {
+function settleCommit(ctx, early) {
   needFeature(ctx);
   const checkout = checkoutId(ctx.repo);
   const st = state(ctx);
   settleMerged(ctx, st, checkout);
   const open = openIn(st, checkout);
   if (!open || open.state !== 'green') return { settled: null, problem: null };
-  const dirty = dirtyCode(ctx.repo.top, docsOf(ctx));
+  const skip = Array.isArray(early) ? early : [];
+  const dirty = dirtyCode(ctx.repo.top, docsOf(ctx)).filter((file) => !skip.includes(file));
   if (dirty.length > 0) return { settled: null, problem: `uncommitted code: ${listed(dirty, 5)}. Commit the green task first.` };
-  const tree = freshTree(ctx);
+  const tree = skip.length > 0 ? require('./treeid').codeTreeId(ctx.repo.top, { exclude: [ctx.feature.docsRel].filter(Boolean).concat(skip) }) : freshTree(ctx);
   if (tree !== open.greenTree) {
     return { settled: null, problem: `the commit of ${open.id} does not hold the code that was green. Run: forgectl task green ${open.id}` };
   }
@@ -1030,7 +1032,7 @@ function start(ctx, id) {
   needFeature(ctx);
   const list = cards(ctx);
   const card = cardOf(ctx, id, list);
-  const settled = settleCommit(ctx);
+  const settled = settleCommit(ctx, newTestsOf(ctx, card, state(ctx)));
   if (settled.problem) throw refuse(settled.problem);
   const st = state(ctx);
   const checkout = checkoutId(ctx.repo);

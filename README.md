@@ -232,6 +232,7 @@ What you notice:
 - Size S with UI mode S: `propose spec` refuses while the folder `docs/<feature>/ui/` is missing.
 - A red run shows what failed: the failed tests with their messages, or the last lines of the output. A line that looks like a secret is hidden. This holds for `task`, `verify`, `wave merge`, `coldstart` and failed background jobs. A refused `propose` prints the lines of the red checks, and a proposal prints the items that its summary lines leave out.
 - After a change, a changed ID of a red task needs a new failing test, also after `task reopen-test`.
+- `task start` takes a new test file of its card also when the task before it was committed but not yet recorded as done.
 - A test that you reopen stays open after `task start` until the next red run. `task red` names the way out when no test can fail.
 - A plan that is approved again in the middle of a milestone does not move the start of the milestone any more. The sabotage run, `diffcheck` and the review see all its code. A sabotage run with no planted fault prints the reason, not `PASS`, and the gate summary shows it.
 - `lint plan` refuses a `rules:` line with rows, and rows of a later milestone whose rule is in no card there. It prints the right form.
