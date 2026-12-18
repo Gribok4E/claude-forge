@@ -451,9 +451,17 @@ function removeWorktree(ctx, w, entry, force) {
     const unlocked = gitlib.git(w.top, ['worktree', 'unlock', entry.ref]);
     if (unlocked.code !== 0) return { ok: false, reason: firstLine(unlocked.stderr) };
   }
+  let lost = null;
+  try {
+    lost = gitlib.statusPorcelain(entry.ref).length;
+  } catch (err) {
+    lost = null;
+  }
   const args = ['worktree', 'remove'].concat(force ? ['--force'] : [], [entry.ref]);
   const r = gitlib.git(w.top, args);
-  return r.code === 0 ? { ok: true, how: 'git ' + args.slice(0, -1).join(' ') } : { ok: false, reason: firstLine(r.stderr) };
+  if (r.code === 0) return { ok: true, how: 'git ' + args.slice(0, -1).join(' ') };
+  const deleted = !fs.existsSync(entry.ref);
+  return { ok: false, reason: firstLine(r.stderr), deleted, lost: deleted ? lost : 0 };
 }
 
 function removeCompose(ctx, entry) {
@@ -682,13 +690,15 @@ function clearRecords(w, records) {
 
 /**
  * Run a plan: removes, appends the removal lines and the event clean.ran.
- * <remarks>result.records: the worktree records that git could not drop, see deadRecords. A worktree entry stays open while its record stays.</remarks>
+ * <remarks>result.records: the worktree records that git could not drop, see deadRecords. A worktree entry stays open while its record stays.
+ * result.deleted: worktrees whose folder git deleted before it failed on the record, with lost: the uncommitted files of the folder (null: not known).</remarks>
  */
 async function apply(ctx, cleanPlan) {
   needRepo(ctx);
   const w = world(ctx, { docker: cleanPlan.docker === 'skipped' ? false : undefined });
   const notes = [];
   const removed = [];
+  const deleted = [];
   const kept = cleanPlan.keep.slice();
   const down = cleanPlan.launcher ? devDown(ctx) : null;
   if (down) notes.push(down);
@@ -710,6 +720,10 @@ async function apply(ctx, cleanPlan) {
     }
     const bytes = typeof entry.bytes === 'number' ? entry.bytes : path.isAbsolute(String(entry.ref)) ? created.sizeOf(entry.ref) : 0;
     const done = execute(ctx, w, entry, Boolean(entry.force));
+    if (!done.ok && done.deleted) {
+      deleted.push({ id: entry.id, kind: entry.kind, ref: entry.ref, bytes, lost: done.lost, reason: done.reason });
+      continue;
+    }
     if (!done.ok) {
       kept.push({ entry, reason: done.reason, ask: true, never: false, decided: false });
       continue;
@@ -719,7 +733,7 @@ async function apply(ctx, cleanPlan) {
     created.markRemoved(ctx, entry.id, { how: done.how, bytes });
     removed.push({ id: entry.id, kind: entry.kind, bytes, volumes: done.volumes || 0, keptVolumes: done.keptVolumes || 0 });
   }
-  let bytes = removed.reduce((sum, item) => sum + item.bytes, 0);
+  let bytes = removed.concat(deleted).reduce((sum, item) => sum + item.bytes, 0);
   for (const item of cleanPlan.doneFeatures) {
     try {
       bytes += dropDoneFeature(ctx, item);
@@ -735,7 +749,7 @@ async function apply(ctx, cleanPlan) {
     item.locked = item.entry.kind === 'worktree' && now.some((wt) => wt.locked && paths.same(wt.path, item.entry.ref));
   }
   const records = deadRecords(now, cleanPlan.gone.concat(cleanPlan.remove)).filter((item) => !isKeptRecord(cleanPlan, item));
-  const result = { removed, kept, unknown: cleanPlan.unknown, images: cleanPlan.images, wait: cleanPlan.wait, bytes, notes, records };
+  const result = { removed, deleted, kept, unknown: cleanPlan.unknown, images: cleanPlan.images, wait: cleanPlan.wait, bytes, notes, records };
   record(ctx, { removed: removed.length, kept: kept.length, unknown: cleanPlan.unknown.length, bytes, check: false });
   return result;
 }

@@ -254,10 +254,28 @@ function printRecordSteps(ctx, view) {
   ctx.out.long(keepLine((view.records.length > 0 ? ['prune'] : []).concat(items.map((item) => item.entry.id))));
 }
 
+function lostText(lost) {
+  if (lost === null || lost === undefined) return 'uncommitted files not checked, they may be lost';
+  if (lost === 0) return 'no uncommitted file lost';
+  return `lost ${lost} uncommitted file${lost === 1 ? '' : 's'}`;
+}
+
+/** The worktrees whose folder git deleted before the sandbox stopped it at the record. */
+function printDeleted(ctx, deleted) {
+  if (deleted.length === 0) return;
+  ctx.out.line(`deleted only the folder of ${deleted.length}: ${counts(deleted)}. git keeps their records (the sandbox stopped git)`);
+  for (const item of deleted.slice(0, 8)) ctx.out.line(itemLine(item, lostText(item.lost), false));
+  if (deleted.length > 8) {
+    const lost = deleted.slice(8).reduce((sum, item) => sum + (item.lost || 0), 0);
+    ctx.out.line(`  ... ${deleted.length - 8} more, ${lostText(lost)}`);
+  }
+}
+
 async function runPlain(ctx, view) {
   const done = await cleaner.apply(ctx, view);
   ctx.out.line(head(ctx, view.phase));
   ctx.out.line(`removed ${done.removed.length}` + (done.removed.length > 0 ? `: ${counts(done.removed)}` : ''));
+  printDeleted(ctx, done.deleted || []);
   ctx.out.line(`freed ${size(done.bytes)}`);
   ctx.out.lines(done.notes);
   const failed = done.kept.slice(view.keep.length);

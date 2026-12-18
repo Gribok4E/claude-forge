@@ -378,6 +378,17 @@ test('plandoc: P10 task references and P11 covered IDs', () => {
   assert.deepStrictEqual(msgs((w) => w.edit('plan', '- covers: AC-002.1, AC-002.2', '- covers: AC-002.1')), ['P11 AC-002.2 is in a coverage row of M2 but in the covers of no task of M2']);
 });
 
+test('plandoc: P10 a fix card may cover a recorded finding FD-nnn; an unknown one is refused with the way out', () => {
+  const store = require('../scripts/lib/store');
+  const card = '\n### T-004 Fix the filter\n- milestone: M2\n- covers: FD-001\n- files: src/b.js, tests/filter.test.js\n';
+  const msgs = (record) => lintWith((w) => {
+    if (record) store.append(w.ctx, 'finding.added', { id: 'FD-001', severity: 'major', title: 'Filter drops rows', source: 'review' });
+    w.write('plan', w.read('plan') + card);
+  }).map((item) => `${item.id} ${item.msg}`);
+  assert.deepStrictEqual(msgs(true), []);
+  assert.deepStrictEqual(msgs(false), ['P10 T-004: covers names FD-001, which is not a recorded finding of this feature. Use an ID that "forgectl review-check list" prints.']);
+});
+
 test('plandoc: P10 a "rules:" line with rows is refused with the right form', () => {
   const line = (rules) => lintWith((w) => w.edit('plan', '- covers: AB-001\n- rules: BR-001', `- covers: AB-001\n- rules: ${rules}`)).map((item) => `${item.id} ${item.msg}`);
   assert.deepStrictEqual(line('BR-001 (BR-001.1 to BR-001.3)'), ['P10 T-002: the "rules:" line takes whole rules only. Write "- rules: BR-001" and name the rows in the tests line: "- tests: rows BR-001.1 to BR-001.3; ..."']);

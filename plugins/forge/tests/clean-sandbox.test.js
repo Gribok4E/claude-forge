@@ -9,6 +9,7 @@ const { approveFixture, armFixture, ctxFor, envFor, isolateGit } = require('./he
 const created = require('../scripts/lib/created');
 const clean = require('../scripts/commands/clean');
 const cleaner = require('../scripts/lib/cleaner');
+const { createOutput } = require('../scripts/lib/out');
 
 isolateGit();
 const SKIP = process.platform === 'win32' || (process.getuid && process.getuid() === 0);
@@ -55,8 +56,12 @@ function world(t, options) {
       records.push(record);
       return { wt, br, dir, branch, record };
     },
+    /** Each forgectl call is a new process, so each run gets its own 40 lines, cut at 240 characters as in ctx.js. */
     async run(...argv) {
       lines.length = 0;
+      const inner = createOutput({ stream });
+      const each = (cut) => (text) => String(text).replace(/\r?\n$/, '').split(/\r?\n/).forEach((part) => inner.line(cut && part.length > 240 ? part.slice(0, 237) + '...' : part));
+      ctx.out = { line: each(true), lines: (list) => list.forEach(each(true)), long: each(false), longLines: (list) => list.forEach(each(false)), finish: inner.finish };
       try {
         return { code: await clean.run(ctx, argv), message: '' };
       } catch (err) {
@@ -92,6 +97,29 @@ test('tier M dead end: --drop deletes the folders, git cannot drop the records; 
   const check = await w.run('--check');
   assert.strictEqual(check.code, 0, w.lines.join('\n'));
   assert.strictEqual(w.repo.git(['branch', '--list', 'forge/*']), '');
+});
+
+test('tier M --drop that git stops half way: the output names the deleted folders and the lost files, and a kept branch stays', { skip: SKIP }, async (t) => {
+  const w = world(t);
+  const a = w.agent('a1', { dirty: true });
+  const b = w.agent('b2', { dirty: true });
+  fs.writeFileSync(path.join(b.dir, 'more.txt'), 'x\n');
+  const c = w.agent('c3', { dirty: true });
+  assert.strictEqual((await w.run('--keep', a.br, '--reason', 'look later')).code, 0, w.lines.join('\n'));
+  const keptSha = w.repo.git(['rev-parse', a.branch]);
+  const drop = await w.run('--drop', [a.wt, b.wt, b.br].join(','));
+  assert.strictEqual(drop.code, 1);
+  assert.ok(!fs.existsSync(a.dir) && !fs.existsSync(b.dir), 'git deleted the folders first, as in the run');
+  const text = w.lines.join('\n');
+  assert.ok(w.lines.includes('deleted only the folder of 2: 2 worktrees. git keeps their records (the sandbox stopped git)'), text);
+  assert.ok(w.lines.some((line) => line.startsWith(`  ${a.wt} worktree `) && line.endsWith('lost 1 uncommitted file')), text);
+  assert.ok(w.lines.some((line) => line.startsWith(`  ${b.wt} worktree `) && line.endsWith('lost 2 uncommitted files')), text);
+  assert.ok(w.lines.includes('blocked 1: 1 branch'), text);
+  assert.ok(!/blocked [23]/.test(text), 'a deleted folder is not blocked: ' + text);
+  assert.ok(!/^freed 0 B$/m.test(text), 'the deleted folders freed space: ' + text);
+  assert.ok(fs.existsSync(path.join(c.dir, 'left.txt')), 'dirty work that was not named stays');
+  assert.strictEqual(w.repo.git(['rev-parse', a.branch]), keptSha, 'a kept branch is not touched');
+  assert.notStrictEqual(w.repo.git(['branch', '--list', c.branch]), '');
 });
 
 test('tier M loop: after the failed run, clean and --check each print the same way out, and no removal is claimed', { skip: SKIP }, async (t) => {

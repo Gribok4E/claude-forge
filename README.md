@@ -224,6 +224,7 @@ What you notice:
 - A change that adds an AC, AB, S or FL with no coverage row in the approved plan also needs a new approval of the gate `plan`. `forgectl change impact` names the missing rows. The same holds for an ID that was written by hand, with no `/forge:change`: after the approval of its document, `forgectl next` names it. A change that adds no ID gets no extra gate.
 - A finding that is reported again after its fix is opened again under the same ID.
 - `forgectl clean --keep prune,<ids>` keeps the worktree records and branches that the sandbox blocks. The finish report lists what you keep, with one command and your reason for each. A command that deletes work is marked. `forgectl clean --check` names your commands first when the sandbox blocks the removal.
+- When the sandbox stops `git worktree remove` after git deleted the folder, `forgectl clean` says so: it lists each deleted folder and how many uncommitted files were lost. Before, it printed `removed 0` and counted the worktree as blocked.
 - The gate `spec` says who closed a checker finding: Claude alone, or Claude with your answer in `D-nnn`. The finish report says who rejected a review finding: Claude or a verifier.
 - `forgectl cite` shows the form of a `checked:` entry that it cannot read. When an entry is missing, `cite` and `lint` name the entry and the `check:` text to write after it.
 - The list "Not verified" has one line for a skipped step, with its milestones, runs and reason. It names `./dev` only in a repository that has it.
@@ -236,12 +237,13 @@ What you notice:
 - A test that you reopen stays open after `task start` until the next red run. `task red` names the way out when no test can fail.
 - A plan that is approved again in the middle of a milestone does not move the start of the milestone any more. The sabotage run, `diffcheck` and the review see all its code. A sabotage run with no planted fault prints the reason, not `PASS`, and the gate summary shows it.
 - `lint plan` refuses a `rules:` line with rows, and rows of a later milestone whose rule is in no card there. It prints the right form.
+- `lint plan` takes a fix card with `covers: FD-nnn` when the finding is recorded. An unknown finding ID is refused with the way out.
 - `review-check close --fixed` takes every commit name that git knows: `HEAD~1`, a tag, a short id.
 
 Changes of the code:
 
 - `hooks/hooks.json` did not change.
-- `scripts/lib/evidence.js`, `sabotage`, `diffcheck`, `reviewpack`, `taskloop`, `scripts/gates/milestone.js`: one start commit per milestone, and no empty sabotage proof. `scripts/lib/plandoc.js`: the rows of rules. `scripts/lib/findings.js`: commit names.
+- `scripts/lib/evidence.js`, `sabotage`, `diffcheck`, `reviewpack`, `taskloop`, `scripts/gates/milestone.js`: one start commit per milestone, and no empty sabotage proof. `scripts/lib/plandoc.js`: the rows of rules, and finding IDs in `covers`. `scripts/lib/findings.js`: commit names.
 - `scripts/lib/decisions.js` (new), `scripts/typed/approve.js`, `taskloop`, `findings`, `targets`, `rules`, `designdoc`, `plandoc`, `tiercheck`: the sealed event `decision.recorded` and the checks that ask for it.
 - `scripts/lib/pins.js` (new), `hook-entry`, `registry`, `armed`, `ctx`, `store`, `scripts/typed/pause.js`: the pin of the git folder, in the protected part of the personal folder.
 - `scripts/lib/shellwrites.js` (new), `scripts/hooks/pre-shell.js`, `scripts/hooks/pre-write.js`, `scripts/lib/shellguard.js`, `rules/danger.json`: the shell write check and the rule `git-commit-n`. A relative path to a folder of forge is read from the folder of the shell. The quoted text of `forgectl note` may name such a folder.

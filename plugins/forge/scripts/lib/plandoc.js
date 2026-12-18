@@ -681,11 +681,20 @@ function lintVerify(text, add) {
   for (const error of parseVerify(text).errors) add('P3', error.line > 0 ? `verify block line ${error.line}: ${error.msg}` : `verify block: ${error.msg}`);
 }
 
+const FINDING = /^FD-\d{3,}$/;
+
+/** The IDs of all findings recorded for the feature, whatever their end. */
+function findingIds(ctx) {
+  const events = require('./store').events(ctx, { type: ['finding.added'] });
+  return new Set(events.map((event) => event.data && event.data.id));
+}
+
 function lintTaskRefs(w, tasks, milestones, add) {
   const ids = new Set(tasks.map((item) => item.id));
   const order = milestones.map((item) => item.id);
   const known = new Set([...w.acs, ...w.abuse, ...w.signals, ...w.flows]);
   const seen = new Set();
+  let recorded = null;
   for (const item of tasks) {
     if (seen.has(item.id)) add('P10', `${item.id} is defined twice`);
     seen.add(item.id);
@@ -693,7 +702,10 @@ function lintTaskRefs(w, tasks, milestones, add) {
     if (!finish && !order.includes(item.milestone)) add('P10', `${item.id}: milestone "${item.milestone || ''}" is not a milestone of the plan`);
     if (item.covers.length === 0 && !item.enabling) add('P10', `${item.id}: needs "covers: <IDs>" or "enabling: T-nnn"`);
     for (const id of item.covers) {
-      if (id.startsWith('?') || !known.has(id)) add('P10', `${item.id}: covers names ${id.replace(/^\?/, '')}, which does not exist`);
+      if (FINDING.test(id)) {
+        recorded = recorded || findingIds(w.ctx);
+        if (!recorded.has(id)) add('P10', `${item.id}: covers names ${id}, which is not a recorded finding of this feature. Use an ID that "forgectl review-check list" prints.`);
+      } else if (id.startsWith('?') || !known.has(id)) add('P10', `${item.id}: covers names ${id.replace(/^\?/, '')}, which does not exist`);
     }
     if (item.enabling) {
       const target = tasks.find((other) => other.id === item.enabling);
