@@ -181,8 +181,18 @@ test('launcher: readResults merges the result files of a verb', (t) => {
   repo.write('.dev/results/e2e/a.xml', junit(['<testcase name="AC-001.1 ok" classname="s" time="0.1"/>', '<testcase name="AC-001.2 bad" classname="s" time="0.1"><failure message="no">x</failure></testcase>']));
   repo.write('.dev/results/e2e/sub/b.xml', junit(['<testcase name="AC-002.1 ok" classname="s" time="0.1"/>', '<testcase name="AC-002.2 later" classname="s" time="0"><skipped/></testcase>']));
   repo.write('.dev/results/e2e/notes.txt', 'not a result');
-  assert.deepEqual(launcher.readResults(repo.top, 'e2e'), { total: 4, passed: 2, failed: 1, skipped: 1, passedNames: ['AC-001.1 ok', 'AC-002.1 ok'] });
+  assert.deepEqual(launcher.readResults(repo.top, 'e2e'), { total: 4, passed: 2, failed: 1, skipped: 1, passedNames: ['AC-001.1 ok', 'AC-002.1 ok'], unreadable: [] });
   assert.equal(launcher.readResults(repo.top, 'test'), null);
+});
+
+test('launcher: a passing report cannot hide a damaged report', (t) => {
+  const repo = makeRepo({ files: { 'readme.txt': 'x\n' } });
+  t.after(() => repo.cleanup());
+  repo.write('.dev/results/e2e/ok.xml', '<testsuite tests="1"><testcase name="ok"/></testsuite>');
+  repo.write('.dev/results/e2e/sub/broken.trx', '<TestRun');
+  const found = launcher.readResults(repo.top, 'e2e');
+  assert.equal(found.passed, 1);
+  assert.deepEqual(found.unreadable, ['sub/broken.trx']);
 });
 
 test('launcher: start-up files and changed e2e files', (t) => {
