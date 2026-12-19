@@ -66,8 +66,8 @@ async function makeProduct(options) {
     res.statusCode = req.url === '/health/ready' && ready ? 200 : 503;
     res.end();
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = server.address().port;
+  if (opts.health !== false) await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.listening ? server.address().port : 0;
   const plain = `compose -p ${instance} -f compose.yaml`;
   const withEnv = `${plain} --env-file ${ENV_FILE}`;
   const rules = [
@@ -107,7 +107,7 @@ async function makeProduct(options) {
     readRun: () => JSON.parse(fs.readFileSync(path.join(top, '.dev', 'run.json'), 'utf8')),
     setReady: (value) => { ready = value; },
     async close() {
-      await new Promise((resolve) => server.close(resolve));
+      if (server.listening) await new Promise((resolve) => server.close(resolve));
       fake.cleanup();
       fs.rmSync(base, { recursive: true, force: true });
     },
@@ -345,6 +345,30 @@ test('reset runs the seed; down removes the instance, run.json and the secrets, 
     assert.strictEqual((await p.run(['down'])).code, 0);
     assert.ok(p.calls().includes(`${p.withEnv} down -v --remove-orphans --timeout 10`));
     for (const name of ['run.json', 'run.control.json', 'secrets']) assert.ok(!fs.existsSync(path.join(p.top, '.dev', name)), name);
+  } finally {
+    await p.close();
+  }
+});
+
+test('verify: failed checks never tear down a stack before up', async () => {
+  const p = await makeProduct({ health: false });
+  try {
+    fs.writeFileSync(path.join(p.top, 'fail-test'), '');
+    assert.strictEqual((await p.run(['verify'])).code, 1);
+    assert.deepStrictEqual(p.calls(), []);
+  } finally {
+    await p.close();
+  }
+});
+
+test('down: failed teardown leaves the run files and secrets for retry', async () => {
+  const p = await makeProduct({ docker: false, health: false });
+  try {
+    fs.mkdirSync(path.join(p.top, '.dev', 'secrets'), { recursive: true });
+    const files = ['.dev/run.json', '.dev/run.control.json', ENV_FILE].map((name) => path.join(p.top, name));
+    for (const file of files) fs.writeFileSync(file, '{}');
+    assert.strictEqual((await p.run(['down'])).code, 1);
+    for (const file of files) assert.strictEqual(fs.readFileSync(file, 'utf8'), '{}');
   } finally {
     await p.close();
   }

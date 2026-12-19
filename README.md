@@ -20,7 +20,7 @@ Forge never pushes and installs nothing. Read [Limits](#limits) before you rely 
 Install a tag, with the full URL (not `owner/repo`):
 
 ```
-claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.2.4
+claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.2.5
 claude plugin install forge@forge
 ```
 
@@ -131,7 +131,7 @@ Remove the leftovers first, because the cleanup command leaves with the plugin.
 1. In each repository with a forge feature: finish it or run `forgectl clean`. `/forge:doctor` lists leftovers of old features.
 2. `claude plugin uninstall forge@forge`
 3. `claude plugin marketplace remove forge`
-4. Optional: delete `~/.claude/forge/` (your lessons: copy them first) and `<repo>/.git/forge/`.
+4. Optional: back up your lessons before deleting the personal folder (`FORGE_HOME`, otherwise `CLAUDE_CONFIG_DIR/forge/`, otherwise `~/.claude/forge/`). After stopping the launchers, check for leftovers in `<git common dir>/forge/`, `<os temp>/forge-<repo hash>/`, `<os temp>/forge-norepo/` and each checkout’s `.dev/`. Remove only files you no longer need.
 
 What stays: `docs/<feature>/` in your repositories (plain documents) and your commits.
 After the uninstall `/forge:approve` is plain text for Claude.
@@ -140,12 +140,15 @@ After the uninstall `/forge:approve` is plain text for Claude.
 
 Nothing is sent anywhere.
 
-| Data | Place | Why it cannot leak |
+| Data | Place | Details |
 |---|---|---|
-| Lessons, pending lessons, taste, metrics, config, caches | `~/.claude/forge/` | The folder is outside every repository. |
-| Control folder: ledger, approvals, evidence, logs | `<git common dir>/forge/` | It is not in a clone and is never committed. |
-| Doctor output, hook input, environment | memory only | Scripts read named variables only. A report for pasting is redacted first. |
-| Home paths, user name, host name, git identity, account ids, e-mail | this machine | A release test fails when a tracked file holds one. |
+| Lessons, pending lessons, taste, metrics, config and caches | `~/.claude/forge/` | `FORGE_HOME` takes precedence over `CLAUDE_CONFIG_DIR/forge/` and the default. The last doctor run is saved in `cache/doctor.json`. |
+| Ledger, approvals and evidence | `<git common dir>/forge/` | Local to the repository and its worktrees. |
+| Command output | `<git common dir>/forge/<feature>/logs/` or `<os temp>/forge-<repo hash>/logs/` | Outside a repository, logs go to `<os temp>/forge-norepo/logs/`. Check logs before sharing them. |
+| Temporary files | `<os temp>/forge-<repo hash>/` | Temporary checkouts and run files for this repository. |
+| Launcher state | `<checkout>/.dev/` | Run files, secrets, logs, test results and traces. |
+| Hook input and environment | Process memory | Scripts read named variables. A report for pasting is redacted first. |
+| Home paths, user name, host name, git identity, account ids, e-mail | This machine | A release test fails when a tracked file holds one. |
 
 ## Support
 
@@ -194,6 +197,19 @@ Run `forgectl doctor --report` and paste the output. Home paths, names, e-mail a
 - The rules for a change of forge itself are in `CLAUDE.md`.
 
 ## Changes
+
+### 1.2.5
+
+- The launcher stops a stack only if verification called `up` and the stack was down before the run. If shutdown fails, the run files and secrets stay in place for the next attempt.
+- The data table and uninstall steps list the log folders, temporary files and personal folder overrides.
+
+Changes of the code:
+
+- `scripts/lib/taskloop.js` looks for a task commit after the start of the current round. A damaged held test index stops the command before it replaces any files.
+- `scripts/lib/launcher.js` lists unreadable test reports. `scripts/lib/coldstart.js` fails the test step or the dead target check if any report is unreadable.
+- `scripts/lib/doctor.js` reports a failed check when it cannot read the checks folder. `scripts/cli.js` keeps extra check lines out of JSON and redacted reports.
+- `scripts/lib/proc.js` keeps collecting child output when a write to the log fails.
+- `hooks/` did not change.
 
 ### 1.2.4
 

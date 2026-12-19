@@ -267,7 +267,7 @@ function checkRunLocal(run, options) {
   return { ok: problems.length === 0, problems };
 }
 
-/** Result files of a verb in `.dev/results/<verb>/`: readResults(top, verb) -> null | { total, passed, failed, skipped, passedNames }. null = no result file. */
+/** Result files of a verb in `.dev/results/<verb>/`: readResults(top, verb) -> null | { total, passed, failed, skipped, passedNames, unreadable }. null = no result file. */
 function readResults(top, verb) {
   const dir = path.join(top, '.dev', 'results', String(verb));
   const files = [];
@@ -287,17 +287,17 @@ function readResults(top, verb) {
   walk(dir);
   if (files.length === 0) return null;
   const parsed = [];
+  const unreadable = [];
   for (const file of files.sort()) {
     try {
       parsed.push(results.parseResultFile(file));
     } catch (err) {
-      continue;
+      unreadable.push(path.relative(dir, file).split(path.sep).join('/'));
     }
   }
-  if (parsed.length === 0) return null;
   const merged = results.mergeResults(parsed);
   const passedNames = merged.tests.filter((t) => t.outcome === 'passed').map((t) => t.name);
-  return { total: merged.total, passed: merged.passed, failed: merged.failed, skipped: merged.skipped, passedNames };
+  return { total: merged.total, passed: merged.passed, failed: merged.failed, skipped: merged.skipped, passedNames, unreadable };
 }
 
 // #endregion
