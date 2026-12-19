@@ -276,6 +276,24 @@ test('taskloop: green re-checks that every red test passes now', async () => {
   assert.strictEqual(taskloop.state(toy.ctx).tasks['T-002'].state, 'red');
 });
 
+test('taskloop: a damaged held index stops hold before it replaces earlier entries', async () => {
+  const toy = make();
+  const { ctx } = toy;
+  taskloop.start(ctx, 'T-001');
+  toy.write('src/contracts/store.txt', 'contract\n');
+  await taskloop.green(ctx, 'T-001');
+  toy.commit('T-001 contracts');
+  const author = loop.addWorktree(toy);
+  fs.mkdirSync(path.join(author, 'tests', 'held'), { recursive: true });
+  fs.writeFileSync(path.join(author, 'tests', 'held', 'accept.cases'), CASES_2 + 'AC-001.3 reads the value | src/read/out.txt | new\n');
+  fs.mkdirSync(ctx.feature.paths.held, { recursive: true });
+  const index = path.join(ctx.feature.paths.held, 'index.json');
+  fs.writeFileSync(index, '{');
+  await assert.rejects(taskloop.hold(ctx, 'M1', author), /index.json cannot be parsed/);
+  assert.strictEqual(fs.readFileSync(index, 'utf8'), '{');
+  assert.strictEqual(store.lastEvent(ctx, 'acceptance.held'), null);
+});
+
 test('taskloop: held tests are copied and frozen at start', async () => {
   const toy = make();
   const { ctx } = toy;

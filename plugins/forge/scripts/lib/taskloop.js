@@ -807,12 +807,10 @@ function heldIndexFile(ctx) {
 }
 
 function heldIndex(ctx) {
-  try {
-    const data = jsonfile.readJson(heldIndexFile(ctx));
-    return data && Array.isArray(data.files) ? data.files : [];
-  } catch (err) {
-    return [];
-  }
+  const data = jsonfile.readJson(heldIndexFile(ctx));
+  if (data === null) return [];
+  if (!Array.isArray(data.files)) throw refuse('Invalid held index: index.json must contain a files array.');
+  return data.files;
 }
 
 function heldCopy(ctx, milestone, rel) {
@@ -1569,13 +1567,14 @@ async function hold(ctx, milestone, fromDir, options) {
     const was = hashAt(repo.top, head, file);
     return was === null ? item : Object.assign(item, { was });
   });
+  const previous = heldIndex(ctx);
   recordHeldDir(ctx);
   for (const item of files) {
     const target = heldCopy(ctx, n, item.path);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(path.join(repo.top, ...item.path.split('/')), target);
   }
-  const index = heldIndex(ctx).filter((item) => item.milestone !== n).concat(files.map((item) => Object.assign({ milestone: n }, item)));
+  const index = previous.filter((item) => item.milestone !== n).concat(files.map((item) => Object.assign({ milestone: n }, item)));
   jsonfile.writeJsonAtomic(heldIndexFile(ctx), { files: index });
   closeRun(result, 'red', [`${result.set.failed} failed`]);
   const data = { milestone: n, base: short(head), run: result.run.run, files, neverRed: neverRed.slice(0, 10).map((item) => cut(item, NAME_CHARS)) };
