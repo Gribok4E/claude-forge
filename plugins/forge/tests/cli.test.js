@@ -433,6 +433,18 @@ test('journal: no ledger appears where no feature exists', () => {
   assert.deepStrictEqual(names.filter((name) => name !== 'alive'), []);
 });
 
+test('check lines: doctor owns its JSON report when an approved file changes', () => {
+  const copy = makePlugin('doctor with changed spec');
+  fs.copyFileSync(path.join(SCRIPTS, 'commands', 'doctor.js'), path.join(copy, 'scripts', 'commands', 'doctor.js'));
+  const repo = newRepo({ 'docs/feat/spec.md': 'spec v1\n' });
+  const ctx = armFixture(repo, { ctx: { pluginRoot: copy } });
+  approveFixture(ctx, 'spec', ['docs/feat/spec.md']);
+  repo.write('docs/feat/spec.md', 'spec v2\n');
+  touchAlive(repo);
+  const result = forgectl(repo.top, ['doctor', '--report', '--json'], { plugin: copy });
+  assert.ok(Array.isArray(JSON.parse(result.out)), result.out);
+});
+
 test('check lines: at most 3 lines "check: ..." come before the output of the command', () => {
   const repo = newRepo({ 'src/a.js': 'let a = 1;\n', 'docs/feat/spec.md': 'spec v1\n' });
   const ctx = armFixture(repo, { ctx: { pluginRoot: plugin } });
