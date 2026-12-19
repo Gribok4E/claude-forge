@@ -20,7 +20,7 @@ Forge never pushes and installs nothing. Read [Limits](#limits) before you rely 
 Install a tag, with the full URL (not `owner/repo`):
 
 ```
-claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.2.4
+claude plugin marketplace add https://github.com/Gribok4E/claude-forge.git#forge--v1.2.5
 claude plugin install forge@forge
 ```
 
@@ -197,6 +197,19 @@ Run `forgectl doctor --report` and paste the output. Home paths, names, e-mail a
 - The rules for a change of forge itself are in `CLAUDE.md`.
 
 ## Changes
+
+### 1.2.5
+
+- The launcher stops a stack only if verification called `up` and the stack was down before the run. If shutdown fails, the run files and secrets stay in place for the next attempt.
+- The data table and uninstall steps list the log folders, temporary files and personal folder overrides.
+
+Changes of the code:
+
+- `scripts/lib/taskloop.js` looks for a task commit after the start of the current round. A damaged held test index stops the command before it replaces any files.
+- `scripts/lib/launcher.js` lists unreadable test reports. `scripts/lib/coldstart.js` fails the test step or the dead target check if any report is unreadable.
+- `scripts/lib/doctor.js` reports a failed check when it cannot read the checks folder. `scripts/cli.js` keeps extra check lines out of JSON and redacted reports.
+- `scripts/lib/proc.js` keeps collecting child output when a write to the log fails.
+- `hooks/` did not change.
 
 ### 1.2.4
 
