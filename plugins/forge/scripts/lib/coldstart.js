@@ -419,7 +419,8 @@ function withTests(verbName, state, strict) {
   return (step) => {
     const found = launcher.readResults(state.clone, verbName);
     step.counts = countsOf(found);
-    if (step.exit !== 0 || !found || found.total === 0) return false;
+    if (found && found.unreadable.length) step.problems = found.unreadable.map((file) => 'unreadable report: ' + file);
+    if (step.exit !== 0 || !found || found.unreadable.length || found.total === 0) return false;
     return strict ? found.failed === 0 && found.skipped === 0 : true;
   };
 }
@@ -444,7 +445,8 @@ async function serviceSteps(ctx, state, runner) {
     const found = launcher.readResults(state.clone, 'e2e');
     step.counts = found ? { total: found.total, passed: found.passed } : null;
     if (found && found.passed > 0) state.hollow = found.passedNames.slice(0, 20);
-    return step.exit === 1 && found !== null && found.total > 0 && found.passed === 0;
+    if (found && found.unreadable.length) step.problems = found.unreadable.map((file) => 'unreadable report: ' + file);
+    return step.exit === 1 && found !== null && !found.unreadable.length && found.total > 0 && found.passed === 0;
   }, { E2E_BASE_URL: dead });
   let upTried = false;
   if (!runner.skipped()) {

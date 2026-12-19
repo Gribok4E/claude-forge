@@ -109,6 +109,14 @@ test('the command never answers from the cache', async () => {
   assert.strictEqual(ran().length, 4);
 });
 
+test('loadChecks: an unreadable checks folder fails even a quick run', async () => {
+  const { ctx, dir } = setup();
+  const rows = await doctor.runAll(ctx, { dir: path.join(dir, 'missing'), quick: true });
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].status, 'fail');
+  assert.match(rows[0].line, /ENOENT/);
+});
+
 test('loadChecks: every check file of this plugin loads; the name equals the file name', () => {
   const files = fs.readdirSync(path.join(__dirname, '..', 'scripts', 'doctor')).filter((name) => name.endsWith('.js')).sort();
   const checks = doctor.loadChecks();

@@ -25,7 +25,7 @@ function loadChecks(folder) {
   try {
     files = fs.readdirSync(dir).filter((name) => name.endsWith('.js')).sort();
   } catch (err) {
-    files = [];
+    return [{ name: 'checks', error: 'cannot read the checks folder: ' + String(err.message).split('\n')[0] }];
   }
   return files.map((file) => {
     const name = file.slice(0, -3);

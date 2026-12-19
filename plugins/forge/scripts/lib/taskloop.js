@@ -568,8 +568,8 @@ function fileHash(top, rel) {
   return hash.fileDocHash(path.join(top, ...rel.split('/')));
 }
 
-function commitOfTask(ctx, id) {
-  const base = ctx.feature.control.base && ctx.feature.control.base.sha;
+function commitOfTask(ctx, id, head) {
+  const base = head || (ctx.feature.control.base && ctx.feature.control.base.sha);
   const r = git.git(ctx.repo.top, ['log', '--format=%H%x09%s', base ? `${base}..HEAD` : 'HEAD', '-n', '500']);
   if (r.code !== 0) return null;
   const line = r.stdout.split(/\r?\n/).find((row) => new RegExp(`^[0-9a-f]+\\t\\W*${id}\\b`).test(row));
@@ -807,12 +807,10 @@ function heldIndexFile(ctx) {
 }
 
 function heldIndex(ctx) {
-  try {
-    const data = jsonfile.readJson(heldIndexFile(ctx));
-    return data && Array.isArray(data.files) ? data.files : [];
-  } catch (err) {
-    return [];
-  }
+  const data = jsonfile.readJson(heldIndexFile(ctx));
+  if (data === null) return [];
+  if (!Array.isArray(data.files)) throw refuse('Invalid held index: index.json must contain a files array.');
+  return data.files;
 }
 
 function heldCopy(ctx, milestone, rel) {
@@ -958,7 +956,7 @@ function settleMerged(ctx, st, checkout) {
   for (const id of Object.keys(st.tasks)) {
     const t = st.tasks[id];
     if (t.state !== 'green' || t.checkout === checkout) continue;
-    const commit = commitOfTask(ctx, id);
+    const commit = commitOfTask(ctx, id, t.head);
     if (commit) ctx.append('task.committed', { task: id, commit: short(commit), tree: t.greenTree, merged: true });
   }
 }
@@ -1569,13 +1567,14 @@ async function hold(ctx, milestone, fromDir, options) {
     const was = hashAt(repo.top, head, file);
     return was === null ? item : Object.assign(item, { was });
   });
+  const previous = heldIndex(ctx);
   recordHeldDir(ctx);
   for (const item of files) {
     const target = heldCopy(ctx, n, item.path);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(path.join(repo.top, ...item.path.split('/')), target);
   }
-  const index = heldIndex(ctx).filter((item) => item.milestone !== n).concat(files.map((item) => Object.assign({ milestone: n }, item)));
+  const index = previous.filter((item) => item.milestone !== n).concat(files.map((item) => Object.assign({ milestone: n }, item)));
   jsonfile.writeJsonAtomic(heldIndexFile(ctx), { files: index });
   closeRun(result, 'red', [`${result.set.failed} failed`]);
   const data = { milestone: n, base: short(head), run: result.run.run, files, neverRed: neverRed.slice(0, 10).map((item) => cut(item, NAME_CHARS)) };
