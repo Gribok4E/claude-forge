@@ -568,8 +568,8 @@ function fileHash(top, rel) {
   return hash.fileDocHash(path.join(top, ...rel.split('/')));
 }
 
-function commitOfTask(ctx, id) {
-  const base = ctx.feature.control.base && ctx.feature.control.base.sha;
+function commitOfTask(ctx, id, head) {
+  const base = head || (ctx.feature.control.base && ctx.feature.control.base.sha);
   const r = git.git(ctx.repo.top, ['log', '--format=%H%x09%s', base ? `${base}..HEAD` : 'HEAD', '-n', '500']);
   if (r.code !== 0) return null;
   const line = r.stdout.split(/\r?\n/).find((row) => new RegExp(`^[0-9a-f]+\\t\\W*${id}\\b`).test(row));
@@ -958,7 +958,7 @@ function settleMerged(ctx, st, checkout) {
   for (const id of Object.keys(st.tasks)) {
     const t = st.tasks[id];
     if (t.state !== 'green' || t.checkout === checkout) continue;
-    const commit = commitOfTask(ctx, id);
+    const commit = commitOfTask(ctx, id, t.head);
     if (commit) ctx.append('task.committed', { task: id, commit: short(commit), tree: t.greenTree, merged: true });
   }
 }
