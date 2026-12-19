@@ -213,13 +213,13 @@ async function up(args) {
 
 function down() {
   const stopped = compose(['down', '-v', '--remove-orphans', '--timeout', '10']);
-  fs.rmSync(runFile, { force: true });
-  fs.rmSync(controlFile, { force: true });
-  fs.rmSync(secretsDir, { recursive: true, force: true });
   if (stopped.code !== 0) {
     warn(`down: docker compose down failed (exit ${stopped.code})`);
     return EXIT.fail;
   }
+  fs.rmSync(runFile, { force: true });
+  fs.rmSync(controlFile, { force: true });
+  fs.rmSync(secretsDir, { recursive: true, force: true });
   return EXIT.ok;
 }
 
@@ -293,9 +293,10 @@ async function verify() {
   const wasUp = await stackReady(readRun());
   let code = runAll(config.verifyFirst, [], {});
   if (code === EXIT.ok) code = check();
-  if (code === EXIT.ok) code = await up([]);
+  const runUp = code === EXIT.ok;
+  if (runUp) code = await up([]);
   if (code === EXIT.ok) code = await e2e([]);
-  if (!wasUp && down() !== EXIT.ok && code === EXIT.ok) code = EXIT.fail;
+  if (runUp && !wasUp && down() !== EXIT.ok && code === EXIT.ok) code = EXIT.fail;
   return code;
 }
 
