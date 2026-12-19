@@ -131,7 +131,7 @@ Remove the leftovers first, because the cleanup command leaves with the plugin.
 1. In each repository with a forge feature: finish it or run `forgectl clean`. `/forge:doctor` lists leftovers of old features.
 2. `claude plugin uninstall forge@forge`
 3. `claude plugin marketplace remove forge`
-4. Optional: delete `~/.claude/forge/` (your lessons: copy them first) and `<repo>/.git/forge/`.
+4. Optional: back up your lessons before deleting the personal folder (`FORGE_HOME`, otherwise `CLAUDE_CONFIG_DIR/forge/`, otherwise `~/.claude/forge/`). After stopping the launchers, check for leftovers in `<git common dir>/forge/`, `<os temp>/forge-<repo hash>/`, `<os temp>/forge-norepo/` and each checkout’s `.dev/`. Remove only files you no longer need.
 
 What stays: `docs/<feature>/` in your repositories (plain documents) and your commits.
 After the uninstall `/forge:approve` is plain text for Claude.
@@ -140,12 +140,15 @@ After the uninstall `/forge:approve` is plain text for Claude.
 
 Nothing is sent anywhere.
 
-| Data | Place | Why it cannot leak |
+| Data | Place | Details |
 |---|---|---|
-| Lessons, pending lessons, taste, metrics, config, caches | `~/.claude/forge/` | The folder is outside every repository. |
-| Control folder: ledger, approvals, evidence, logs | `<git common dir>/forge/` | It is not in a clone and is never committed. |
-| Doctor output, hook input, environment | memory only | Scripts read named variables only. A report for pasting is redacted first. |
-| Home paths, user name, host name, git identity, account ids, e-mail | this machine | A release test fails when a tracked file holds one. |
+| Lessons, pending lessons, taste, metrics, config and caches | `~/.claude/forge/` | `FORGE_HOME` takes precedence over `CLAUDE_CONFIG_DIR/forge/` and the default. The last doctor run is saved in `cache/doctor.json`. |
+| Ledger, approvals and evidence | `<git common dir>/forge/` | Local to the repository and its worktrees. |
+| Command output | `<git common dir>/forge/<feature>/logs/` or `<os temp>/forge-<repo hash>/logs/` | Outside a repository, logs go to `<os temp>/forge-norepo/logs/`. Check logs before sharing them. |
+| Temporary files | `<os temp>/forge-<repo hash>/` | Temporary checkouts and run files for this repository. |
+| Launcher state | `<checkout>/.dev/` | Run files, secrets, logs, test results and traces. |
+| Hook input and environment | Process memory | Scripts read named variables. A report for pasting is redacted first. |
+| Home paths, user name, host name, git identity, account ids, e-mail | This machine | A release test fails when a tracked file holds one. |
 
 ## Support
 
