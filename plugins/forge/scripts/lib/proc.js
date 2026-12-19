@@ -230,7 +230,16 @@ function runAsync(cmd, args = [], options = {}) {
       const splitter = options.onLine ? lineSplitter(options.onLine, source) : null;
       child[source].setEncoding('utf8');
       child[source].on('data', (chunk) => {
-        if (log !== null && !done) fs.writeSync(log, chunk);
+        if (log !== null && !done) {
+          try {
+            fs.writeSync(log, chunk);
+          } catch {
+            try {
+              fs.closeSync(log);
+            } catch {}
+            log = null;
+          }
+        }
         if (splitter) splitter.push(chunk);
         if (raw.error) return;
         size += Buffer.byteLength(chunk);

@@ -116,6 +116,20 @@ test('runAsync: a missing program gives 127', async () => {
   assert.match(r.stderr, /forge-no-such-program-xyz/);
 });
 
+test('runAsync: a full log leaves child output available', async (t) => {
+  const logFile = path.join(tmp, 'full.log');
+  const original = fs.writeSync;
+  const write = t.mock.method(fs, 'writeSync', (fd, chunk, ...args) => {
+    if (chunk === 'first' || chunk === 'second') throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+    return original(fd, chunk, ...args);
+  });
+  const r = await proc.runAsync(node, ['-e', "process.stdout.write('first'); process.stderr.write('second')"], { logFile });
+  assert.strictEqual(r.code, 0);
+  assert.strictEqual(r.stdout, 'first');
+  assert.strictEqual(r.stderr, 'second');
+  assert.strictEqual(write.mock.calls.filter(({ arguments: args }) => ['first', 'second'].includes(args[1])).length, 1);
+});
+
 test('runAsync: logFile gets all output and onLine gets each line', async () => {
   const logFile = path.join(tmp, 'logs dir', 'run.log');
   const seen = [];
